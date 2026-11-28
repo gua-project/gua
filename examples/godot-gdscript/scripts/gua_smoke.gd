@@ -852,6 +852,19 @@ func _run() -> void:
 		_fail("Gua adapter temporary caches survived a successful reset.")
 		return
 
+	ui.update("title")
+	var button_id := button.get_instance_id()
+	screen.remove_child(button)
+	button.queue_free()
+	await get_tree().process_frame
+	if is_instance_valid(button) or not ui.connected_buttons.has(button_id):
+		_fail("Gua smoke did not leave a freed button in the adapter's connections.")
+		return
+	ui.dispose()
+	if not ui.connected_buttons.is_empty() or not nonfocus_button.pressed.get_connections().is_empty():
+		_fail("Gua adapter did not clear button connections after a button was freed.")
+		return
+
 	print("Gua GDScript smoke passed.")
 	call_deferred("_finish", 0)
 

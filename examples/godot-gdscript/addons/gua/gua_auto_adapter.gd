@@ -1642,9 +1642,11 @@ func _connect_button(button: BaseButton, id: String) -> void:
 
 func _disconnect_buttons() -> void:
 	for connection in connected_buttons.values():
+		if not is_instance_valid(connection.get("button")):
+			continue
 		var button := connection.get("button") as BaseButton
 		var callback: Callable = connection.get("callback", Callable())
-		if is_instance_valid(button) and callback.is_valid() and button.pressed.is_connected(callback):
+		if callback.is_valid() and button.pressed.is_connected(callback):
 			button.pressed.disconnect(callback)
 	connected_buttons.clear()
 
