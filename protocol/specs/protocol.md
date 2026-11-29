@@ -566,6 +566,12 @@ traffic tampering. Use it only on a trusted, isolated development network.
 Native TLS support is pending. Existing Loopback sessions use the original
 handshake and command sequence.
 
+The Bun MCP client accepts a TLS-enabled endpoint through `GUA_BRIDGE_URL`
+(`wss://`) and an optional PEM trust anchor through `GUA_BRIDGE_CA_FILE`.
+It verifies the certificate chain and endpoint name before sending
+`GUA_BRIDGE_KEY`, waits for the authenticated acknowledgement, and does not
+retry a failed TLS connection over plaintext.
+
 ```json
 { "id": 1, "type": "get_ui_tree" }
 { "id": 2, "type": "click_node", "nodeId": "start" }
