@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { spatialTools, spatialBatchArguments, type GuaSpatialAdvertisement, type GuaSpatialBatch, type GuaSpatialBatchResult } from "gua-world-tools";
 import { isSpatialBatchResult } from "./spatial-result.js";
 import { ObserveWireRejectionError, decodeObserveWireResponse, observeTools, observeSubscriptionId, parseObserveTransport } from "gua-value-tools";
@@ -154,6 +155,8 @@ type BridgeResult = unknown;
 
 export interface GuaMcpServerOptions {
   bridgeUrl?: string;
+  bridgeKey?: string;
+  bridgeCaFile?: string;
   artifactDirectory?: string;
 }
 
@@ -376,11 +379,17 @@ export const guaMcpToolDefinitions: readonly McpTool[] = [
 
 export async function runGuaMcpServer(options: GuaMcpServerOptions = {}): Promise<void> {
   const bridgeUrl = options.bridgeUrl ?? Bun.env.GUA_BRIDGE_URL ?? defaultBridgeUrl;
-  const bridge = new GuaBridgeClient(bridgeUrl);
+  const key = options.bridgeKey ?? Bun.env.GUA_BRIDGE_KEY;
+  const caFile = options.bridgeCaFile ?? Bun.env.GUA_BRIDGE_CA_FILE;
+  if (caFile !== undefined && new URL(bridgeUrl).protocol !== "wss:") {
+    throw new Error("GUA_BRIDGE_CA_FILE requires a wss:// endpoint.");
+  }
+  const ca = caFile === undefined ? undefined : readFileSync(caFile, "utf8");
+  const bridge = new GuaBridgeClient(bridgeUrl, 5000, url => openBridgeSocket(url, ca), key);
   const artifactDirectory = path.resolve(options.artifactDirectory ?? Bun.env.GUA_ARTIFACT_DIR ?? ".gua");
   const automation = new GuaAutomationManager(artifactDirectory);
 
-  writeLog("info", `Gua MCP server connecting to ${bridgeUrl}; artifacts: ${artifactDirectory}`);
+  writeLog("info", `Gua MCP server connecting to ${new URL(bridgeUrl).origin}; artifacts: ${artifactDirectory}`);
 
   let pending = "";
   const decoder = new TextDecoder();
@@ -1063,6 +1072,14 @@ function compactResult<T extends Record<string, unknown>>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 }
 
+function openBridgeSocket(url: string, ca?: string): WebSocket {
+  if (new URL(url).protocol !== "wss:") return new WebSocket(url);
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0")
+    throw new Error("Gua requires TLS certificate verification.");
+  const BunWebSocket = WebSocket as typeof WebSocket & (new (url: string, options: Bun.WebSocketOptions) => WebSocket);
+  return new BunWebSocket(url, { tls: { rejectUnauthorized: true, ca } });
+}
+
 export class GuaBridgeClient {
   async spatialInfo(signal?: AbortSignal): Promise<GuaSpatialAdvertisement> {
     return this.request({ type: "get_spatial_info" }, this.requestTimeoutMs, signal);
@@ -1127,8 +1144,16 @@ export class GuaBridgeClient {
   constructor(
     private readonly url: string,
     private readonly requestTimeoutMs = 5000,
-    private readonly createWebSocket: (url: string) => WebSocket = (url) => new WebSocket(url),
+    private readonly createWebSocket: (url: string) => WebSocket = openBridgeSocket,
+    private readonly bridgeKey?: string,
   ) {
+    if (bridgeKey !== undefined) {
+      if (!/^[0-9a-f]{64}$/.test(bridgeKey))
+        throw new Error("Invalid Gua bridge key format.");
+      const endpoint = new URL(url);
+      if (!["ws:", "wss:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+        throw new Error("Use a ws:// or wss:// bridge URL without embedded credentials, query or fragment.");
+    }
   }
 
   async getUiTree(ownerSocket?: WebSocket): Promise<GuaUiTree> {
@@ -1430,17 +1455,32 @@ export class GuaBridgeClient {
     const attempt: ConnectionAttempt = { socket, promise, reject: rejectAttempt, waiterCount: 0 };
     this.connectionAttempt = attempt;
 
+    const ready = () => {
+      this.socket = socket;
+      this.connectionAttempt = null;
+      resolveAttempt(socket);
+    };
     socket.addEventListener("open", () => {
       if (this.connectionAttempt !== attempt) {
         socket.close();
         return;
       }
-      this.socket = socket;
-      this.connectionAttempt = null;
-      resolveAttempt(socket);
+      if (this.bridgeKey === undefined) ready();
+      else socket.send(this.bridgeKey);
     });
 
     socket.addEventListener("message", (event) => {
+      if (this.bridgeKey !== undefined && this.connectionAttempt === attempt) {
+        let message: unknown;
+        try { message = JSON.parse(event.data); } catch { /* Invalid acknowledgement. */ }
+        if (isRecord(message) && message.type === "authenticated") ready();
+        else {
+          this.connectionAttempt = null;
+          rejectAttempt(new Error("Gua bridge authentication was not acknowledged."));
+          socket.close();
+        }
+        return;
+      }
       if (this.socket === socket) this.handleMessage(event.data, socket);
     });
 
@@ -1457,7 +1497,7 @@ export class GuaBridgeClient {
     });
 
     socket.addEventListener("error", () => {
-      const error = new Error(`Failed to connect to Gua bridge at ${this.url}.`);
+      const error = new Error(`Failed to connect to Gua bridge at ${new URL(this.url).origin}.`);
       if (this.connectionAttempt === attempt) {
         this.connectionAttempt = null;
         rejectAttempt(error);

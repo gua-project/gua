@@ -15,6 +15,8 @@ if (command === "mcp") {
 
 Environment:
   GUA_BRIDGE_URL  WebSocket URL for the Gua runtime bridge. Defaults to ws://127.0.0.1:8765.
+  GUA_BRIDGE_KEY  Shared Network key (64 lowercase hex digits).
+  GUA_BRIDGE_CA_FILE  Optional trusted PEM CA for a wss:// endpoint.
   GUA_ARTIFACT_DIR  Root for recordings, baselines, and visual artifacts. Defaults to .gua.
 `);
 } else {
