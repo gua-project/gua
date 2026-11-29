@@ -58,6 +58,15 @@ static void check_access_options()
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--connection-limit-fixture") {
+        gua::ws::BridgeServer bridge({ .get_snapshot_json = [] { return "{}"; } }, { .port = 0 });
+        bridge.start();
+        if (!bridge.running()) return 1;
+        std::cerr << "PORT=" << bridge.port() << std::endl;
+        std::string stop;
+        std::getline(std::cin, stop);
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--metadata-revocation-fixture") {
         // Preflight succeeds; authoritative callbacks simulate later revocation.
         gua::ws::BridgeServer fixture({

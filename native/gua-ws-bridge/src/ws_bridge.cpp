@@ -1237,21 +1237,15 @@ public:
         }
         {
             const std::lock_guard lock(clients_mutex_);
-            for (const SocketHandle client_socket : active_client_sockets_) {
-                gua::ws::platform::shutdown_socket(client_socket);
+            for (const auto& worker : workers_) {
+                gua::ws::platform::shutdown_socket(worker.socket);
             }
         }
         if (thread_.joinable()) {
             thread_.join();
         }
-        {
-            const std::lock_guard lock(client_threads_mutex_);
-            for (std::thread& client_thread : client_threads_) {
-                if (client_thread.joinable()) {
-                    client_thread.join();
-                }
-            }
-            client_threads_.clear();
+        for (auto& worker : workers_) {
+            if (worker.thread.joinable()) worker.thread.join();
         }
     }
 
@@ -1348,31 +1342,7 @@ private:
                     break;
                 }
 
-                const SocketHandle client_socket = client.release();
-                {
-                    const std::lock_guard clients_lock(clients_mutex_);
-                    active_client_sockets_.push_back(client_socket);
-                }
-                const std::lock_guard lock(client_threads_mutex_);
-                client_threads_.emplace_back([this, client_socket]() {
-                    Socket owned_client(client_socket);
-                    try {
-                        serve_client(owned_client.get());
-                    } catch (const std::exception& error) {
-                        if (running_.load()) {
-                            std::cerr << "Gua bridge client error: " << error.what() << std::endl;
-                        }
-                    }
-                    const std::lock_guard clients_lock(clients_mutex_);
-                    clients_.erase(
-                        std::remove_if(clients_.begin(), clients_.end(), [&](const ClientConnection& entry) {
-                            return entry.socket == client_socket;
-                        }),
-                        clients_.end());
-                    active_client_sockets_.erase(
-                        std::remove(active_client_sockets_.begin(), active_client_sockets_.end(), client_socket),
-                        active_client_sockets_.end());
-                });
+                admit_client(std::move(client));
             }
 
             gua::ws::platform::close_socket(listen_socket_.exchange(invalid_socket));
@@ -1383,6 +1353,44 @@ private:
             if (!startup_reported) {
                 started.set_value(false);
             }
+        }
+    }
+
+    struct Worker {
+        SocketHandle socket = invalid_socket;
+        std::thread thread;
+    };
+
+    void admit_client(Socket client)
+    {
+        const std::lock_guard lock(clients_mutex_);
+        if (!running_.load()) return;
+
+        auto available = std::find_if(workers_.begin(), workers_.end(), [](const Worker& worker) {
+            return worker.socket == invalid_socket;
+        });
+        if (available == workers_.end()) return;
+
+        Worker& worker = *available;
+        // A slot becomes available after its previous thread finishes all shared cleanup.
+        if (worker.thread.joinable()) worker.thread.join();
+        const SocketHandle handle = client.get();
+        try {
+            worker.thread = std::thread([this, &worker, client = std::move(client)]() mutable {
+                const SocketHandle socket = client.get();
+                try {
+                    serve_client(socket);
+                } catch (const std::exception& error) {
+                    if (running_.load()) std::cerr << "Gua bridge client error: " << error.what() << std::endl;
+                }
+                const std::lock_guard cleanup(clients_mutex_);
+                std::erase_if(clients_, [socket](const ClientConnection& entry) { return entry.socket == socket; });
+                client.close();
+                worker.socket = invalid_socket;
+            });
+            worker.socket = handle;
+        } catch (const std::system_error&) {
+            std::cerr << "Gua bridge could not start a client thread" << std::endl;
         }
     }
 
@@ -1775,9 +1783,8 @@ private:
     std::atomic<SocketHandle> listen_socket_ = invalid_socket;
     std::mutex clients_mutex_;
     std::vector<ClientConnection> clients_;
-    std::vector<SocketHandle> active_client_sockets_;
-    std::mutex client_threads_mutex_;
-    std::vector<std::thread> client_threads_;
+    // Includes clients still waiting for the WebSocket handshake.
+    std::array<Worker, 32> workers_;
 };
 
 BridgeServer::BridgeServer(BridgeHandlers handlers, BridgeOptions options)

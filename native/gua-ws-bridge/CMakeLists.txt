@@ -15,6 +15,13 @@ if(BUILD_TESTING)
     target_compile_options(gua-ws-bridge-tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
     add_test(NAME gua-ws-bridge-tests COMMAND gua-ws-bridge-tests)
     set_tests_properties(gua-ws-bridge-tests PROPERTIES TIMEOUT 10)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME gua-ws-connection-limit
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_limit.py"
+                    "$<TARGET_FILE:gua-ws-bridge-tests>")
+        set_tests_properties(gua-ws-connection-limit PROPERTIES TIMEOUT 30)
+    endif()
 endif()
 
 add_library(gua::ws-bridge ALIAS gua-ws-bridge)
