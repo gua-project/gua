@@ -59,6 +59,15 @@ static void check_access_options()
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--check-network-disabled") {
+        try {
+            gua::ws::BridgeServer bridge({}, { .port = 0 }, { .mode = gua::ws::BridgeAccessMode::Network,
+                .bind_address = std::array<std::uint8_t, 4>{127, 0, 0, 1} }, std::string(64, 'a'));
+        } catch (const std::runtime_error& error) {
+            return std::string_view(error.what()) == "Network requires a development build" ? 0 : 1;
+        }
+        return 1;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--authentication-fixture") {
         std::string key;
         std::getline(std::cin, key);
