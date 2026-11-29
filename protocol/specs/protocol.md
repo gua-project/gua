@@ -561,6 +561,14 @@ precedes any host-provided snapshot. Each connection authenticates
 independently. A rejected or expired connection closes before game callbacks
 or snapshots. Never put the key in a URL, log, trace, or diagnostic.
 
+Native runtime hosts can call `gua_runtime_start_inspector_bridge_with_options`
+with a zero-initialized `gua_runtime_bridge_options_t`, its size, and a port.
+This defaults to the same Loopback listener as the existing port-only API.
+Set `access_mode = GUA_BRIDGE_NETWORK`, the four local IPv4 octets in
+`bind_ipv4`, and `network_key` to opt in. For TLS, also set both PEM paths.
+The function returns zero on invalid settings or a failed start. Stop the
+current listener before starting Network or changing its settings.
+
 Plaintext `ws://` exposes the key and game data to interception and allows
 traffic tampering. Use it only on a trusted, isolated development network.
 Native development builds can enable the TLS listener with the CMake option
