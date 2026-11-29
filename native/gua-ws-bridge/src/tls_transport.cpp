@@ -18,6 +18,9 @@ public:
     }
 
     platform::SocketHandle handle() const override { return handle_; }
+    void interrupt() override {
+        asio::post(stream_.get_executor(), [self = shared_from_this()] { self->stop_io(); });
+    }
 
     void handshake(Deadline deadline) override {
         perform(deadline, [this](auto complete) {
@@ -35,6 +38,12 @@ public:
     }
 
 private:
+    void stop_io() {
+        stopped_ = true;
+        asio::error_code ignored;
+        stream_.lowest_layer().shutdown(Tcp::socket::shutdown_both, ignored);
+        stream_.lowest_layer().cancel(ignored);
+    }
     std::ptrdiff_t read(std::uint8_t* p, std::size_t n, std::optional<Deadline> deadline) {
         return perform(deadline, [this, p, n](auto complete) { stream_.async_read_some(asio::buffer(p, n), complete); });
     }
@@ -47,14 +56,13 @@ private:
         auto future = result->get_future();
         asio::post(stream_.get_executor(), [self = shared_from_this(), start, result, deadline] {
             try {
+                if (self->stopped_) throw std::runtime_error("TLS connection closed");
                 std::shared_ptr<asio::steady_timer> timer;
                 if (deadline) {
                     timer = std::make_shared<asio::steady_timer>(self->stream_.get_executor(), *deadline);
                     timer->async_wait([self, weak = std::weak_ptr(timer)](asio::error_code ec) {
                         if (ec || weak.expired()) return;
-                        asio::error_code ignored;
-                        self->stream_.lowest_layer().shutdown(Tcp::socket::shutdown_both, ignored);
-                        self->stream_.lowest_layer().cancel(ignored);
+                        self->stop_io();
                     });
                 }
                 start([self, timer, result](asio::error_code ec, std::size_t count) {
@@ -70,6 +78,7 @@ private:
     }
     asio::ssl::stream<Tcp::socket> stream_;
     const platform::SocketHandle handle_;
+    bool stopped_ = false; // Accessed only on the TLS executor.
 };
 
 class Server final : public TlsServer {

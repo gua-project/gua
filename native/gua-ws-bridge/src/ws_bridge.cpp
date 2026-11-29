@@ -1299,7 +1299,7 @@ public:
         {
             const std::lock_guard lock(clients_mutex_);
             for (const auto& worker : workers_) {
-                gua::ws::platform::shutdown_socket(worker.socket);
+                if (worker.transport) worker.transport->interrupt();
             }
         }
         if (thread_.joinable()) {
@@ -1352,7 +1352,7 @@ public:
                 send_text_frame(client, message);
             } catch (...) {
                 failed_clients.push_back(client.socket);
-                gua::ws::platform::shutdown_socket(client.socket);
+                client.transport->interrupt();
             }
         }
 
@@ -1420,7 +1420,7 @@ private:
     }
 
     struct Worker {
-        SocketHandle socket = invalid_socket;
+        std::shared_ptr<Transport> transport;
         std::thread thread;
     };
 
@@ -1431,17 +1431,16 @@ private:
         if (!running_.load()) return;
 
         auto available = std::find_if(workers_.begin(), workers_.end(), [](const Worker& worker) {
-            return worker.socket == invalid_socket;
+            return !worker.transport;
         });
         if (available == workers_.end()) return;
 
         Worker& worker = *available;
         // A slot becomes available after its previous thread finishes all shared cleanup.
         if (worker.thread.joinable()) worker.thread.join();
-        const SocketHandle handle = client.get();
         try {
             auto transport = tls_server_ ? tls_server_->accept(std::move(client)) : std::make_shared<PlainTransport>(std::move(client));
-            worker.thread = std::thread([this, &worker, deadline, client = std::move(transport)]() {
+            worker.thread = std::thread([this, &worker, deadline, client = transport]() {
                 const SocketHandle socket = client->handle();
                 try {
                     serve_client(client, deadline);
@@ -1450,10 +1449,10 @@ private:
                 }
                 const std::lock_guard cleanup(clients_mutex_);
                 std::erase_if(clients_, [socket](const ClientConnection& entry) { return entry.socket == socket; });
-                gua::ws::platform::shutdown_socket(socket);
-                worker.socket = invalid_socket;
+                client->interrupt();
+                worker.transport.reset();
             });
-            worker.socket = handle;
+            worker.transport = std::move(transport);
         } catch (const std::system_error&) {
             std::cerr << "Gua bridge could not start a client thread" << std::endl;
         }
