@@ -28,6 +28,14 @@ ABI. Engine adapters use it to publish semantic frames, consume actions,
 complete screenshot requests, expose adapter versions, and run the Inspector
 WebSocket bridge without duplicating P/Invoke declarations.
 
+`StartInspectorBridge(port)` は従来どおりLoopbackで待ち受けます。開発用ビルドで
+LANに公開するときは `StartNetworkInspectorBridge(bindAddress, networkKey, port)` に
+ローカルIPv4アドレスと、暗号学的乱数32バイトを小文字の16進数で表したキーを渡します。
+平文のWSではキーとデータが盗聴・改ざんされるため、信頼済みの隔離開発ネットワークに限定してください。
+TLS対応ビルドでは `certificateChainFile` と `privateKeyFile` に両方のPEMパスを指定し、
+クライアントで証明書の信頼元と接続先名を検証します。待受設定の変更前には
+`StopInspectorBridge()` を呼び、起動結果と `InspectorBridgeUrl` を確認してください。
+
 `GuaRuntime.Clock` is the adapter-side clock pump. Adapters call
 `AdvanceMilliseconds(unscaledDeltaMs)` when their engine exposes elapsed time
 as a floating-point value, or `Advance(unscaledDelta)` when a `TimeSpan` is
