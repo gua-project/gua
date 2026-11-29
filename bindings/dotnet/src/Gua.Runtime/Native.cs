@@ -140,6 +140,19 @@ internal static unsafe partial class Native
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_find_node_by_role(nint runtime, [MarshalAs(UnmanagedType.LPUTF8Str)] string role, [MarshalAs(UnmanagedType.LPUTF8Str)] string label, byte* output, int size);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_poll_event(nint runtime, LegacyEvent* result);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_start_inspector_bridge(nint runtime, int port);
+    internal const int BridgeNetwork = 1;
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BridgeOptions
+    {
+        internal uint Size;
+        internal int AccessMode, Port;
+        internal byte Ip0, Ip1, Ip2, Ip3;
+        [MarshalAs(UnmanagedType.LPUTF8Str)] internal string NetworkKey;
+        [MarshalAs(UnmanagedType.LPUTF8Str)] internal string? CertificateChainFile;
+        [MarshalAs(UnmanagedType.LPUTF8Str)] internal string? PrivateKeyFile;
+    }
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int gua_runtime_start_inspector_bridge_with_options(nint runtime, in BridgeOptions options);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void gua_runtime_stop_inspector_bridge(nint runtime);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_inspector_bridge_running(nint runtime);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern nint gua_runtime_inspector_bridge_url(nint runtime);

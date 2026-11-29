@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using Gua.Core;
@@ -50,6 +52,31 @@ public sealed partial class GuaRuntime : IDisposable
     }
 
     public void StopInspectorBridge() { ThrowIfDisposed(); Native.gua_runtime_stop_inspector_bridge(_handle); }
+
+    /// <summary>Start an authenticated development listener. Supply both PEM paths to require TLS.</summary>
+    public bool StartNetworkInspectorBridge(IPAddress bindAddress, string networkKey, int port = 8765,
+        string? certificateChainFile = null, string? privateKeyFile = null)
+    {
+        ThrowIfDisposed();
+        if (port is <= 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        if (bindAddress is null) throw new ArgumentNullException(nameof(bindAddress));
+        if (bindAddress.AddressFamily != AddressFamily.InterNetwork)
+            throw new ArgumentException("A local IPv4 address is required.", nameof(bindAddress));
+        if (networkKey is null || networkKey.Length != 64 || networkKey.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+            throw new ArgumentException("A 64-character lowercase hexadecimal key is required.", nameof(networkKey));
+        if ((certificateChainFile is null) != (privateKeyFile is null))
+            throw new ArgumentException("Supply both the certificate chain and private key paths.");
+        if (certificateChainFile?.Contains('\0') == true || privateKeyFile?.Contains('\0') == true)
+            throw new ArgumentException("PEM paths cannot contain NUL.");
+
+        var ip = bindAddress.GetAddressBytes();
+        var options = new Native.BridgeOptions {
+            Size = (uint)Marshal.SizeOf<Native.BridgeOptions>(), AccessMode = Native.BridgeNetwork, Port = port,
+            Ip0 = ip[0], Ip1 = ip[1], Ip2 = ip[2], Ip3 = ip[3], NetworkKey = networkKey,
+            CertificateChainFile = certificateChainFile, PrivateKeyFile = privateKeyFile
+        };
+        return Native.gua_runtime_start_inspector_bridge_with_options(_handle, in options) != 0;
+    }
 
     public void SetAdapterVersion(string adapter, string version)
     {
