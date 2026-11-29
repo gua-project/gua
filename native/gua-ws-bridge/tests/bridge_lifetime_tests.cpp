@@ -70,6 +70,14 @@ int main(int argc, char** argv)
     bridge.start();
     assert(bridge.running());
     assert(bridge.port() != 0);
+#if defined(_WIN32) || defined(__linux__)
+    {
+        using namespace gua::ws::platform;
+        const NetworkSession network;
+        assert(wake_listener({ .port = bridge.port() }));
+        assert(!wake_listener({ .address = 0x7f000002, .port = bridge.port() }));
+    }
+#endif
 
     const auto started = std::chrono::steady_clock::now();
     bridge.stop();
