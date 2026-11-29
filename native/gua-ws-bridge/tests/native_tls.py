@@ -71,6 +71,13 @@ def run(fixture, openssl, bun, cli, directory):
                 if idle.recv(1) or not 4 <= time.monotonic() - started < 7:
                     raise AssertionError("TLS handshake did not expire at the admission deadline")
             context = ssl.create_default_context(cafile=cert)
+            with socket.create_connection(("127.0.0.1", port), timeout=7) as tcp:
+                started = time.monotonic()
+                time.sleep(2.5)
+                with context.wrap_socket(tcp, server_hostname="localhost") as late:
+                    late.settimeout(max(0.01, started + 6.75 - time.monotonic()))
+                    if late.recv(1) or time.monotonic() - started < 4.5:
+                        raise AssertionError("TLS and the HTTP upgrade did not share the admission deadline")
             with socket.create_connection(("127.0.0.1", port), timeout=5) as tcp, \
                     context.wrap_socket(tcp, server_hostname="localhost") as client, client.makefile("rb") as stream:
                 upgrade(client)
