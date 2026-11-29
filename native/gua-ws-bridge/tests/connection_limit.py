@@ -1,4 +1,4 @@
-"""Check admission before upgrade and reuse after a pending connection closes."""
+"""Check native bridge admission, upgrade deadlines and connection slot reuse."""
 
 import socket
 import subprocess
@@ -46,7 +46,6 @@ def check_capacity(connect):
     upgrade(connect())
 
 
-
 def check_deadline(connect):
     # Fill the admission slots. Only the upgraded session should outlive the deadline.
     idle = [connect() for _ in range(30)]
@@ -62,8 +61,8 @@ def check_deadline(connect):
         client.settimeout(max(0.01, started + 6.75 - time.monotonic()))
         if client.recv(1):
             raise AssertionError("incomplete upgrade received unexpected data")
-    if time.monotonic() - started < 4.5:
-        raise AssertionError("incomplete upgrade closed before the header deadline")
+        if time.monotonic() - started < 4.5:
+            raise AssertionError("incomplete upgrade closed before the header deadline")
 
     # Consume any pending snapshot data and confirm the upgraded socket is still open.
     established.settimeout(0.25)
