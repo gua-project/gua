@@ -412,8 +412,8 @@ std::optional<std::string> read_text_frame(SocketHandle socket)
     if (opcode == 0x8U) {
         return std::nullopt;
     }
-    if (opcode != 0x1U) {
-        throw std::runtime_error("only text WebSocket frames are supported");
+    if (header[0] != 0x81U) {
+        throw std::runtime_error("expected one final uncompressed WebSocket text frame");
     }
     if (!masked) {
         throw std::runtime_error("client WebSocket frames must be masked");

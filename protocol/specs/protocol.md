@@ -545,6 +545,11 @@ The client has five seconds from admission to finish sending the HTTP upgrade
 headers. Partial headers do not extend this deadline. Expiry closes the socket
 and frees its slot. Established WebSocket sessions have no such idle timeout.
 
+Send each native bridge command as one final, masked, uncompressed text frame.
+The incoming command payload limit is 1 MiB (1,048,576 bytes), excluding the
+WebSocket header and mask. Exactly that size is allowed. A larger declared
+payload or a fragmented command closes the connection before command dispatch.
+
 In a development build, the native C++ bridge can explicitly select Network,
 bind a specific local unicast IPv4 address, and accept a shared key through
 the four-argument constructor. Generate 32 cryptographically random bytes and
