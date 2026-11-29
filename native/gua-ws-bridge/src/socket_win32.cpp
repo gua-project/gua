@@ -123,6 +123,16 @@ std::ptrdiff_t receive_some(SocketHandle socket, std::uint8_t* data, std::size_t
     return ::recv(native(socket), reinterpret_cast<char*>(data), count, 0);
 }
 
+std::optional<std::ptrdiff_t> receive_for(SocketHandle socket, std::uint8_t* data, std::size_t size,
+    int timeout_ms) noexcept
+{
+    WSAPOLLFD item{native(socket), POLLRDNORM, 0};
+    const int ready = ::WSAPoll(&item, 1, timeout_ms);
+    if (ready == 0 || (ready == SOCKET_ERROR && ::WSAGetLastError() == WSAEINTR)) return std::nullopt;
+    if (ready == SOCKET_ERROR) return -1;
+    return receive_some(socket, data, size);
+}
+
 void shutdown_socket(SocketHandle socket) noexcept
 {
     if (socket != invalid_socket) (void)::shutdown(native(socket), SD_BOTH);

@@ -1,8 +1,9 @@
-"""Check admission before upgrade and reuse after a pending connection closes."""
+"""Check native bridge admission, upgrade deadlines and connection slot reuse."""
 
 import socket
 import subprocess
 import sys
+import time
 from contextlib import ExitStack
 
 
@@ -26,7 +27,56 @@ def upgrade(client):
         raise AssertionError("admitted connection did not receive HTTP 101")
 
 
-def run(executable):
+def check_capacity(connect):
+    # Hold 31 connections before upgrade. The last admitted connection must work.
+    pending = [connect() for _ in range(31)]
+    upgrade(connect())
+    excess = connect()
+    try:
+        request_upgrade(excess)
+        if excess.recv(1):
+            raise AssertionError("excess connection received data")
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        pass
+
+    # EOF from the server synchronizes with closing the old worker socket.
+    pending[0].shutdown(socket.SHUT_WR)
+    if pending[0].recv(1):
+        raise AssertionError("incomplete upgrade received unexpected data")
+    upgrade(connect())
+
+
+def check_deadline(connect):
+    # Fill the admission slots. Only the upgraded session should outlive the deadline.
+    idle = [connect() for _ in range(30)]
+    partial = connect()
+    started = time.monotonic()
+    established = connect()
+    upgrade(established)
+    time.sleep(2.5)
+    partial.sendall(b"GET / HTTP/1.1\r\n")
+
+    for client in [partial, *idle]:
+        # An inactivity timer renewed by the partial header would expire at ~7.5 s.
+        client.settimeout(max(0.01, started + 6.75 - time.monotonic()))
+        if client.recv(1):
+            raise AssertionError("incomplete upgrade received unexpected data")
+        if time.monotonic() - started < 4.5:
+            raise AssertionError("incomplete upgrade closed before the header deadline")
+
+    # Consume any pending snapshot data and confirm the upgraded socket is still open.
+    established.settimeout(0.25)
+    try:
+        while established.recv(4096):
+            pass
+    except TimeoutError:
+        pass
+    else:
+        raise AssertionError("header timeout closed an upgraded connection")
+    upgrade(connect())
+
+
+def run(executable, scenario):
     with subprocess.Popen(
         [executable, "--connection-limit-fixture"],
         stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -38,22 +88,7 @@ def run(executable):
             def connect():
                 return sockets.enter_context(socket.create_connection(endpoint, timeout=5))
 
-            # Hold 31 connections before upgrade. The last admitted connection must work.
-            pending = [connect() for _ in range(31)]
-            upgrade(connect())
-            excess = connect()
-            try:
-                request_upgrade(excess)
-                if excess.recv(1):
-                    raise AssertionError("excess connection received data")
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                pass
-
-            # EOF from the server synchronizes with closing the old worker socket.
-            pending[0].shutdown(socket.SHUT_WR)
-            if pending[0].recv(1):
-                raise AssertionError("incomplete upgrade received unexpected data")
-            upgrade(connect())
+            scenario(connect)
 
             # Stop while both upgraded and incomplete connections are still open.
             bridge.stdin.write("\n")
@@ -66,4 +101,4 @@ def run(executable):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1])
+    run(sys.argv[1], check_deadline if sys.argv[2:] == ["deadline"] else check_capacity)

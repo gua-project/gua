@@ -20,7 +20,10 @@ if(BUILD_TESTING)
         add_test(NAME gua-ws-connection-limit
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_limit.py"
                     "$<TARGET_FILE:gua-ws-bridge-tests>")
-        set_tests_properties(gua-ws-connection-limit PROPERTIES TIMEOUT 30)
+        add_test(NAME gua-ws-upgrade-deadline
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_limit.py"
+                    "$<TARGET_FILE:gua-ws-bridge-tests>" deadline)
+        set_tests_properties(gua-ws-connection-limit gua-ws-upgrade-deadline PROPERTIES TIMEOUT 30)
     endif()
 endif()
 
