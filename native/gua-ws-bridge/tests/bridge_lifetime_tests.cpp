@@ -1,10 +1,23 @@
 #include <gua/ws_bridge.hpp>
+#include "../src/socket_platform.hpp"
 
 #include <cassert>
 #include <chrono>
 #include <iostream>
 #include <string>
 #include <vector>
+
+static void check_listener_endpoint(gua::ws::platform::IPv4Endpoint requested)
+{
+    using namespace gua::ws::platform;
+    const NetworkSession network;
+    const Socket listener = create_listen_socket(requested);
+    const auto actual = bound_endpoint(listener.get());
+    assert(actual.address == requested.address);
+    assert(actual.port != 0);
+    assert(wake_listener(actual));
+    assert(accept_socket(listener.get()).valid());
+}
 
 int main(int argc, char** argv)
 {
@@ -46,6 +59,13 @@ int main(int argc, char** argv)
     assert(!gua::ws::detail::valid_game_input_query_request_json(
         R"({"id":1,"type":"find_game_input_actions","tags":["x",]})"));
 
+    const gua::ws::platform::IPv4Endpoint defaults;
+    assert(defaults.address == 0x7f000001);
+    check_listener_endpoint(defaults);
+#if defined(_WIN32) || defined(__linux__)
+    // Exercise a different local address without requiring a LAN interface.
+    check_listener_endpoint({ .address = 0x7f000002 });
+#endif
     gua::ws::BridgeServer bridge({}, { .port = 0 });
     bridge.start();
     assert(bridge.running());
@@ -55,4 +75,8 @@ int main(int argc, char** argv)
     bridge.stop();
     assert(!bridge.running());
     assert(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+    bridge.start();
+    assert(bridge.running());
+    bridge.stop();
+    assert(!bridge.running());
 }

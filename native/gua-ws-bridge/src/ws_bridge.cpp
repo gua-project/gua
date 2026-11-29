@@ -1183,7 +1183,7 @@ class BridgeServer::Impl {
 public:
     Impl(BridgeHandlers handlers, BridgeOptions options)
         : handlers_(std::move(handlers))
-        , options_(options)
+        , listen_endpoint_{ .port = options.port }
         , bound_port_(options.port)
     {
     }
@@ -1217,7 +1217,7 @@ public:
         if (!running_.exchange(false)) {
             return;
         }
-        if (!gua::ws::platform::wake_listener(bound_port_.load())) {
+        if (!gua::ws::platform::wake_listener({ listen_endpoint_.address, bound_port_.load() })) {
             const SocketHandle listen_socket = listen_socket_.exchange(invalid_socket);
             gua::ws::platform::shutdown_socket(listen_socket);
             gua::ws::platform::close_socket(listen_socket);
@@ -1314,10 +1314,11 @@ private:
         bool startup_reported = false;
         try {
             const NetworkSession network;
-            Socket listen_socket = gua::ws::platform::create_listen_socket(options_.port);
+            Socket listen_socket = gua::ws::platform::create_listen_socket(listen_endpoint_);
+            const auto endpoint = gua::ws::platform::bound_endpoint(listen_socket.get());
             const SocketHandle listen_handle = listen_socket.release();
             listen_socket_ = listen_handle;
-            bound_port_.store(gua::ws::platform::bound_port(listen_handle));
+            bound_port_.store(endpoint.port);
             started.set_value(true);
             startup_reported = true;
             std::cout << "Gua WebSocket bridge listening on ws://127.0.0.1:" << bound_port_.load() << std::endl;
@@ -1754,7 +1755,7 @@ private:
     }
 
     BridgeHandlers handlers_;
-    BridgeOptions options_;
+    const gua::ws::platform::IPv4Endpoint listen_endpoint_;
     std::atomic_bool running_ = false;
     std::atomic<unsigned short> bound_port_ = 0;
     std::thread thread_;
