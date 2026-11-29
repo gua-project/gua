@@ -47,8 +47,9 @@ only on a trusted, isolated development network.
 For a TLS-enabled endpoint, configure `wss://` with the hostname or IP in its
 certificate. To trust a private CA for this connection, set
 `GUA_BRIDGE_CA_FILE` to its PEM file. Certificate errors stop the connection
-before authentication, with no fallback to plaintext. The native bridge itself
-currently provides a plaintext listener.
+before authentication, with no fallback to plaintext. For a native listener,
+build with `GUA_ENABLE_BRIDGE_TLS=ON` and pass the PEM chain and matching
+private key using `BridgeTlsOptions` on the Network constructor.
 
 ## Semantic actions
 

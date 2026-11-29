@@ -59,6 +59,38 @@ static void check_access_options()
 
 int main(int argc, char** argv)
 {
+    if (argc == 4 && std::string_view(argv[1]) == "--tls-fixture") {
+        std::string key;
+        std::getline(std::cin, key);
+        std::atomic<int> commands{}, owners{};
+        try {
+            gua::ws::BridgeServer bridge({
+                .get_logs_json = [&] { ++commands; return "[]"; },
+                .get_snapshot_json = [] { return "{}"; },
+                .create_game_input_owner = [&] { ++owners; return 1ULL; },
+            }, { .port = 0 }, { .mode = gua::ws::BridgeAccessMode::Network,
+                .bind_address = std::array<std::uint8_t, 4>{127, 0, 0, 1} }, std::move(key), {argv[2], argv[3]});
+            bridge.start();
+            if (!bridge.running()) return 1;
+            std::cerr << "PORT=" << bridge.port() << std::endl;
+            std::string stop;
+            while (std::getline(std::cin, stop) && stop == "publish") bridge.publish_snapshot();
+            bridge.stop();
+            return owners == 2 && commands == 1 ? 0 : 1;
+        } catch (const std::exception&) {
+            std::cerr << "TLS setup failed" << std::endl;
+            return 2;
+        }
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--check-tls-disabled") {
+        try {
+            gua::ws::BridgeServer bridge({}, { .port = 0 }, { .mode = gua::ws::BridgeAccessMode::Network,
+                .bind_address = std::array<std::uint8_t, 4>{127, 0, 0, 1} }, std::string(64, 'a'), {});
+        } catch (const std::runtime_error& error) {
+            return std::string_view(error.what()) == "Native bridge TLS was not enabled at build time" ? 0 : 1;
+        }
+        return 1;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--check-network-disabled") {
         try {
             gua::ws::BridgeServer bridge({}, { .port = 0 }, { .mode = gua::ws::BridgeAccessMode::Network,

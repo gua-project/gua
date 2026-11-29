@@ -563,8 +563,17 @@ or snapshots. Never put the key in a URL, log, trace, or diagnostic.
 
 Plaintext `ws://` exposes the key and game data to interception and allows
 traffic tampering. Use it only on a trusted, isolated development network.
-Native TLS support is pending. Existing Loopback sessions use the original
-handshake and command sequence.
+Native development builds can enable the TLS listener with the CMake option
+`-DGUA_ENABLE_BRIDGE_TLS=ON`. It requires OpenSSL 3 and standalone Asio
+headers (CMake `GUA_ASIO_INCLUDE_DIR`). The default build requires neither.
+Pass a fifth constructor argument, `BridgeTlsOptions{certificate_chain_file,
+private_key_file}`, to select TLS for that listener. Provide a PEM chain
+(leaf first) and its matching, unencrypted PEM private key, readable only by
+the development host. Invalid credentials or unavailable TLS support fail at
+construction, before binding. The TLS listener accepts TLS 1.2 or later and
+never switches to plaintext. The TLS handshake and HTTP headers share the
+five-second admission deadline. The subsequent key authentication and
+the existing Loopback command sequence are unchanged.
 
 The Bun MCP client accepts a TLS-enabled endpoint through `GUA_BRIDGE_URL`
 (`wss://`) and an optional PEM trust anchor through `GUA_BRIDGE_CA_FILE`.
