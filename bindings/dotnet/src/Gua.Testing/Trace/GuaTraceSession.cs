@@ -58,7 +58,10 @@ public sealed partial class GuaTraceSession : IDisposable, IAsyncDisposable
         _redaction = new(_options.Secrets);
         ArtifactPath = Path.Combine(Path.GetFullPath(_options.OutputDirectory), TraceId);
         _queue = new(_options.MaxQueueItems);
-        _writer = Task.Run(WriteLoop);
+        // The synchronous queue consumer waits for the lifetime of the session.
+        // Keep the pool available for stop deadlines and checkpoint continuations.
+        _writer = Task.Factory.StartNew(WriteLoop, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     public GuaTraceStatus Status { get { lock (_gate) return StatusUnsafe(); } }
