@@ -72,12 +72,16 @@ int main(int argc, char** argv)
         std::string key;
         std::getline(std::cin, key);
         std::atomic<int> owners{}, snapshots{}, commands{};
+        std::array<std::uint8_t, 4> address{127, 0, 0, 1};
+#if defined(_WIN32) || defined(__linux__)
+        address[3] = 2;
+#endif
         gua::ws::BridgeServer bridge({
             .get_snapshot_json = [&] { ++snapshots; return "{}"; },
             .get_version_json = [&] { ++commands; return "42"; },
             .create_game_input_owner = [&] { ++owners; return 1ULL; },
         }, { .port = 0 }, { .mode = gua::ws::BridgeAccessMode::Network,
-            .bind_address = std::array<std::uint8_t, 4>{127, 0, 0, 1} }, std::move(key));
+            .bind_address = address }, std::move(key));
         bridge.start();
         if (!bridge.running()) return 1;
         std::cerr << "PORT=" << bridge.port() << std::endl;
