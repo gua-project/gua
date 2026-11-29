@@ -24,6 +24,15 @@ if(BUILD_TESTING)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_limit.py"
                     "$<TARGET_FILE:gua-ws-bridge-tests>" deadline)
         set_tests_properties(gua-ws-connection-limit gua-ws-upgrade-deadline PROPERTIES TIMEOUT 30)
+        if(GUA_DISTRIBUTION_FLAVOR STREQUAL "development")
+            add_test(NAME gua-ws-authentication
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/authentication.py"
+                        "$<TARGET_FILE:gua-ws-bridge-tests>")
+            set_tests_properties(gua-ws-authentication PROPERTIES TIMEOUT 30)
+        endif()
+    endif()
+    if(NOT GUA_DISTRIBUTION_FLAVOR STREQUAL "development")
+        add_test(NAME gua-ws-network-build-policy COMMAND gua-ws-bridge-tests --check-network-disabled)
     endif()
 endif()
 
