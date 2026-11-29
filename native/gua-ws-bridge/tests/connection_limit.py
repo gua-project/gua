@@ -19,9 +19,11 @@ def upgrade(client):
     headers = b""
     while b"\r\n\r\n" not in headers:
         chunk = client.recv(4096)
-        assert chunk, "admitted connection closed before upgrade"
+        if not chunk:
+            raise AssertionError("admitted connection closed before upgrade")
         headers += chunk
-    assert headers.startswith(b"HTTP/1.1 101 ")
+    if not headers.startswith(b"HTTP/1.1 101 "):
+        raise AssertionError("admitted connection did not receive HTTP 101")
 
 
 def run(executable):
@@ -42,19 +44,22 @@ def run(executable):
             excess = connect()
             try:
                 request_upgrade(excess)
-                assert excess.recv(1) == b"", "excess connection received data"
+                if excess.recv(1):
+                    raise AssertionError("excess connection received data")
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
             # EOF from the server synchronizes with closing the old worker socket.
             pending[0].shutdown(socket.SHUT_WR)
-            assert pending[0].recv(1) == b""
+            if pending[0].recv(1):
+                raise AssertionError("incomplete upgrade received unexpected data")
             upgrade(connect())
 
             # Stop while both upgraded and incomplete connections are still open.
             bridge.stdin.write("\n")
             bridge.stdin.flush()
-            assert bridge.wait(timeout=5) == 0
+            if bridge.wait(timeout=5) != 0:
+                raise AssertionError("bridge exited unsuccessfully")
         finally:
             if bridge.poll() is None:
                 bridge.kill()
