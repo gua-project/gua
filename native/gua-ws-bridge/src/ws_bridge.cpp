@@ -1452,7 +1452,10 @@ private:
     {
         const auto client = owned->get();
         perform_handshake(client, deadline);
-        if (!network_key_.empty()) authenticate_client(client, network_key_);
+        if (!network_key_.empty()) {
+            authenticate_client(client, network_key_);
+            ::send_text_frame(client, R"({"type":"authenticated"})");
+        }
         ClientConnection connection {
             client,
             owned,

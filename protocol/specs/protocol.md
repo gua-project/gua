@@ -551,7 +551,8 @@ the four-argument constructor. Generate 32 cryptographically random bytes and
 encode them as 64 lowercase hexadecimal characters. Provision the same secret
 on each authorized client. After HTTP 101, send the key as the entire first
 WebSocket text message (one final masked frame) within five seconds. Wait for
-the initial snapshot before issuing commands. Each connection authenticates
+`{"type":"authenticated"}` before issuing commands. This acknowledgement
+precedes any host-provided snapshot. Each connection authenticates
 independently. A rejected or expired connection closes before game callbacks
 or snapshots. Never put the key in a URL, log, trace, or diagnostic.
 

@@ -65,6 +65,8 @@ def run(executable):
             accepted = connect()
             send_text(accepted, key.encode())
             stream = stack.enter_context(accepted.makefile("rb"))
+            if read_message(stream) != {"type": "authenticated"}:
+                raise AssertionError("authentication acknowledgement missing")
             if read_message(stream) != {"type": "snapshot", "snapshot": {}}:
                 raise AssertionError("authenticated snapshot missing")
             send_text(accepted, command)
