@@ -114,12 +114,42 @@ int main(int argc,char** argv) {
     if(player) { assert(!gua_runtime_set_observation_profile(r,0)); assert(gua_runtime_get_observation_profile(r)==1); }
     assert(!gua_runtime_start_inspector_bridge(r,0));
     const int port=19461;
+    gua_runtime_bridge_options_t options{};
+    options.port=port;
+    auto start=[&] { return gua_runtime_start_inspector_bridge_with_options(r,&options)!=0; };
+    assert(!gua_runtime_start_inspector_bridge_with_options(r,nullptr));
+    assert(!start());
+    options.size=sizeof(options);
     assert((gua_runtime_start_inspector_bridge(r,port)!=0)==websocket);
+    assert(start()==websocket);
+    options.access_mode=2;
+    assert(!start());
+    options.access_mode=GUA_BRIDGE_NETWORK;
+    options.bind_ipv4[0]=127; options.bind_ipv4[3]=1;
+    assert(!start());
+    options.network_key="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    assert(!start()); // An existing Loopback listener cannot satisfy Network.
     assert((gua_runtime_inspector_bridge_running(r)!=0)==websocket);
     assert((std::strlen(gua_runtime_inspector_bridge_url(r))!=0)==websocket);
     gua_runtime_stop_inspector_bridge(r); gua_runtime_stop_inspector_bridge(r);
     assert(!gua_runtime_inspector_bridge_running(r));
     assert(std::strlen(gua_runtime_inspector_bridge_url(r))==0);
+    options.certificate_chain_file="missing-chain.pem";
+    assert(!start());
+    options.private_key_file="missing-key.pem";
+    assert(!start());
+    assert(!gua_runtime_inspector_bridge_running(r));
+    options.certificate_chain_file=nullptr; options.private_key_file=nullptr;
+    const bool network=websocket && std::string(argv[1])=="development";
+    assert(start()==network);
+    if(network) {
+        assert(std::string(gua_runtime_inspector_bridge_url(r))=="ws://127.0.0.1:"+std::to_string(port));
+        assert(!gua_runtime_start_inspector_bridge(r,port));
+        assert(!start());
+        gua_runtime_stop_inspector_bridge(r);
+        assert(gua_runtime_start_inspector_bridge(r,port));
+        gua_runtime_stop_inspector_bridge(r);
+    }
     gua_runtime_destroy(r);
     environment("debug");
     r=gua_runtime_create(); assert((r==nullptr)==player); if(r) gua_runtime_destroy(r);

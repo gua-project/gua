@@ -49,6 +49,7 @@ struct gua_runtime_t {
     mutable std::mutex bridge_mutex;
 #if GUA_RUNTIME_WITH_WS
     std::unique_ptr<gua::ws::BridgeServer> bridge;
+    bool bridge_network = false;
 #endif
     int bridge_port = 0;
     std::string bridge_url;
@@ -1651,18 +1652,37 @@ extern "C" int gua_runtime_reset_context(gua_runtime_t* runtime, const gua_reset
 
 extern "C" int gua_runtime_start_inspector_bridge(gua_runtime_t* runtime, int port)
 {
+    gua_runtime_bridge_options_t options{};
+    options.size = sizeof(options);
+    options.port = port;
+    return gua_runtime_start_inspector_bridge_with_options(runtime, &options);
+}
+
+extern "C" int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options)
+try {
 #if !GUA_RUNTIME_WITH_WS
     (void)runtime;
-    (void)port;
+    (void)options;
     return 0;
 #else
-    if (!valid_runtime(runtime) || port <= 0 || port > 65535) {
+    if (!valid_runtime(runtime) || !options || options->size < sizeof(*options)) return 0;
+    const int port = options->port;
+    if (port <= 0 || port > 65535 ||
+        (options->access_mode != GUA_BRIDGE_LOOPBACK && options->access_mode != GUA_BRIDGE_NETWORK)) {
         return 0;
     }
 
+    const bool network = options->access_mode == GUA_BRIDGE_NETWORK;
+    const bool tls = options->certificate_chain_file != nullptr || options->private_key_file != nullptr;
+    const std::array<uint8_t, 4> address{options->bind_ipv4[0], options->bind_ipv4[1], options->bind_ipv4[2], options->bind_ipv4[3]};
+    constexpr std::array<uint8_t, 4> loopback{127, 0, 0, 1};
+    if (!network && (options->network_key || tls || (address != std::array<uint8_t, 4>{} && address != loopback))) return 0;
+    if (network && !options->network_key) return 0;
+    if (tls && (!options->certificate_chain_file || !options->private_key_file)) return 0;
+
     const std::lock_guard bridge_lock(runtime->bridge_mutex);
     if (runtime->bridge != nullptr && runtime->bridge->running()) {
-        return runtime->bridge->port() == static_cast<unsigned short>(port) ? 1 : 0;
+        return !network && !runtime->bridge_network && runtime->bridge->port() == static_cast<unsigned short>(port);
     }
     runtime->bridge_stopping.store(false);
 
@@ -2156,9 +2176,21 @@ extern "C" int gua_runtime_start_inspector_bridge(gua_runtime_t* runtime, int po
         },
     };
 
-    auto bridge = std::make_unique<gua::ws::BridgeServer>(
-        std::move(handlers),
-        gua::ws::BridgeOptions { .port = static_cast<unsigned short>(port) });
+    const gua::ws::BridgeOptions listener{static_cast<unsigned short>(port)};
+    gua::ws::BridgeAccessOptions access;
+    std::string url = "ws://127.0.0.1:" + std::to_string(port);
+    if (network) {
+        access.mode = gua::ws::BridgeAccessMode::Network;
+        access.bind_address = address;
+        url = tls ? "wss://" : "ws://";
+        url += std::to_string(address[0]) + "." + std::to_string(address[1]) + "." +
+            std::to_string(address[2]) + "." + std::to_string(address[3]) + ":" + std::to_string(port);
+    }
+    auto bridge = tls
+        ? std::make_unique<gua::ws::BridgeServer>(std::move(handlers), listener, access, options->network_key,
+            gua::ws::BridgeTlsOptions{options->certificate_chain_file, options->private_key_file})
+        : std::make_unique<gua::ws::BridgeServer>(std::move(handlers), listener, access,
+            network ? options->network_key : "");
 
     bridge->start();
     if (!bridge->running()) {
@@ -2167,18 +2199,19 @@ extern "C" int gua_runtime_start_inspector_bridge(gua_runtime_t* runtime, int po
         return 0;
     }
 
-    runtime->bridge_port = port;
-    runtime->bridge_url = "ws://127.0.0.1:" + std::to_string(port);
-    runtime->bridge = std::move(bridge);
-
     {
         const std::lock_guard lock(runtime->context_mutex);
-        const std::string message = "Inspector bridge listening on " + runtime->bridge_url;
+        const std::string message = "Inspector bridge listening on " + url;
         gua_add_log(runtime->context, GUA_LOG_INFO, message.c_str());
     }
-
+    runtime->bridge_port = port;
+    runtime->bridge_network = network;
+    runtime->bridge_url = std::move(url);
+    runtime->bridge = std::move(bridge);
     return 1;
 #endif
+} catch (...) {
+    return 0;
 }
 
 extern "C" void gua_runtime_stop_inspector_bridge(gua_runtime_t* runtime)
