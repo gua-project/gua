@@ -45,7 +45,9 @@ The client sends commands after the bridge acknowledges the key. Plaintext
 only on a trusted, isolated development network.
 
 For a TLS-enabled endpoint, configure `wss://` with the hostname or IP in its
-certificate. To trust a private CA for this connection, set
+certificate. WSS URLs with a literal IP address require Bun 1.4.0 or newer.
+On earlier Bun versions, use a DNS name listed in the certificate.
+To trust a private CA for this connection, set
 `GUA_BRIDGE_CA_FILE` to its PEM file. Certificate errors stop the connection
 before authentication, with no fallback to plaintext. For a native listener,
 build with `GUA_ENABLE_BRIDGE_TLS=ON` and pass the PEM chain and matching
