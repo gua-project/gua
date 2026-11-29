@@ -6,12 +6,16 @@ import sys
 from contextlib import ExitStack
 
 
-def upgrade(client):
+def request_upgrade(client):
     client.sendall(
         b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
         b"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
         b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
     )
+
+
+def upgrade(client):
+    request_upgrade(client)
     headers = b""
     while b"\r\n\r\n" not in headers:
         chunk = client.recv(4096)
@@ -37,8 +41,9 @@ def run(executable):
             upgrade(connect())
             excess = connect()
             try:
+                request_upgrade(excess)
                 assert excess.recv(1) == b"", "excess connection received data"
-            except ConnectionResetError:
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
             # EOF from the server synchronizes with closing the old worker socket.
