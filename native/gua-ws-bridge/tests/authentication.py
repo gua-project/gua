@@ -42,6 +42,12 @@ def run(executable):
             bridge.stdin.flush()
             port = int(next(line for line in bridge.stderr if line.startswith("PORT="))[5:])
             address = "127.0.0.2" if sys.platform in ("win32", "linux") else "127.0.0.1"
+            if address != "127.0.0.1":
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=4):
+                        raise AssertionError("bridge listened on an unselected address")
+                except ConnectionRefusedError:
+                    pass
 
             def connect():
                 client = stack.enter_context(socket.create_connection((address, port), timeout=7))
