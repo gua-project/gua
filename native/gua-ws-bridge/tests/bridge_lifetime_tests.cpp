@@ -2,6 +2,7 @@
 #include "../src/socket_platform.hpp"
 
 #include <cassert>
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -40,10 +41,10 @@ static void check_access_options()
     expect_access_rejection<std::invalid_argument>({ .bind_address = lan }, "Loopback requires 127.0.0.1");
     expect_access_rejection<std::invalid_argument>({ .mode = BridgeAccessMode::Network },
         "Network requires an explicit IPv4 bind address");
-    expect_access_rejection<std::runtime_error>({ .mode = BridgeAccessMode::Network, .bind_address = lan },
-        "Authenticated Network connections are unavailable");
-    expect_access_rejection<std::runtime_error>({ .mode = BridgeAccessMode::Network, .bind_address = local },
-        "Authenticated Network connections are unavailable");
+    expect_access_rejection<std::invalid_argument>({ .mode = BridgeAccessMode::Network, .bind_address = lan },
+        "Network requires a 64-character lowercase hex key");
+    expect_access_rejection<std::invalid_argument>({ .mode = BridgeAccessMode::Network, .bind_address = local },
+        "Network requires a 64-character lowercase hex key");
     expect_access_rejection<std::invalid_argument>({ .mode = static_cast<BridgeAccessMode>(99) },
         "Unknown bridge access mode");
 
@@ -58,6 +59,24 @@ static void check_access_options()
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--authentication-fixture") {
+        std::string key;
+        std::getline(std::cin, key);
+        std::atomic<int> owners{}, snapshots{}, commands{};
+        gua::ws::BridgeServer bridge({
+            .get_snapshot_json = [&] { ++snapshots; return "{}"; },
+            .get_version_json = [&] { ++commands; return "42"; },
+            .create_game_input_owner = [&] { ++owners; return 1ULL; },
+        }, { .port = 0 }, { .mode = gua::ws::BridgeAccessMode::Network,
+            .bind_address = std::array<std::uint8_t, 4>{127, 0, 0, 1} }, std::move(key));
+        bridge.start();
+        if (!bridge.running()) return 1;
+        std::cerr << "PORT=" << bridge.port() << std::endl;
+        std::string stop;
+        std::getline(std::cin, stop);
+        bridge.stop();
+        return owners == 1 && snapshots == 1 && commands == 1 ? 0 : 1;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--connection-limit-fixture") {
         gua::ws::BridgeServer bridge({ .get_snapshot_json = [] { return "{}"; } }, { .port = 0 });
         bridge.start();

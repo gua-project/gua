@@ -156,9 +156,10 @@ struct BridgeAccessOptions {
 class BridgeServer {
 public:
     BridgeServer(BridgeHandlers handlers, BridgeOptions options = {});
-    // Invalid settings throw std::invalid_argument. Network throws std::runtime_error
-    // until authenticated connections are supported. Both fail before opening a socket.
+    // Network requires the keyed overload and an explicit local IPv4 address.
     BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access);
+    // Development builds only. Supply 32 random bytes encoded as 64 lowercase hex digits.
+    BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access, std::string network_key);
     BridgeServer(const BridgeServer&) = delete;
     BridgeServer& operator=(const BridgeServer&) = delete;
     BridgeServer(BridgeServer&&) noexcept;

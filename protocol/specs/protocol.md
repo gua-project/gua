@@ -545,6 +545,21 @@ The client has five seconds from admission to finish sending the HTTP upgrade
 headers. Partial headers do not extend this deadline. Expiry closes the socket
 and frees its slot. Established WebSocket sessions have no such idle timeout.
 
+In a development build, the native C++ bridge can explicitly select Network,
+bind a specific local unicast IPv4 address, and accept a shared key through
+the four-argument constructor. Generate 32 cryptographically random bytes and
+encode them as 64 lowercase hexadecimal characters. Provision the same secret
+on each authorized client. After HTTP 101, send the key as the entire first
+WebSocket text message (one final masked frame) within five seconds. Wait for
+the initial snapshot before issuing commands. Each connection authenticates
+independently. A rejected or expired connection closes before game callbacks
+or snapshots. Never put the key in a URL, log, trace, or diagnostic.
+
+Plaintext `ws://` exposes the key and game data to interception and allows
+traffic tampering. Use it only on a trusted, isolated development network.
+Native TLS support is pending. Existing Loopback sessions use the original
+handshake and command sequence.
+
 ```json
 { "id": 1, "type": "get_ui_tree" }
 { "id": 2, "type": "click_node", "nodeId": "start" }
