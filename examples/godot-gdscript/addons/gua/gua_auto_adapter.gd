@@ -476,6 +476,13 @@ func start_inspector_bridge(port: int = 8765) -> bool:
 	return context.start_inspector_bridge(port)
 
 
+func start_network_inspector_bridge(bind_ipv4: PackedByteArray, network_key: String, port: int = 8765,
+		certificate_chain_file: Variant = null, private_key_file: Variant = null) -> bool:
+	if not _ensure_context() or not context.has_method("start_network_inspector_bridge"):
+		return false
+	return context.start_network_inspector_bridge(bind_ipv4, network_key, port, certificate_chain_file, private_key_file)
+
+
 func inspector_bridge_url() -> String:
 	if not _ensure_context():
 		return ""
