@@ -538,6 +538,10 @@ For the Inspector WebSocket bridge, commands are sent as JSON text messages with
 a numeric `id`. Responses echo the same `id` and either include `result` or
 `error`.
 
+The native bridge admits up to 32 simultaneous TCP connections per server,
+including connections waiting for the WebSocket upgrade. At capacity it closes
+new connections before the upgrade. A caller can reconnect after a slot is free.
+
 ```json
 { "id": 1, "type": "get_ui_tree" }
 { "id": 2, "type": "click_node", "nodeId": "start" }
