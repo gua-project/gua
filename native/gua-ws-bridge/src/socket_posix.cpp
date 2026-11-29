@@ -64,7 +64,7 @@ void Socket::close() noexcept
     }
 }
 
-Socket create_listen_socket(unsigned short port)
+Socket create_listen_socket(IPv4Endpoint endpoint)
 {
     Socket listen_socket(portable(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)));
     if (!listen_socket.valid()) throw std::runtime_error("socket failed");
@@ -76,8 +76,8 @@ Socket create_listen_socket(unsigned short port)
 
     sockaddr_in address {};
     address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(endpoint.address);
+    address.sin_port = htons(endpoint.port);
     if (::bind(native(listen_socket.get()), reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
         throw std::runtime_error("bind failed");
     if (::listen(native(listen_socket.get()), SOMAXCONN) != 0)
@@ -85,14 +85,14 @@ Socket create_listen_socket(unsigned short port)
     return listen_socket;
 }
 
-unsigned short bound_port(SocketHandle listen_socket)
+IPv4Endpoint bound_endpoint(SocketHandle listen_socket)
 {
     sockaddr_in address {};
     socklen_t address_size = sizeof(address);
     if (::getsockname(native(listen_socket), reinterpret_cast<sockaddr*>(&address), &address_size) != 0 ||
         address_size < sizeof(address) || address.sin_family != AF_INET)
         throw std::runtime_error("getsockname failed");
-    return ntohs(address.sin_port);
+    return { ntohl(address.sin_addr.s_addr), ntohs(address.sin_port) };
 }
 
 Socket accept_socket(SocketHandle listen_socket) noexcept
@@ -112,14 +112,14 @@ Socket accept_socket(SocketHandle listen_socket) noexcept
     return Socket(portable(accepted));
 }
 
-bool wake_listener(unsigned short port) noexcept
+bool wake_listener(IPv4Endpoint endpoint) noexcept
 {
     Socket wake(portable(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)));
     if (!wake.valid()) return false;
     sockaddr_in address {};
     address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(endpoint.address);
+    address.sin_port = htons(endpoint.port);
     int result;
     do {
         result = ::connect(native(wake.get()), reinterpret_cast<sockaddr*>(&address), sizeof(address));

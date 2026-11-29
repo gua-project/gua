@@ -35,10 +35,16 @@ private:
     SocketHandle value_;
 };
 
-Socket create_listen_socket(unsigned short port);
-unsigned short bound_port(SocketHandle listen_socket);
+struct IPv4Endpoint {
+    // IPv4 address and port in host byte order.
+    std::uint32_t address = 0x7f000001;
+    unsigned short port = 0;
+};
+
+Socket create_listen_socket(IPv4Endpoint endpoint);
+IPv4Endpoint bound_endpoint(SocketHandle listen_socket);
 Socket accept_socket(SocketHandle listen_socket) noexcept;
-bool wake_listener(unsigned short port) noexcept;
+bool wake_listener(IPv4Endpoint endpoint) noexcept;
 std::ptrdiff_t send_some(SocketHandle socket, const std::uint8_t* data, std::size_t size) noexcept;
 std::ptrdiff_t receive_some(SocketHandle socket, std::uint8_t* data, std::size_t size) noexcept;
 void shutdown_socket(SocketHandle socket) noexcept;
