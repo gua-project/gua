@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cctype>
 #include <cmath>
@@ -291,17 +292,24 @@ std::vector<std::uint8_t> recv_exact(SocketHandle socket, std::size_t size)
     return data;
 }
 
-std::string read_http_headers(SocketHandle socket)
+using HandshakeClock = std::chrono::steady_clock;
+constexpr auto header_timeout = std::chrono::seconds(5);
+
+std::string read_http_headers(SocketHandle socket, HandshakeClock::time_point deadline)
 {
     std::string headers;
     std::array<char, 1024> buffer {};
     while (headers.find("\r\n\r\n") == std::string::npos) {
-        const std::ptrdiff_t result = gua::ws::platform::receive_some(
-            socket, reinterpret_cast<std::uint8_t*>(buffer.data()), buffer.size());
-        if (result <= 0) {
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - HandshakeClock::now());
+        if (remaining.count() <= 0) throw std::runtime_error("WebSocket upgrade timed out");
+        const auto result = gua::ws::platform::receive_for(socket, reinterpret_cast<std::uint8_t*>(buffer.data()),
+            buffer.size(), static_cast<int>(remaining.count()));
+        if (!result) continue;
+        if (*result <= 0) {
             throw std::runtime_error("failed to read handshake");
         }
-        headers.append(buffer.data(), static_cast<std::size_t>(result));
+        if (HandshakeClock::now() >= deadline) throw std::runtime_error("WebSocket upgrade timed out");
+        headers.append(buffer.data(), static_cast<std::size_t>(*result));
         if (headers.size() > 16384U) {
             throw std::runtime_error("handshake headers are too large");
         }
@@ -344,9 +352,9 @@ std::optional<std::string> header_value(std::string_view headers, std::string_vi
     return std::nullopt;
 }
 
-void perform_handshake(SocketHandle socket)
+void perform_handshake(SocketHandle socket, HandshakeClock::time_point deadline)
 {
-    const std::string headers = read_http_headers(socket);
+    const std::string headers = read_http_headers(socket, deadline);
     const std::optional<std::string> key = header_value(headers, "Sec-WebSocket-Key");
     if (!key.has_value()) {
         throw std::runtime_error("missing Sec-WebSocket-Key");
@@ -1363,6 +1371,7 @@ private:
 
     void admit_client(Socket client)
     {
+        const auto deadline = HandshakeClock::now() + header_timeout;
         const std::lock_guard lock(clients_mutex_);
         if (!running_.load()) return;
 
@@ -1376,10 +1385,10 @@ private:
         if (worker.thread.joinable()) worker.thread.join();
         const SocketHandle handle = client.get();
         try {
-            worker.thread = std::thread([this, &worker, client = std::move(client)]() mutable {
+            worker.thread = std::thread([this, &worker, deadline, client = std::move(client)]() mutable {
                 const SocketHandle socket = client.get();
                 try {
-                    serve_client(socket);
+                    serve_client(socket, deadline);
                 } catch (const std::exception& error) {
                     if (running_.load()) std::cerr << "Gua bridge client error: " << error.what() << std::endl;
                 }
@@ -1394,9 +1403,9 @@ private:
         }
     }
 
-    void serve_client(SocketHandle client)
+    void serve_client(SocketHandle client, HandshakeClock::time_point deadline)
     {
-        perform_handshake(client);
+        perform_handshake(client, deadline);
         ClientConnection connection {
             client,
             std::make_shared<std::mutex>(),

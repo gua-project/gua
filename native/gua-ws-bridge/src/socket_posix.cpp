@@ -6,6 +6,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -147,6 +148,18 @@ std::ptrdiff_t receive_some(SocketHandle socket, std::uint8_t* data, std::size_t
         result = ::recv(native(socket), data, size, 0);
     } while (result < 0 && errno == EINTR);
     return result;
+}
+
+std::optional<std::ptrdiff_t> receive_for(SocketHandle socket, std::uint8_t* data, std::size_t size,
+    int timeout_ms) noexcept
+{
+    pollfd item{native(socket), POLLIN, 0};
+    const int ready = ::poll(&item, 1, timeout_ms);
+    if (ready == 0 || (ready < 0 && errno == EINTR)) return std::nullopt;
+    if (ready < 0) return -1;
+    const auto received = ::recv(item.fd, data, size, MSG_DONTWAIT);
+    if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return std::nullopt;
+    return received;
 }
 
 void shutdown_socket(SocketHandle socket) noexcept

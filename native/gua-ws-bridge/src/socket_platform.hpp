@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace gua::ws::platform {
 
@@ -47,6 +48,9 @@ Socket accept_socket(SocketHandle listen_socket) noexcept;
 bool wake_listener(IPv4Endpoint endpoint) noexcept;
 std::ptrdiff_t send_some(SocketHandle socket, const std::uint8_t* data, std::size_t size) noexcept;
 std::ptrdiff_t receive_some(SocketHandle socket, std::uint8_t* data, std::size_t size) noexcept;
+// Empty on timeout or interrupted wait. Zero is EOF; a negative result is a socket error.
+std::optional<std::ptrdiff_t> receive_for(SocketHandle socket, std::uint8_t* data, std::size_t size,
+    int timeout_ms) noexcept;
 void shutdown_socket(SocketHandle socket) noexcept;
 void close_socket(SocketHandle socket) noexcept;
 

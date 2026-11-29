@@ -541,6 +541,9 @@ a numeric `id`. Responses echo the same `id` and either include `result` or
 The native bridge admits up to 32 simultaneous TCP connections per server,
 including connections waiting for the WebSocket upgrade. At capacity it closes
 new connections before the upgrade. A caller can reconnect after a slot is free.
+The client has five seconds from admission to finish sending the HTTP upgrade
+headers. Partial headers do not extend this deadline. Expiry closes the socket
+and frees its slot. Established WebSocket sessions have no such idle timeout.
 
 ```json
 { "id": 1, "type": "get_ui_tree" }
