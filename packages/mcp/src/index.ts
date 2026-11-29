@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isIP } from "node:net";
 import { readFileSync } from "node:fs";
 import { spatialTools, spatialBatchArguments, type GuaSpatialAdvertisement, type GuaSpatialBatch, type GuaSpatialBatchResult } from "gua-world-tools";
 import { isSpatialBatchResult } from "./spatial-result.js";
@@ -1073,9 +1074,13 @@ function compactResult<T extends Record<string, unknown>>(value: T): T {
 }
 
 function openBridgeSocket(url: string, ca?: string): WebSocket {
-  if (new URL(url).protocol !== "wss:") return new WebSocket(url);
+  const endpoint = new URL(url);
+  if (endpoint.protocol !== "wss:") return new WebSocket(url);
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0")
     throw new Error("Gua requires TLS certificate verification.");
+  // Older Bun WebSockets accept a trusted certificate with a mismatched IP.
+  if (isIP(endpoint.hostname.replace(/^\[|\]$/g, "")) && !Bun.semver.satisfies(Bun.version, ">=1.4.0"))
+    throw new Error("WSS with an IP address requires Bun 1.4.0 or newer. Use the DNS name in the certificate.");
   const BunWebSocket = WebSocket as typeof WebSocket & (new (url: string, options: Bun.WebSocketOptions) => WebSocket);
   return new BunWebSocket(url, { tls: { rejectUnauthorized: true, ca } });
 }

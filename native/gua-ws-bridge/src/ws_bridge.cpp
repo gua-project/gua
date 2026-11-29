@@ -1,7 +1,7 @@
 #include "gua/gua.h"
 #include "gua/build_config.h"
 #include "gua/ws_bridge.hpp"
-#include "socket_platform.hpp"
+#include "transport.hpp"
 #include "../../gua-core/src/value_json.hpp"
 
 #include <algorithm>
@@ -29,6 +29,7 @@
 
 namespace {
 
+using gua::ws::Transport;
 using gua::ws::platform::NetworkSession;
 using gua::ws::platform::Socket;
 using gua::ws::platform::SocketHandle;
@@ -93,7 +94,7 @@ struct Command {
 struct ClientConnection {
     SocketHandle socket = invalid_socket;
     // A snapshot publisher can outlive the worker; never reuse its descriptor for another peer.
-    std::shared_ptr<Socket> socket_lifetime;
+    std::shared_ptr<Transport> transport;
     std::shared_ptr<std::mutex> send_mutex;
     unsigned long long game_input_owner_id = 0;
     unsigned long long observe_client_id = 0;
@@ -263,11 +264,11 @@ std::string websocket_accept_key(std::string_view key)
     return base64_encode(digest.data(), digest.size());
 }
 
-void send_all(SocketHandle socket, const std::uint8_t* data, std::size_t size)
+void send_all(Transport& socket, const std::uint8_t* data, std::size_t size)
 {
     std::size_t sent = 0;
     while (sent < size) {
-        const std::ptrdiff_t result = gua::ws::platform::send_some(socket, data + sent, size - sent);
+        const std::ptrdiff_t result = socket.send(data + sent, size - sent);
         if (result <= 0) {
             throw std::runtime_error("send failed");
         }
@@ -275,17 +276,17 @@ void send_all(SocketHandle socket, const std::uint8_t* data, std::size_t size)
     }
 }
 
-void send_all(SocketHandle socket, std::string_view text)
+void send_all(Transport& socket, std::string_view text)
 {
     send_all(socket, reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
 }
 
-std::vector<std::uint8_t> recv_exact(SocketHandle socket, std::size_t size)
+std::vector<std::uint8_t> recv_exact(Transport& socket, std::size_t size)
 {
     std::vector<std::uint8_t> data(size);
     std::size_t received = 0;
     while (received < size) {
-        const std::ptrdiff_t result = gua::ws::platform::receive_some(socket, data.data() + received, size - received);
+        const std::ptrdiff_t result = socket.receive(data.data() + received, size - received);
         if (result <= 0) {
             throw std::runtime_error("connection closed");
         }
@@ -297,13 +298,13 @@ std::vector<std::uint8_t> recv_exact(SocketHandle socket, std::size_t size)
 using HandshakeClock = std::chrono::steady_clock;
 constexpr auto header_timeout = std::chrono::seconds(5);
 
-std::size_t receive_before(SocketHandle socket, std::uint8_t* buffer, std::size_t size,
+std::size_t receive_before(Transport& socket, std::uint8_t* buffer, std::size_t size,
     HandshakeClock::time_point deadline)
 {
     for (;;) {
         const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - HandshakeClock::now());
         if (remaining.count() <= 0) throw std::runtime_error("WebSocket setup timed out");
-        const auto result = gua::ws::platform::receive_for(socket, buffer, size, static_cast<int>(remaining.count()));
+        const auto result = socket.receive_for(buffer, size, static_cast<int>(remaining.count()));
         if (!result) continue;
         if (*result <= 0) {
             throw std::runtime_error("failed to read handshake");
@@ -313,7 +314,7 @@ std::size_t receive_before(SocketHandle socket, std::uint8_t* buffer, std::size_
     }
 }
 
-std::string read_http_headers(SocketHandle socket, HandshakeClock::time_point deadline)
+std::string read_http_headers(Transport& socket, HandshakeClock::time_point deadline)
 {
     std::string headers;
     std::array<char, 1024> buffer {};
@@ -362,7 +363,7 @@ std::optional<std::string> header_value(std::string_view headers, std::string_vi
     return std::nullopt;
 }
 
-void perform_handshake(SocketHandle socket, HandshakeClock::time_point deadline)
+void perform_handshake(Transport& socket, HandshakeClock::time_point deadline)
 {
     const std::string headers = read_http_headers(socket, deadline);
     const std::optional<std::string> key = header_value(headers, "Sec-WebSocket-Key");
@@ -379,7 +380,7 @@ void perform_handshake(SocketHandle socket, HandshakeClock::time_point deadline)
     send_all(socket, response);
 }
 
-void authenticate_client(SocketHandle socket, std::string_view expected)
+void authenticate_client(Transport& socket, std::string_view expected)
 {
     const auto deadline = HandshakeClock::now() + std::chrono::seconds(5);
     const auto fill = [&](auto& bytes) {
@@ -402,7 +403,7 @@ void authenticate_client(SocketHandle socket, std::string_view expected)
     if (difference != 0) throw std::runtime_error("WebSocket authentication failed");
 }
 
-std::optional<std::string> read_text_frame(SocketHandle socket)
+std::optional<std::string> read_text_frame(Transport& socket)
 {
     const auto header = recv_exact(socket, 2);
     const std::uint8_t opcode = header[0] & 0x0fU;
@@ -440,7 +441,7 @@ std::optional<std::string> read_text_frame(SocketHandle socket)
     return std::string(payload.begin(), payload.end());
 }
 
-void send_text_frame(SocketHandle socket, std::string_view text)
+void send_text_frame(Transport& socket, std::string_view text)
 {
     std::vector<std::uint8_t> frame;
     frame.push_back(0x81U);
@@ -1222,7 +1223,8 @@ namespace gua::ws {
 
 class BridgeServer::Impl {
 public:
-    Impl(BridgeHandlers handlers, BridgeOptions options, const BridgeAccessOptions& access, std::string key)
+    Impl(BridgeHandlers handlers, BridgeOptions options, const BridgeAccessOptions& access, std::string key,
+        const BridgeTlsOptions* tls = nullptr)
         : handlers_(std::move(handlers))
         , listen_endpoint_{ .port = options.port }
         , network_key_(std::move(key))
@@ -1231,6 +1233,7 @@ public:
         constexpr std::array<std::uint8_t, 4> loopback{127, 0, 0, 1};
         switch (access.mode) {
         case BridgeAccessMode::Loopback:
+            if (tls) throw std::invalid_argument("TLS requires Network mode");
             if (!network_key_.empty()) throw std::invalid_argument("Network key requires Network mode");
             if (access.bind_address && *access.bind_address != loopback)
                 throw std::invalid_argument("Loopback requires 127.0.0.1");
@@ -1244,6 +1247,13 @@ public:
                 throw std::runtime_error("Network requires a development build");
             if ((*access.bind_address)[0] == 0 || (*access.bind_address)[0] >= 224)
                 throw std::invalid_argument("Network requires a unicast IPv4 bind address");
+            if (tls) {
+#ifdef GUA_BRIDGE_TLS
+                tls_server_ = make_tls_server(*tls);
+#else
+                throw std::runtime_error("Native bridge TLS was not enabled at build time");
+#endif
+            }
             listen_endpoint_.address = 0;
             for (const auto octet : *access.bind_address) listen_endpoint_.address = (listen_endpoint_.address << 8) | octet;
             break;
@@ -1289,7 +1299,7 @@ public:
         {
             const std::lock_guard lock(clients_mutex_);
             for (const auto& worker : workers_) {
-                gua::ws::platform::shutdown_socket(worker.socket);
+                if (worker.transport) worker.transport->interrupt();
             }
         }
         if (thread_.joinable()) {
@@ -1342,7 +1352,7 @@ public:
                 send_text_frame(client, message);
             } catch (...) {
                 failed_clients.push_back(client.socket);
-                gua::ws::platform::shutdown_socket(client.socket);
+                client.transport->interrupt();
             }
         }
 
@@ -1380,7 +1390,7 @@ private:
             started.set_value(true);
             startup_reported = true;
             const auto ip = endpoint.address;
-            std::cout << "Gua WebSocket bridge listening on ws://" << (ip >> 24) << '.' << ((ip >> 16) & 255)
+            std::cout << "Gua WebSocket bridge listening on " << (tls_server_ ? "wss://" : "ws://") << (ip >> 24) << '.' << ((ip >> 16) & 255)
                       << '.' << ((ip >> 8) & 255) << '.' << (ip & 255) << ':' << endpoint.port << std::endl;
 
             while (running_.load()) {
@@ -1410,7 +1420,7 @@ private:
     }
 
     struct Worker {
-        SocketHandle socket = invalid_socket;
+        std::shared_ptr<Transport> transport;
         std::thread thread;
     };
 
@@ -1421,17 +1431,17 @@ private:
         if (!running_.load()) return;
 
         auto available = std::find_if(workers_.begin(), workers_.end(), [](const Worker& worker) {
-            return worker.socket == invalid_socket;
+            return !worker.transport;
         });
         if (available == workers_.end()) return;
 
         Worker& worker = *available;
         // A slot becomes available after its previous thread finishes all shared cleanup.
         if (worker.thread.joinable()) worker.thread.join();
-        const SocketHandle handle = client.get();
         try {
-            worker.thread = std::thread([this, &worker, deadline, client = std::make_shared<Socket>(std::move(client))]() {
-                const SocketHandle socket = client->get();
+            auto transport = tls_server_ ? tls_server_->accept(std::move(client)) : std::make_shared<PlainTransport>(std::move(client));
+            worker.thread = std::thread([this, &worker, deadline, client = transport]() {
+                const SocketHandle socket = client->handle();
                 try {
                     serve_client(client, deadline);
                 } catch (const std::exception& error) {
@@ -1439,25 +1449,26 @@ private:
                 }
                 const std::lock_guard cleanup(clients_mutex_);
                 std::erase_if(clients_, [socket](const ClientConnection& entry) { return entry.socket == socket; });
-                gua::ws::platform::shutdown_socket(socket);
-                worker.socket = invalid_socket;
+                client->interrupt();
+                worker.transport.reset();
             });
-            worker.socket = handle;
+            worker.transport = std::move(transport);
         } catch (const std::system_error&) {
             std::cerr << "Gua bridge could not start a client thread" << std::endl;
         }
     }
 
-    void serve_client(const std::shared_ptr<Socket>& owned, HandshakeClock::time_point deadline)
+    void serve_client(const std::shared_ptr<Transport>& owned, HandshakeClock::time_point deadline)
     {
-        const auto client = owned->get();
+        auto& client = *owned;
+        client.handshake(deadline);
         perform_handshake(client, deadline);
         if (!network_key_.empty()) {
             authenticate_client(client, network_key_);
             ::send_text_frame(client, R"({"type":"authenticated"})");
         }
         ClientConnection connection {
-            client,
+            client.handle(),
             owned,
             std::make_shared<std::mutex>(),
             handlers_.create_game_input_owner ? handlers_.create_game_input_owner() : 0,
@@ -1509,7 +1520,7 @@ private:
             const std::lock_guard lock(clients_mutex_);
             clients_.erase(
                 std::remove_if(clients_.begin(), clients_.end(), [&](const ClientConnection& entry) {
-                    return entry.socket == client;
+                    return entry.socket == client.handle();
                 }),
                 clients_.end());
         }
@@ -1519,7 +1530,7 @@ private:
     static void send_text_frame(const ClientConnection& client, std::string_view text)
     {
         const std::lock_guard lock(*client.send_mutex);
-        ::send_text_frame(client.socket, text);
+        ::send_text_frame(*client.transport, text);
     }
 
     [[nodiscard]] std::string handle_command(std::string_view message, unsigned long long game_input_owner_id, unsigned long long observe_client_id, unsigned long long spatial_client_id, GuardedRequests& guarded_requests)
@@ -1838,6 +1849,7 @@ private:
     BridgeHandlers handlers_;
     gua::ws::platform::IPv4Endpoint listen_endpoint_;
     const std::string network_key_;
+    std::unique_ptr<TlsServer> tls_server_;
     std::atomic_bool running_ = false;
     std::atomic<unsigned short> bound_port_ = 0;
     std::thread thread_;
@@ -1860,6 +1872,12 @@ BridgeServer::BridgeServer(BridgeHandlers handlers, BridgeOptions options, Bridg
 
 BridgeServer::BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access, std::string network_key)
     : impl_(std::make_unique<Impl>(std::move(handlers), options, access, std::move(network_key)))
+{
+}
+
+BridgeServer::BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access,
+    std::string network_key, BridgeTlsOptions tls)
+    : impl_(std::make_unique<Impl>(std::move(handlers), options, access, std::move(network_key), &tls))
 {
 }
 

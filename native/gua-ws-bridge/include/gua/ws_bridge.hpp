@@ -153,6 +153,11 @@ struct BridgeAccessOptions {
     std::optional<std::array<std::uint8_t, 4>> bind_address;
 };
 
+struct BridgeTlsOptions {
+    std::string certificate_chain_file;
+    std::string private_key_file;
+};
+
 class BridgeServer {
 public:
     BridgeServer(BridgeHandlers handlers, BridgeOptions options = {});
@@ -160,6 +165,9 @@ public:
     BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access);
     // Development builds only. Supply 32 random bytes encoded as 64 lowercase hex digits.
     BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access, std::string network_key);
+    // Requires a TLS-enabled build. Invalid or missing PEM credentials fail before listening.
+    BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access,
+        std::string network_key, BridgeTlsOptions tls);
     BridgeServer(const BridgeServer&) = delete;
     BridgeServer& operator=(const BridgeServer&) = delete;
     BridgeServer(BridgeServer&&) noexcept;
