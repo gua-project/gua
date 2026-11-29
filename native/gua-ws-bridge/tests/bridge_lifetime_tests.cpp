@@ -4,6 +4,7 @@
 #include <cassert>
 #include <chrono>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,42 @@ static void check_listener_endpoint(gua::ws::platform::IPv4Endpoint requested)
     assert(actual.port != 0);
     assert(wake_listener(actual));
     assert(accept_socket(listener.get()).valid());
+}
+
+template<typename Error>
+static void expect_access_rejection(gua::ws::BridgeAccessOptions access, std::string_view reason)
+{
+    try {
+        gua::ws::BridgeServer bridge({}, { .port = 0 }, access);
+        assert(false && "invalid or unavailable access must fail during construction");
+    } catch (const Error& error) {
+        assert(error.what() == reason);
+    }
+}
+
+static void check_access_options()
+{
+    using namespace gua::ws;
+    using Address = std::array<std::uint8_t, 4>;
+    const Address local{127, 0, 0, 1};
+    const Address lan{192, 0, 2, 1};
+    expect_access_rejection<std::invalid_argument>({ .bind_address = lan }, "Loopback requires 127.0.0.1");
+    expect_access_rejection<std::invalid_argument>({ .mode = BridgeAccessMode::Network },
+        "Network requires an explicit IPv4 bind address");
+    expect_access_rejection<std::runtime_error>({ .mode = BridgeAccessMode::Network, .bind_address = lan },
+        "Authenticated Network connections are unavailable");
+    expect_access_rejection<std::runtime_error>({ .mode = BridgeAccessMode::Network, .bind_address = local },
+        "Authenticated Network connections are unavailable");
+    expect_access_rejection<std::invalid_argument>({ .mode = static_cast<BridgeAccessMode>(99) },
+        "Unknown bridge access mode");
+
+    BridgeServer bridge({}, { .port = 0 }, { .mode = BridgeAccessMode::Loopback, .bind_address = local });
+    bridge.start();
+    assert(bridge.running());
+    const platform::NetworkSession network;
+    assert(bridge.port() != 0 && platform::wake_listener({ .port = bridge.port() }));
+    bridge.stop();
+    assert(!bridge.running());
 }
 
 int main(int argc, char** argv)
@@ -60,6 +97,7 @@ int main(int argc, char** argv)
         R"({"id":1,"type":"find_game_input_actions","tags":["x",]})"));
 
     const gua::ws::platform::IPv4Endpoint defaults;
+    check_access_options();
     assert(defaults.address == 0x7f000001);
     check_listener_endpoint(defaults);
 #if defined(_WIN32) || defined(__linux__)
