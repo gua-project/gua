@@ -62,7 +62,7 @@ int main(int argc, char** argv)
         gua::ws::BridgeServer bridge({ .get_snapshot_json = [] { return "{}"; } }, { .port = 0 });
         bridge.start();
         if (!bridge.running()) return 1;
-        std::cout << "PORT=" << bridge.port() << std::endl;
+        std::cerr << "PORT=" << bridge.port() << std::endl;
         std::string stop;
         std::getline(std::cin, stop);
         return 0;

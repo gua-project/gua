@@ -23,10 +23,10 @@ def upgrade(client):
 def run(executable):
     with subprocess.Popen(
         [executable, "--connection-limit-fixture"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     ) as bridge, ExitStack() as sockets:
         try:
-            port_line = next(line for line in bridge.stdout if line.startswith("PORT="))
+            port_line = next(line for line in bridge.stderr if line.startswith("PORT="))
             endpoint = ("127.0.0.1", int(port_line[5:]))
 
             def connect():
