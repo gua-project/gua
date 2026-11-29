@@ -68,7 +68,8 @@ int main(int argc, char** argv)
         }
         return 1;
     }
-    if (argc == 2 && std::string_view(argv[1]) == "--authentication-fixture") {
+    const bool message_limit_fixture = argc == 2 && std::string_view(argv[1]) == "--message-limit-fixture";
+    if (message_limit_fixture || (argc == 2 && std::string_view(argv[1]) == "--authentication-fixture")) {
         std::string key;
         std::getline(std::cin, key);
         std::atomic<int> owners{}, snapshots{}, commands{};
@@ -88,7 +89,9 @@ int main(int argc, char** argv)
         std::string stop;
         std::getline(std::cin, stop);
         bridge.stop();
-        return owners == 1 && snapshots == 1 && commands == 1 ? 0 : 1;
+        const int expected_sessions = message_limit_fixture ? 3 : 1;
+        const int expected_commands = message_limit_fixture ? 2 : 1;
+        return owners == expected_sessions && snapshots == expected_sessions && commands == expected_commands ? 0 : 1;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--connection-limit-fixture") {
         gua::ws::BridgeServer bridge({ .get_snapshot_json = [] { return "{}"; } }, { .port = 0 });

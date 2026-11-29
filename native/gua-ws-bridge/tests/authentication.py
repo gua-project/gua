@@ -11,9 +11,16 @@ from contextlib import ExitStack
 from connection_limit import upgrade
 
 
-def send_text(client, payload):
+def send_text(client, payload, *, final=True):
     mask = secrets.token_bytes(4)
-    client.sendall(bytes([0x81, 0x80 | len(payload)]) + mask
+    size = len(payload)
+    if size < 126:
+        length = bytes([0x80 | size])
+    elif size <= 65535:
+        length = b"\xfe" + size.to_bytes(2, "big")
+    else:
+        length = b"\xff" + size.to_bytes(8, "big")
+    client.sendall(bytes([0x81 if final else 0x01]) + length + mask
                    + bytes(value ^ mask[i % 4] for i, value in enumerate(payload)))
 
 
@@ -32,10 +39,33 @@ def expect_close(client):
         pass
 
 
-def run(executable):
+def check_message_limit(connect_authenticated):
+    limit = 1024 * 1024
+    client, stream = connect_authenticated()
+    command = b'{"id":2,"type":"get_version"}'
+    send_text(client, command.ljust(limit))
+    if read_message(stream) != {"id": 2, "ok": True, "result": 42}:
+        raise AssertionError("command at the limit did not complete")
+    try:
+        send_text(client, command.ljust(limit + 1))
+        if stream.read(1):
+            raise AssertionError("oversized command received a response")
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        pass
+    client, stream = connect_authenticated()
+    send_text(client, b'{"id":', final=False)
+    expect_close(client)
+    client, stream = connect_authenticated()
+    send_text(client, b'{"id":3,"type":"get_version"}')
+    if read_message(stream) != {"id": 3, "ok": True, "result": 42}:
+        raise AssertionError("new session failed after an oversized command")
+
+
+def run(executable, limits=False):
     key = secrets.token_hex(32)
     wrong = secrets.token_hex(32)
-    with subprocess.Popen([executable, "--authentication-fixture"], stdin=subprocess.PIPE,
+    fixture = "--message-limit-fixture" if limits else "--authentication-fixture"
+    with subprocess.Popen([executable, fixture], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as bridge, ExitStack() as stack:
         try:
             bridge.stdin.write(key + "\n")
@@ -54,29 +84,25 @@ def run(executable):
                 upgrade(client)
                 return client
 
-            pending = connect()
-            started = time.monotonic()
-            command = b'{"id":1,"type":"get_version"}'
-            for first in [wrong.encode(), command]:
-                rejected = connect()
-                send_text(rejected, first)
-                expect_close(rejected)
+            def connect_authenticated():
+                accepted = connect()
+                send_text(accepted, key.encode())
+                stream = stack.enter_context(accepted.makefile("rb"))
+                if read_message(stream) != {"type": "authenticated"}:
+                    raise AssertionError("authentication acknowledgement missing")
+                if read_message(stream) != {"type": "snapshot", "snapshot": {}}:
+                    raise AssertionError("authenticated snapshot missing")
+                return accepted, stream
 
-            accepted = connect()
-            send_text(accepted, key.encode())
-            stream = stack.enter_context(accepted.makefile("rb"))
-            if read_message(stream) != {"type": "authenticated"}:
-                raise AssertionError("authentication acknowledgement missing")
-            if read_message(stream) != {"type": "snapshot", "snapshot": {}}:
-                raise AssertionError("authenticated snapshot missing")
-            send_text(accepted, command)
-            reply = read_message(stream)
-            if reply.get("id") != 1 or reply.get("result") != 42:
-                raise AssertionError("authenticated command result missing")
-            expect_close(pending)
-            if not 4.5 <= time.monotonic() - started < 7:
-                raise AssertionError("unexpected authentication deadline")
+            if limits:
+                check_message_limit(connect_authenticated)
+            else:
+                check_authentication(connect, connect_authenticated, wrong)
             stdout, stderr = bridge.communicate("\n", timeout=5)
+            if limits and stderr.count("WebSocket frame is too large") != 1:
+                raise AssertionError("expected one rejection by the frame size check")
+            if limits and stderr.count("expected one final uncompressed WebSocket text frame") != 1:
+                raise AssertionError("expected one rejection of a fragmented message")
             if any(secret in stdout + stderr for secret in (key, wrong)):
                 raise AssertionError("authentication material appeared in fixture output")
             if bridge.returncode:
@@ -86,5 +112,24 @@ def run(executable):
                 bridge.kill()
 
 
+def check_authentication(connect, connect_authenticated, wrong):
+    pending = connect()
+    started = time.monotonic()
+    command = b'{"id":1,"type":"get_version"}'
+    for first in [wrong.encode(), command]:
+        rejected = connect()
+        send_text(rejected, first)
+        expect_close(rejected)
+
+    accepted, stream = connect_authenticated()
+    send_text(accepted, command)
+    reply = read_message(stream)
+    if reply.get("id") != 1 or reply.get("result") != 42:
+        raise AssertionError("authenticated command result missing")
+    expect_close(pending)
+    if not 4.5 <= time.monotonic() - started < 7:
+        raise AssertionError("unexpected authentication deadline")
+
+
 if __name__ == "__main__":
-    run(sys.argv[1])
+    run(sys.argv[1], sys.argv[2:] == ["limits"])

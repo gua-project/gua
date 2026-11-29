@@ -28,7 +28,10 @@ if(BUILD_TESTING)
             add_test(NAME gua-ws-authentication
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/authentication.py"
                         "$<TARGET_FILE:gua-ws-bridge-tests>")
-            set_tests_properties(gua-ws-authentication PROPERTIES TIMEOUT 30)
+            add_test(NAME gua-ws-message-limit
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/authentication.py"
+                        "$<TARGET_FILE:gua-ws-bridge-tests>" limits)
+            set_tests_properties(gua-ws-authentication gua-ws-message-limit PROPERTIES TIMEOUT 30)
         endif()
     endif()
     if(NOT GUA_DISTRIBUTION_FLAVOR STREQUAL "development")
