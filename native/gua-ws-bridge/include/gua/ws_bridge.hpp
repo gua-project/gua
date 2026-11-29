@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -142,9 +145,20 @@ struct BridgeOptions {
     unsigned short port = 8765;
 };
 
+enum class BridgeAccessMode { Loopback, Network };
+
+struct BridgeAccessOptions {
+    BridgeAccessMode mode = BridgeAccessMode::Loopback;
+    // IPv4 octets in dotted-decimal order. Network requires an explicit address.
+    std::optional<std::array<std::uint8_t, 4>> bind_address;
+};
+
 class BridgeServer {
 public:
     BridgeServer(BridgeHandlers handlers, BridgeOptions options = {});
+    // Invalid settings throw std::invalid_argument. Network throws std::runtime_error
+    // until authenticated connections are supported. Both fail before opening a socket.
+    BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access);
     BridgeServer(const BridgeServer&) = delete;
     BridgeServer& operator=(const BridgeServer&) = delete;
     BridgeServer(BridgeServer&&) noexcept;

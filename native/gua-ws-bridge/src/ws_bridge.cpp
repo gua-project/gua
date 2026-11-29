@@ -1181,11 +1181,24 @@ namespace gua::ws {
 
 class BridgeServer::Impl {
 public:
-    Impl(BridgeHandlers handlers, BridgeOptions options)
+    Impl(BridgeHandlers handlers, BridgeOptions options, const BridgeAccessOptions& access)
         : handlers_(std::move(handlers))
         , listen_endpoint_{ .port = options.port }
         , bound_port_(options.port)
     {
+        constexpr std::array<std::uint8_t, 4> loopback{127, 0, 0, 1};
+        switch (access.mode) {
+        case BridgeAccessMode::Loopback:
+            if (access.bind_address && *access.bind_address != loopback)
+                throw std::invalid_argument("Loopback requires 127.0.0.1");
+            break;
+        case BridgeAccessMode::Network:
+            if (!access.bind_address)
+                throw std::invalid_argument("Network requires an explicit IPv4 bind address");
+            throw std::runtime_error("Authenticated Network connections are unavailable");
+        default:
+            throw std::invalid_argument("Unknown bridge access mode");
+        }
     }
 
     ~Impl()
@@ -1768,7 +1781,12 @@ private:
 };
 
 BridgeServer::BridgeServer(BridgeHandlers handlers, BridgeOptions options)
-    : impl_(std::make_unique<Impl>(std::move(handlers), options))
+    : BridgeServer(std::move(handlers), options, {})
+{
+}
+
+BridgeServer::BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access)
+    : impl_(std::make_unique<Impl>(std::move(handlers), options, access))
 {
 }
 
