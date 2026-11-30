@@ -40,17 +40,27 @@ if (network) {
 
 using (var client = Connect(key)) {
     if (ReadScore(client) != initial) throw new InvalidDataException("Score changed before the authorized click.");
-    if (client.EnqueueAction(new(GuaActionType.Click, "play"), out var id) != GuaActionError.None || id == 0)
-        throw new InvalidOperationException("Click was not accepted.");
-    var timer = Stopwatch.StartNew();
-    GuaActionEvent action;
-    while (!client.TryPollActionEvent(id, out action)) {
-        if (timer.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("Click completion timed out.");
-        Thread.Sleep(20);
-    }
-    if (!action.Succeeded || action.Error != GuaActionError.None || action.RequestId != id ||
-        action.Action != GuaActionType.Click || action.NodeId != "play") throw new InvalidDataException("Incorrect click completion.");
+    var focus = Perform(client, GuaActionType.Focus);
+    if (focus.Succeeded || focus.Error != GuaActionError.Unsupported)
+        throw new InvalidDataException("Touch-only sample did not report unsupported focus.");
+    var click = Perform(client, GuaActionType.Click);
+    if (!click.Succeeded || click.Error != GuaActionError.None) throw new InvalidDataException("Click failed.");
 }
 using var reconnected = Connect(key);
 if (ReadScore(reconnected) != initial + 1) throw new InvalidDataException("Reconnected client did not observe exactly one point.");
 Console.WriteLine($"Gua iOS {args[0]} passed: score {initial} -> {initial + 1}, click completed, fresh connection verified.");
+
+static GuaActionEvent Perform(GuaWebSocketContext client, GuaActionType type)
+{
+    if (client.EnqueueAction(new(type, "play"), out var id) != GuaActionError.None || id == 0)
+        throw new InvalidOperationException($"{type} was not accepted.");
+    var timer = Stopwatch.StartNew();
+    GuaActionEvent action;
+    while (!client.TryPollActionEvent(id, out action)) {
+        if (timer.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException($"{type} completion timed out.");
+        Thread.Sleep(20);
+    }
+    if (action.RequestId != id || action.Action != type || action.NodeId != "play")
+        throw new InvalidDataException($"Incorrect {type} completion.");
+    return action;
+}

@@ -38,6 +38,13 @@ if(GUA_BUILD_IOS_LAN_SAMPLE AND NOT (CMAKE_SYSTEM_NAME STREQUAL "iOS" AND
     message(FATAL_ERROR "The iOS LAN sample requires iOS, development flavor and explicit remote automation")
 endif()
 
+if(GUA_BUILD_IOS_LAN_SAMPLE AND BUILD_SHARED_LIBS)
+    message(FATAL_ERROR "The iOS LAN sample embeds Gua statically; configure with BUILD_SHARED_LIBS=OFF")
+endif()
+if(GUA_BUILD_IOS_LAN_SAMPLE AND CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 16.3)
+    message(FATAL_ERROR "The iOS LAN sample requires iOS 16.3 or newer for floating-point std::to_chars")
+endif()
+
 if(GUA_ENABLE_REMOTE_AUTOMATION AND (GUA_DESKTOP_NATIVE OR GUA_BUILD_IOS_LAN_SAMPLE) AND NOT EMSCRIPTEN)
     set(GUA_BUILD_WS_BRIDGE_DEFAULT ON)
 else()

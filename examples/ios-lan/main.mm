@@ -81,6 +81,17 @@
 - (void)frame {
     gua_action_request_t request{};
     request.struct_size = sizeof(request);
+    if (gua_runtime_consume_action_request(_runtime, GUA_ACTION_FOCUS, "play", &request)) {
+        // This touch-only sample does not move keyboard or accessibility focus.
+        gua_action_result_t result{};
+        result.struct_size = sizeof(result);
+        result.request_id = request.request_id;
+        result.action = GUA_ACTION_FOCUS;
+        result.status = GUA_ACTION_STATUS_FAILED;
+        result.error_code = GUA_ACTION_ERROR_UNSUPPORTED;
+        result.node_id = "play";
+        gua_runtime_emit_action_result(_runtime, &result);
+    }
     bool clicked = gua_runtime_consume_action_request(_runtime, GUA_ACTION_CLICK, "play", &request);
     if (clicked) [self play];
     CGRect rect = [_play convertRect:_play.bounds toView:self.view];

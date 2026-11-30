@@ -20,7 +20,7 @@ jobs:
         run: |
           for sdk in iphoneos iphonesimulator; do
             cmake -S . -B "build/$sdk" -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" \
-              -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+              -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.3 \
               -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON \
               -DGUA_BUILD_IOS_LAN_SAMPLE=ON -DGUA_BUILD_EXAMPLES=OFF -DGUA_BUILD_GODOT=OFF -DBUILD_TESTING=OFF
             cmake --build "build/$sdk" --config Debug --target gua-ios-lan -- CODE_SIGNING_ALLOWED=NO
