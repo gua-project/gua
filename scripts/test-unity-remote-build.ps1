@@ -39,14 +39,20 @@ Copy-Item -LiteralPath (Join-Path $NativeDirectory 'gua-build-manifest.json') -D
 @'
 using System;
 using System.IO;
+using System.Net;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Gua.Core;
 using Gua.Runtime;
 using Gua.Unity;
 using UnityEngine;
 public static class GuaVariantConsumer {
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    static void Run() {
+    static async void Run() {
         try {
             using var runtime=new GuaRuntime();
             using var identity=JsonDocument.Parse(runtime.GetBuildInfoJson());
@@ -66,9 +72,52 @@ public static class GuaVariantConsumer {
             }
             if(runtime.StartInspectorBridge(19463)!=remote) throw new Exception("Bridge availability mismatch");
             runtime.StopInspectorBridge();
+            await CheckAdapterBridge(remote, info.GetProperty("flavor").GetString()=="development");
             File.WriteAllText(Path.Combine(Application.dataPath,"..","result.json"),runtime.GetBuildInfoJson());
             Debug.Log("GUA_UNITY_VARIANT_PASS"); Application.Quit(0);
         } catch(Exception error) {Debug.LogException(error); Application.Quit(1);}
+    }
+
+    static async Task CheckAdapterBridge(bool remote, bool development) {
+        string previous = GuaUnityRuntime.InspectorBridgeUrl;
+        if(remote && !previous.StartsWith("ws://127.0.0.1:",StringComparison.Ordinal))
+            throw new Exception("Unity did not start its Loopback listener");
+        byte[] random = new byte[32];
+        using(var generator = RandomNumberGenerator.Create()) generator.GetBytes(random);
+        string key = BitConverter.ToString(random).Replace("-", "").ToLowerInvariant();
+        const int port = 19463;
+        if(GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,key,port))
+            throw new Exception("Network replaced a running listener");
+        GuaUnityRuntime.StopInspectorBridge();
+        if(GuaUnityRuntime.InspectorBridgeUrl.Length!=0) throw new Exception("Stopped listener still advertised");
+        if(remote && development) {
+            bool rejected = false;
+            try { GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,"",port); }
+            catch(ArgumentException) { rejected = true; }
+            if(!rejected || GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,key,port,"missing.pem","missing.key"))
+                throw new Exception("Invalid Network configuration accepted");
+        }
+        if(GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,key,port)!=(remote && development))
+            throw new Exception("Unity Network availability mismatch");
+        if(remote && development) {
+            if(GuaUnityRuntime.InspectorBridgeUrl!="ws://127.0.0.1:19463") throw new Exception("Wrong Network endpoint");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var client = new ClientWebSocket();
+            await client.ConnectAsync(new Uri(GuaUnityRuntime.InspectorBridgeUrl),timeout.Token);
+            await client.SendAsync(new ArraySegment<byte>(Encoding.ASCII.GetBytes(key)),WebSocketMessageType.Text,true,timeout.Token);
+            var buffer = new byte[128];
+            using var message = new MemoryStream();
+            WebSocketReceiveResult frame;
+            do {
+                frame = await client.ReceiveAsync(new ArraySegment<byte>(buffer),timeout.Token);
+                if(frame.MessageType!=WebSocketMessageType.Text) throw new Exception("Expected authenticated response");
+                message.Write(buffer,0,frame.Count);
+            } while(!frame.EndOfMessage);
+            using var ack = JsonDocument.Parse(message.ToArray());
+            if(ack.RootElement.GetProperty("type").GetString()!="authenticated") throw new Exception("Missing authentication acknowledgment");
+        }
+        GuaUnityRuntime.StopInspectorBridge();
+        if(remote && !GuaUnityRuntime.StartInspectorBridge(new Uri(previous).Port)) throw new Exception("Failed to restore Loopback");
     }
 }
 '@ | Set-Content (Join-Path $fixture 'Assets/GuaVariantConsumer.cs') -Encoding utf8NoBOM
