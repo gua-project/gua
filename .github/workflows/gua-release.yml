@@ -686,6 +686,8 @@ jobs:
         id: unity-setup
         uses: buildalon/unity-setup@v2
         with:
+          # Unity does not publish the 3.12.0 installer under the Windows x64 filename used by this action.
+          hub-version: ${{ matrix.kind != 'windows' && '3.12.0' || '' }}
           version-file: examples/unity-smoke/ProjectSettings/ProjectVersion.txt
           unity-version: 6000.5.3f1
           architecture: ${{ matrix.architecture }}
