@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -130,6 +131,47 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
     }
 
     public static void RunFrame() { if (activeRuntime != null && activeRuntime.enabled) activeRuntime.Tick(); }
+
+    // Listener controls are called on the Unity main thread after startup.
+    private static GuaRuntime? NativeBridgeRuntime
+    {
+        get {
+#if GUA_REMOTE_AUTOMATION
+            if (Application.platform != RuntimePlatform.WebGLPlayer && activeRuntime != null && activeRuntime.enabled)
+                return activeRuntime.runtime;
+#endif
+            return null;
+        }
+    }
+
+    public static string InspectorBridgeUrl => NativeBridgeRuntime?.InspectorBridgeUrl ?? string.Empty;
+
+    public static void StopInspectorBridge()
+    {
+#if GUA_REMOTE_AUTOMATION
+        NativeBridgeRuntime?.StopInspectorBridge();
+#endif
+    }
+
+    public static bool StartInspectorBridge(int port = 8765)
+    {
+#if GUA_REMOTE_AUTOMATION
+        return NativeBridgeRuntime?.StartInspectorBridge(port) ?? false;
+#else
+        return false;
+#endif
+    }
+
+    /// <summary>Start an authenticated development listener after stopping Loopback. Both PEM paths select TLS.</summary>
+    public static bool StartNetworkInspectorBridge(IPAddress bindAddress, string networkKey, int port = 8765,
+        string? certificateChainFile = null, string? privateKeyFile = null)
+    {
+#if GUA_REMOTE_AUTOMATION
+        return NativeBridgeRuntime?.StartNetworkInspectorBridge(bindAddress, networkKey, port, certificateChainFile, privateKeyFile) ?? false;
+#else
+        return false;
+#endif
+    }
     /// <summary>Bind additional state to an already published UI/Object ID, or
     /// the World. Retain and dispose the owner when replacing the host object.</summary>
     public static GuaObserveOwner CreateObserveOwner(GuaObserveSource source, string runtimeId = "") =>
