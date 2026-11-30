@@ -555,6 +555,9 @@ export async function findGameInputActionsCompatible(
 
 export class WebSocketInspectorClient implements GuaInspectorClient {
   private socket: WebSocket | null = null;
+  private connectingSocket: WebSocket | null = null;
+  private closed = false;
+  #networkKey?: string;
   private connectPromise: Promise<WebSocket> | null = null;
   private nextId = 1;
   private nextObserveHandle = 1;
@@ -565,7 +568,19 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
   constructor(
     private readonly url: string,
     private readonly requestTimeoutMs = 5000,
+    networkKey?: string,
   ) {
+    let endpoint: URL;
+    try { endpoint = new URL(url); } catch { throw new Error("Enter a valid WebSocket bridge URL."); }
+    if (!["ws:", "wss:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+      throw new Error("Use a ws:// or wss:// URL without credentials, query parameters or a fragment.");
+    if (networkKey !== undefined) {
+      if (!/^[0-9a-f]{64}$/.test(networkKey) || networkKey.length !== 64)
+        throw new Error("The Network key must contain 64 lowercase hexadecimal digits.");
+      if (endpoint.pathname !== "/" || endpoint.hostname.includes(networkKey))
+        throw new Error("Use only the Network bridge host and port in the URL.");
+      this.#networkKey = networkKey;
+    }
   }
 
   async getUiTree(): Promise<GuaUiTree> {
@@ -692,6 +707,10 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
   }
 
   close(): void {
+    this.connectingSocket?.close();
+    this.connectingSocket = null;
+    this.closed = true;
+    this.#networkKey = undefined;
     this.observeSubscriptions.clear();
     this.rejectAll(new Error("Gua Inspector WebSocket client closed."));
     this.socket?.close();
@@ -735,6 +754,7 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
   }
 
   private async connect(): Promise<WebSocket> {
+    if (this.closed) throw new Error("Gua Inspector WebSocket client closed.");
     if (this.socket !== null && this.socket.readyState === WebSocket.OPEN) {
       return this.socket;
     }
@@ -744,30 +764,51 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
     }
 
     const socket = new WebSocket(this.url);
+    this.connectingSocket = socket;
     const attempt = new Promise<WebSocket>((resolve, reject) => {
-
-      socket.addEventListener("open", () => {
-        if (this.connectPromise !== attempt) { socket.close(); reject(new Error("Gua Inspector connection attempt ended.")); return; }
+      const fail = () => {
+        clearTimeout(timer);
+        if (this.connectingSocket === socket) {
+          this.connectingSocket = null;
+          this.connectPromise = null;
+        }
+        reject(new Error("Gua Inspector connection or authentication failed."));
+      };
+      const timer = setTimeout(() => { socket.close(1000); fail(); }, this.requestTimeoutMs);
+      const ready = () => {
+        clearTimeout(timer);
+        this.connectingSocket = null;
         this.socket = socket;
         this.connectPromise = null;
         resolve(socket);
+      };
+      socket.addEventListener("open", () => {
+        if (this.connectingSocket !== socket) { fail(); socket.close(); return; }
+        if (this.#networkKey === undefined) ready();
+        else socket.send(this.#networkKey);
       });
 
       socket.addEventListener("message", (event) => {
-        if (this.socket === socket) this.handleMessage(event.data, socket);
+        if (this.socket === socket) { this.handleMessage(event.data, socket); return; }
+        if (this.connectingSocket !== socket) return;
+        try {
+          const ack = typeof event.data === "string" && JSON.parse(event.data);
+          if (ack?.type === "authenticated" && Object.keys(ack).length === 1) { ready(); return; }
+        } catch { /* Invalid acknowledgement. */ }
+        fail();
+        socket.close(1000);
       });
 
       socket.addEventListener("close", () => {
         for (const [id, owner] of this.observeSubscriptions) if (owner.socket === socket) this.observeSubscriptions.delete(id);
         const error = new Error("Gua Inspector WebSocket connection closed.");
-        if (this.connectPromise === attempt) { this.connectPromise = null; reject(error); }
+        fail();
         if (this.socket === socket) { this.socket = null; this.rejectAll(error); }
       });
 
       socket.addEventListener("error", () => {
-        const error = new Error(`Failed to connect to Gua bridge at ${this.url}.`);
-        if (this.connectPromise === attempt) { this.connectPromise = null; reject(error); }
-        if (this.socket === socket) this.rejectAll(error);
+        fail();
+        if (this.socket === socket) this.rejectAll(new Error("Gua Inspector WebSocket error."));
       });
     });
 

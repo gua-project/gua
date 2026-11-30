@@ -589,6 +589,14 @@ It verifies the certificate chain and endpoint name before sending
 `GUA_BRIDGE_KEY`, waits for the authenticated acknowledgement, and does not
 retry a failed TLS connection over plaintext.
 
+In the browser Inspector, enter the WebSocket URL and the Network key in
+separate fields, then select Connect. Leave the key empty for a legacy
+Loopback bridge. The Inspector keeps the key in memory for the active client
+and authenticates again when reconnecting. Select Mock to disconnect. For
+WSS, the browser must trust the certificate chain and its name must match the
+endpoint. Plain WS exposes the key and data to interception and tampering;
+use it only on a trusted, isolated development network.
+
 ```json
 { "id": 1, "type": "get_ui_tree" }
 { "id": 2, "type": "click_node", "nodeId": "start" }
