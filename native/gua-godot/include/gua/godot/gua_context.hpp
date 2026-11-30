@@ -6,6 +6,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/rect2.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/variant.hpp>
@@ -100,6 +101,8 @@ public:
     bool complete_game_input_request(const Dictionary& result);
     int tick_game_input_leases(double elapsed_ms);
     bool start_inspector_bridge(int port = 8765);
+    bool start_network_inspector_bridge(const PackedByteArray& bind_ipv4, const String& network_key,
+        int64_t port, const Variant& certificate_chain_file, const Variant& private_key_file);
     void stop_inspector_bridge();
     bool inspector_bridge_running() const;
     String inspector_bridge_url() const;

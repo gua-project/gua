@@ -142,6 +142,8 @@ describe("InspectorRecorder", () => {
     expect(recording.steps[0]?.secretKey).toBe("chat-secret");
     expect(JSON.stringify(recording)).not.toContain("not-written");
 
+    // Exercise the delayed replay path even when recording takes less than a millisecond.
+    recording.steps[0]!.relativeMilliseconds = 1;
     const commands: unknown[] = [];
     await replayRecording(recording, async () => ({ nodes: [] }) as never, async () => ({}) as never,
       { "chat-secret": "restored" }, async (command) => { commands.push(command); }, async () => ({
