@@ -7,6 +7,37 @@ on:
 permissions:
   contents: read
 jobs:
+  ios-development:
+    name: iOS development / device build and simulator smoke
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build development app for device and simulator
+        run: |
+          for sdk in iphoneos iphonesimulator; do
+            cmake -S . -B "build/$sdk" -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" \
+              -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+              -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON \
+              -DGUA_BUILD_IOS_LAN_SAMPLE=ON -DGUA_BUILD_EXAMPLES=OFF -DGUA_BUILD_GODOT=OFF -DBUILD_TESTING=OFF
+            cmake --build "build/$sdk" --config Debug --target gua-ios-lan -- CODE_SIGNING_ALLOWED=NO
+            app=$(find "build/$sdk" -type d -name gua-ios-lan.app | head -1)
+            test -x "$app/gua-ios-lan"
+            plutil -extract NSLocalNetworkUsageDescription raw "$app/Info.plist"
+            test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = org.gua-project.lan-development
+          done
+      - name: Launch iPhone simulator and exercise the loopback bridge
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid // empty')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          app=$(find build/iphonesimulator -type d -name gua-ios-lan.app | head -1)
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" org.gua-project.lan-development
+          dotnet run --project examples/ios-lan/client -- loopback
   windows-variants:
     name: Remote variant / ${{ matrix.name }}
     runs-on: windows-latest
