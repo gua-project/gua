@@ -18,6 +18,12 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     private bool disposed;
     public GuaWebSocketContext(string bridgeUrl, TimeSpan? requestTimeout = null) { uri = new Uri(bridgeUrl); this.requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(5); }
 
+#if NET10_0_OR_GREATER
+    private readonly GuaNetworkBridgeEndpoint? networkEndpoint;
+    public GuaWebSocketContext(GuaNetworkBridgeEndpoint endpoint, TimeSpan? requestTimeout = null)
+        : this(endpoint.Address.AbsoluteUri, requestTimeout) => networkEndpoint = endpoint;
+#endif
+
     public void WaitUntilAvailable(TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout; Exception? last = null;
@@ -232,17 +238,24 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
         using (var writer = new Utf8JsonWriter(stream)) { writer.WriteStartObject(); writer.WriteNumber("id", id); foreach (var property in source.RootElement.EnumerateObject()) property.WriteTo(writer); writer.WriteEndObject(); }
         return stream.ToArray();
     }
-    private void EnsureConnected()
-    {
-        if (disposed) throw new ObjectDisposedException(nameof(GuaWebSocketContext)); if (socket?.State == WebSocketState.Open) return;
-        socket?.Dispose(); socket = new ClientWebSocket(); using var cts = new CancellationTokenSource(requestTimeout);
-        try { socket.ConnectAsync(uri, cts.Token).GetAwaiter().GetResult(); connectionGeneration++; } catch { socket.Dispose(); socket = null; throw; }
-    }
+    private void EnsureConnected() => EnsureConnectedAsync(CancellationToken.None).GetAwaiter().GetResult();
+
     private async Task EnsureConnectedAsync(CancellationToken cancellationToken)
     {
-        if (disposed) throw new ObjectDisposedException(nameof(GuaWebSocketContext)); if (socket?.State == WebSocketState.Open) return;
-        socket?.Dispose(); socket = new ClientWebSocket(); using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); timeout.CancelAfter(requestTimeout);
-        try { await socket.ConnectAsync(uri, timeout.Token).ConfigureAwait(false); connectionGeneration++; } catch { socket.Dispose(); socket = null; throw; }
+        if (disposed) throw new ObjectDisposedException(nameof(GuaWebSocketContext));
+        if (socket?.State == WebSocketState.Open) return;
+        socket?.Dispose();
+        var candidate = socket = new ClientWebSocket();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(requestTimeout);
+        try {
+#if NET10_0_OR_GREATER
+            if (networkEndpoint != null) await networkEndpoint.ConnectAsync(candidate, timeout.Token).ConfigureAwait(false);
+            else
+#endif
+                await candidate.ConnectAsync(uri, timeout.Token).ConfigureAwait(false);
+            connectionGeneration++;
+        } catch { candidate.Dispose(); socket = null; throw; }
     }
     private void Send(byte[] payload) { using var cts = new CancellationTokenSource(requestTimeout); socket!.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Text, true, cts.Token).GetAwaiter().GetResult(); }
     private string Receive(TimeSpan? timeout = null)

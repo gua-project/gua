@@ -173,7 +173,11 @@ public sealed partial class GuaWebSocketContext
         var sourceId = GuardedSourceIdentity(GetObserveSnapshotJson());
         if (observedSourceId != null && observedSourceId != sourceId)
             throw new InvalidOperationException("source-mismatch");
-        var owned = new GuaWebSocketContext(uri.AbsoluteUri, requestTimeout);
+        var owned =
+#if NET10_0_OR_GREATER
+            networkEndpoint != null ? new GuaWebSocketContext(networkEndpoint, requestTimeout) :
+#endif
+            new GuaWebSocketContext(uri.AbsoluteUri, requestTimeout);
         try {
             owned.GetVersion().EnsureCompatible(requiredCapabilities: ["guarded_dispatch_v1"]);
             if (GuardedSourceIdentity(owned.GetObserveSnapshotJson()) != sourceId)
