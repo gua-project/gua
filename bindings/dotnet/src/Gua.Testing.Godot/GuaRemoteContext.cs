@@ -22,6 +22,10 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
         _requestTimeout = requestTimeout;
     }
 
+    private readonly GuaNetworkBridgeEndpoint? _networkEndpoint;
+    public GuaRemoteContext(GuaNetworkBridgeEndpoint endpoint, TimeSpan requestTimeout)
+        : this(endpoint.Address.AbsoluteUri, requestTimeout) => _networkEndpoint = endpoint;
+
     public GuaNodeState GetNodeState(string id)
     {
         var node = GetUiTree().FindNodeById(id)
@@ -525,11 +529,14 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_socket?.State == WebSocketState.Open) return;
         _socket?.Dispose();
-        _socket = new ClientWebSocket();
+        var candidate = _socket = new ClientWebSocket();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_requestTimeout);
-        try { await _socket.ConnectAsync(_bridgeUri, timeout.Token).ConfigureAwait(false); }
-        catch { _socket.Dispose(); _socket = null; throw; }
+        try {
+            if (_networkEndpoint == null) await candidate.ConnectAsync(_bridgeUri, timeout.Token).ConfigureAwait(false);
+            else await _networkEndpoint.ConnectAsync(candidate, timeout.Token).ConfigureAwait(false);
+        }
+        catch { candidate.Dispose(); _socket = null; throw; }
     }
 
     private async Task<string> ReceiveStringAsync(CancellationToken cancellationToken, TimeSpan? responseTimeout = null)
@@ -590,28 +597,7 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
         finally { _requestGate.Release(); }
     }
 
-    private void EnsureConnected()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_socket?.State == WebSocketState.Open)
-        {
-            return;
-        }
-
-        using var cts = new CancellationTokenSource(_requestTimeout);
-        _socket?.Dispose();
-        _socket = new ClientWebSocket();
-        try
-        {
-            _socket.ConnectAsync(_bridgeUri, cts.Token).GetAwaiter().GetResult();
-        }
-        catch
-        {
-            _socket.Dispose();
-            _socket = null;
-            throw;
-        }
-    }
+    private void EnsureConnected() => EnsureConnectedAsync(CancellationToken.None).GetAwaiter().GetResult();
 
     private void Send(byte[] payload)
     {
