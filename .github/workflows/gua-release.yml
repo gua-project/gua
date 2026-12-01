@@ -716,6 +716,16 @@ jobs:
           $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           $manifest.dependencies.PSObject.Properties.Remove('com.link1345.gua')
           $manifest | ConvertTo-Json -Depth 100 | Set-Content $manifestPath -Encoding utf8NoBOM
+      # Import the released package before starting the smoke's 120-second bridge wait.
+      - name: Import the packaged fixture on Intel macOS
+        if: matrix.rid == 'osx-x64'
+        timeout-minutes: 15
+        shell: bash
+        env:
+          UNITY_EXECUTABLE: ${{ steps.unity-setup.outputs.unity-editor-path }}
+        run: |
+          "$UNITY_EXECUTABLE" -batchmode -quit -disable-assembly-updater \
+            -projectPath "$GITHUB_WORKSPACE/examples/unity-smoke" -logFile -
       - name: Run Editor Play Mode external smoke
         if: matrix.kind != 'linux'
         shell: pwsh
