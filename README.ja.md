@@ -110,7 +110,7 @@ hostが入力pumpとcleanup経路を明示的に初期化するまで公開し�
 Player/Public Agent向けゲーム入力は別権限として既定拒否です。Debug Inspector用の
 入力経路を有効化してもWebMCPには公開されません。Godotでは`allow_player_agents`引数、
 Unityでは`AllowPlayerAgentSemanticInput` / `AllowPlayerAgentRawInput`を明示指定します。
-組み込み方法は[ブラウザWebMCP編](https://gua.orizika.com/ja/webmcp/)、詳細なAPIは
+組み込み方法は[ブラウザWebMCP編](https://core.gua-project.dev/ja/webmcp/)、詳細なAPIは
 [`gua-webmcp`パッケージリファレンス](packages/webmcp/README.md)を参照してください。
 Godot WebアドオンにはDebug用とRelease用のGDExtensionが個別に含まれます。
 Godot WebのExport presetで`Extension Support`を有効にすると、Godotが
@@ -201,10 +201,10 @@ Gua v1.0.4以降には、Linux／macOS platformで必要なcross-platform UPM na
 - **Gua.Testing.Recording:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Recording)](https://www.nuget.org/packages/Gua.Testing.Recording) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Recording)<br>
   再現可能なユーザーフローをSemantic操作として記録し、各stepをホスト側の完了と相関確認しながら再生します。壊れやすい座標や秘密値の平文を保存せず、regression flow、bug再現、scenario共有に利用できます。
 
-パッケージの選び方は[.NETパッケージガイド](https://gua.orizika.com/docs/dotnet-packages/)、
-具体的な実装・運用は[Gua.Runtime実装ガイド](https://gua.orizika.com/docs/gua-runtime/)、
-[Visualテスト実践](https://gua.orizika.com/visual-testing/)、
-[Recording実践](https://gua.orizika.com/recording/)を参照してください。
+パッケージの選び方は[.NETパッケージガイド](https://core.gua-project.dev/docs/dotnet-packages/)、
+具体的な実装・運用は[Gua.Runtime実装ガイド](https://core.gua-project.dev/docs/gua-runtime/)、
+[Visualテスト実践](https://core.gua-project.dev/visual-testing/)、
+[Recording実践](https://core.gua-project.dev/recording/)を参照してください。
 
 ## MCPとInspector
 
@@ -219,8 +219,8 @@ World selectorへ`relativeToObjectId`と`maxDistance`、任意の正の`limit`�
 `GuaAgentPolicy`は公開fieldのomit、redact、同型replace、数値quantizeとUI action allowlistを定義する。Debug snapshotは完全なtreeを維持し、Playerではsnapshot、query、wait、diagnostics、action認可に同じ投影を使う。debug logは公開せず、screenshotも既定で拒否する。hostが必要性を判断した場合に限り、bridge開始前に明示的に許可できる。
 
 engine設定、selector、Player向け公開方法は
-[World Object Tree](https://gua.orizika.com/ja/world-object-tree/)と
-[エージェント公開ポリシー](https://gua.orizika.com/ja/agent-policy/)を参照してください。
+[World Object Tree](https://core.gua-project.dev/ja/world-object-tree/)と
+[エージェント公開ポリシー](https://core.gua-project.dev/ja/agent-policy/)を参照してください。
 
 Godot metadataは`gua_world_id`（必須）、`gua_world_kind`、`gua_world_label`、`gua_world_visible_to_player`、`gua_world_active`、`gua_world_agent_exposure`、`gua_world_tags`、`gua_world_state`を使う。state値は文字列、有限数値、真偽値、nullだけを許可し、秘密情報を含めてはならない。整数値はv1 C ABIの`double`表現を正確に往復できる必要があり、JavaScript selector clientはsafe integer範囲外の整数を拒否する。
 
@@ -282,7 +282,7 @@ adapterはinput pumpとcleanup経路が初期化済みのcapabilityだけを公�
 `press_physical_key`を使います。
 
 capability、owner、lease、confirmation、engine設定の詳細は
-[ゲーム入力編](https://gua.orizika.com/ja/game-input/)を参照してください。
+[ゲーム入力編](https://core.gua-project.dev/ja/game-input/)を参照してください。
 
 - **gua-value-tools:** [![NPM Version](https://img.shields.io/npm/v/gua-value-tools)](https://www.npmjs.com/package/gua-value-tools) ![NPM Downloads](https://img.shields.io/npm/dw/gua-value-tools)<br>
   共通Value v1の型、検証、JSON入出力、enum catalog、等価比較を提供します。[パッケージリファレンス](packages/value/README.md)を参照してください。
@@ -686,7 +686,7 @@ PR全体を意図的に監査する場合は次を実行します。
 
 harnessは再現可能なfindingを報告しますが、commit、push、GitHub comment投稿は
 行いません。詳細は[Bug-hunting subagentとlocal PR audit](docs/bug-hunting-subagent.md)
-または[変更監査Docs](https://gua.orizika.com/ja/docs/change-audit/)を参照してください。
+または[変更監査Docs](https://core.gua-project.dev/ja/docs/change-audit/)を参照してください。
 
 ## ライセンス
 

@@ -114,7 +114,7 @@ against an engine-owned same-page bridge. Shared world types and selector
 definitions are published as `gua-world-tools`. It requires
 neither `gui-mcp` nor a WebSocket connection, and browsers without WebMCP remain
 fully functional. Each tab owns its game and tool registrations; there is no
-custom browser session router. See the [browser-native WebMCP guide](https://gua.orizika.com/webmcp/)
+custom browser session router. See the [browser-native WebMCP guide](https://core.gua-project.dev/webmcp/)
 or the [`gua-webmcp` package reference](packages/webmcp/README.md).
 Successful calls return their structured Gua result directly instead of wrapping
 serialized JSON in an MCP-style text content block.
@@ -175,11 +175,11 @@ schemas, the embedded offline Viewer, package-only consumers and acceptance gate
 - **Gua.Testing.Recording:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Recording)](https://www.nuget.org/packages/Gua.Testing.Recording) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Recording)<br>
   Records repeatable user journeys as semantic operations and replays every step with correlated host completion. Use it for regression flows, bug reproduction, and sharing a scenario without storing fragile coordinates or plaintext secrets.
 
-See the [.NET package guide](https://gua.orizika.com/docs/dotnet-packages/)
+See the [.NET package guide](https://core.gua-project.dev/docs/dotnet-packages/)
 for package selection, then use the dedicated guides for
-[Gua.Runtime](https://gua.orizika.com/docs/gua-runtime/),
-[Visual testing](https://gua.orizika.com/visual-testing/), and
-[Recording](https://gua.orizika.com/recording/) for complete
+[Gua.Runtime](https://core.gua-project.dev/docs/gua-runtime/),
+[Visual testing](https://core.gua-project.dev/visual-testing/), and
+[Recording](https://core.gua-project.dev/recording/) for complete
 workflows and diagrams.
 
 ## MCP and Inspector
@@ -196,8 +196,8 @@ World selectors can search within a radius by supplying `relativeToObjectId` and
 
 Godot metadata uses `gua_world_id` (required), `gua_world_kind`, `gua_world_label`, `gua_world_visible_to_player`, `gua_world_active`, `gua_world_agent_exposure`, `gua_world_tags`, and `gua_world_state`. UI controls use `gua_agent_exposure`, `gua_agent_field_rules`, and `gua_agent_allowed_actions`; World objects accept the corresponding `gua_world_agent_*` keys. State values must be strings, finite numbers, booleans, or null and must not contain secrets. Integer values must survive the v1 C ABI `double` representation exactly; JavaScript selector clients reject integers outside the safe-integer range.
 
-See the [World Object Tree](https://gua.orizika.com/world-object-tree/) and
-[Agent exposure policy](https://gua.orizika.com/agent-policy/) guides for
+See the [World Object Tree](https://core.gua-project.dev/world-object-tree/) and
+[Agent exposure policy](https://core.gua-project.dev/agent-policy/) guides for
 engine setup, selector behavior, and Player-safe publication.
 
 ### Deterministic virtual time
@@ -263,7 +263,7 @@ Adapters advertise each input capability only after its pump and cleanup path
 are initialized. The existing semantic UI `press_key` API remains unchanged;
 raw keyboard gestures use `press_physical_key`.
 
-See the [Game input guide](https://gua.orizika.com/game-input/) for capability,
+See the [Game input guide](https://core.gua-project.dev/game-input/) for capability,
 ownership, lease, confirmation, and engine setup details.
 
 - **gua-value-tools:** [![NPM Version](https://img.shields.io/npm/v/gua-value-tools)](https://www.npmjs.com/package/gua-value-tools) ![NPM Downloads](https://img.shields.io/npm/dw/gua-value-tools)<br>
@@ -969,7 +969,7 @@ untracked files. For a deliberate pull-request-wide review, run:
 
 The harness reports reproducible findings without committing, pushing, or
 posting GitHub comments. See [Bug-hunting subagent and local PR audit](docs/bug-hunting-subagent.md)
-or the [contributor audit guide](https://gua.orizika.com/docs/change-audit/).
+or the [contributor audit guide](https://core.gua-project.dev/docs/change-audit/).
 
 ## License
 
