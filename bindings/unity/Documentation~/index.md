@@ -23,7 +23,7 @@ reflects UI Toolkit, uGUI, and TextMeshPro runtime controls and listens on
 `GUA_BRIDGE_PORT` (8765 by default). Add `GuaId` only where a stable explicit id
 is required; semantic registration is otherwise automatic.
 
-開発用ビルドでLAN接続を使う場合は、起動後にUnityのメインスレッドから待受を切り替えます。
+リモート有効の開発用ビルドまたは QA ビルドで LAN 接続を使う場合は、起動後にUnityのメインスレッドから待受を切り替えます。
 ポート指定だけの自動起動はLoopbackです。次の例では `localIPv4` は端末に割り当てられた
 `System.Net.IPAddress`、`key` は暗号学的乱数32バイトを小文字の16進数にした共有キーです。
 

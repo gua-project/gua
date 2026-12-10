@@ -163,7 +163,7 @@ public:
     BridgeServer(BridgeHandlers handlers, BridgeOptions options = {});
     // Network requires the keyed overload and an explicit local IPv4 address.
     BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access);
-    // Development builds only. Supply 32 random bytes encoded as 64 lowercase hex digits.
+    // Remote-enabled development and QA builds only. Supply 32 random bytes encoded as 64 lowercase hex digits.
     BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access, std::string network_key);
     // Requires a TLS-enabled build. Invalid or missing PEM credentials fail before listening.
     BridgeServer(BridgeHandlers handlers, BridgeOptions options, BridgeAccessOptions access,

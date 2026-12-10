@@ -53,7 +53,7 @@ public sealed partial class GuaRuntime : IDisposable
 
     public void StopInspectorBridge() { ThrowIfDisposed(); Native.gua_runtime_stop_inspector_bridge(_handle); }
 
-    /// <summary>Start an authenticated development listener. Supply both PEM paths to require TLS.</summary>
+    /// <summary>Start an authenticated development or QA listener. Supply both PEM paths to require TLS.</summary>
     public bool StartNetworkInspectorBridge(IPAddress bindAddress, string networkKey, int port = 8765,
         string? certificateChainFile = null, string? privateKeyFile = null)
     {

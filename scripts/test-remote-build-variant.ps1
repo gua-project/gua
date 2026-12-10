@@ -33,12 +33,17 @@ if ($ProductVersion) {
 cmake @configure
 if ($LASTEXITCODE) { throw 'Variant configure failed.' }
 $targets = @('gua','gua-build-variant-tests')
+if ($Flavor -eq 'qa') { $targets += 'gua-ws-bridge-tests' }
 if ($WithGodot) { $targets += 'gua-godot' }
 cmake --build $build --config $Configuration --target @targets --parallel $BuildParallel -- /nr:false
 if ($LASTEXITCODE) { throw 'Variant compilation failed.' }
 $previousPath = $env:PATH
 try {
     $env:PATH = (Join-Path $build "native/gua-runtime/$Configuration") + [IO.Path]::PathSeparator + $env:PATH
+    if ($Flavor -eq 'qa') {
+        ctest --test-dir $build -C $Configuration -R '^gua-ws-authentication$' --no-tests=error --output-on-failure
+        if ($LASTEXITCODE) { throw 'QA Network authentication acceptance failed.' }
+    }
     ctest --test-dir $build -C $Configuration -R '^gua-build-variant-tests$' --output-on-failure
     if ($LASTEXITCODE) { throw 'Native variant acceptance failed.' }
 } finally { $env:PATH = $previousPath }

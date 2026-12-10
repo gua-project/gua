@@ -550,7 +550,7 @@ The incoming command payload limit is 1 MiB (1,048,576 bytes), excluding the
 WebSocket header and mask. Exactly that size is allowed. A larger declared
 payload or a fragmented command closes the connection before command dispatch.
 
-In a development build, the native C++ bridge can explicitly select Network,
+In remote-enabled development and QA builds, the native C++ bridge can explicitly select Network,
 bind a specific local unicast IPv4 address, and accept a shared key through
 the four-argument constructor. Generate 32 cryptographically random bytes and
 encode them as 64 lowercase hexadecimal characters. Provision the same secret
@@ -571,7 +571,7 @@ current listener before starting Network or changing its settings.
 
 Plaintext `ws://` exposes the key and game data to interception and allows
 traffic tampering. Use it only on a trusted, isolated development network.
-Native development builds can enable the TLS listener with the CMake option
+These Network-capable builds can enable the TLS listener with the CMake option
 `-DGUA_ENABLE_BRIDGE_TLS=ON`. It requires OpenSSL 3 and standalone Asio
 headers (CMake `GUA_ASIO_INCLUDE_DIR`). The default build requires neither.
 Pass a fifth constructor argument, `BridgeTlsOptions{certificate_chain_file,

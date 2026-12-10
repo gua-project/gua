@@ -181,7 +181,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
 #endif
     }
 
-    /// <summary>Start an authenticated development listener after stopping Loopback. Both PEM paths select TLS.</summary>
+    /// <summary>Start an authenticated development or QA listener after stopping Loopback. Both PEM paths select TLS.</summary>
     public static bool StartNetworkInspectorBridge(IPAddress bindAddress, string networkKey, int port = 8765,
         string? certificateChainFile = null, string? privateKeyFile = null)
     {

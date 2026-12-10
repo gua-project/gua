@@ -96,7 +96,7 @@ int main(int argc, char** argv)
             gua::ws::BridgeServer bridge({}, { .port = 0 }, { .mode = gua::ws::BridgeAccessMode::Network,
                 .bind_address = std::array<std::uint8_t, 4>{127, 0, 0, 1} }, std::string(64, 'a'));
         } catch (const std::runtime_error& error) {
-            return std::string_view(error.what()) == "Network requires a development build" ? 0 : 1;
+            return std::string_view(error.what()) == "Network requires a development or QA build" ? 0 : 1;
         }
         return 1;
     }
