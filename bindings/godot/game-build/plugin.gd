@@ -191,6 +191,7 @@ func _guard_adapter(source: String, mode: String, web_target: bool = false) -> S
 		source = web.sub(source, "", true)
 	if mode == "off":
 		source = source.replace("return context.start_inspector_bridge(port)", "return false # Remote start is absent from this game build.")
+		source = source.replace("return context.start_network_inspector_bridge(bind_ipv4, network_key, port, certificate_chain_file, private_key_file)", "return false")
 	return source
 
 func _write(path: String, text: String) -> void:

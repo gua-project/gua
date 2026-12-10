@@ -40,7 +40,7 @@ func _ready() -> void:
     if context.call("start_network_inspector_bridge", ip, "", 19463) or context.call("start_network_inspector_bridge", PackedByteArray(), key, 19463):
         fail("Invalid Network settings opened a listener")
         return
-    var network_enabled: bool = bool(expected.remote) and expected.flavor == "development"
+    var network_enabled: bool = bool(expected.remote) and expected.flavor in ["development", "qa"]
     if bool(context.call("start_network_inspector_bridge", ip, key, 19463)) != network_enabled:
         fail("Packaged Godot Network availability mismatch")
         return

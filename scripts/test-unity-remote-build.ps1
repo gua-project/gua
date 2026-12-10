@@ -72,13 +72,13 @@ public static class GuaVariantConsumer {
             }
             if(runtime.StartInspectorBridge(19463)!=remote) throw new Exception("Bridge availability mismatch");
             runtime.StopInspectorBridge();
-            await CheckAdapterBridge(remote, info.GetProperty("flavor").GetString()=="development");
+            await CheckAdapterBridge(remote, remote && (info.GetProperty("flavor").GetString()=="development" || info.GetProperty("flavor").GetString()=="qa"));
             File.WriteAllText(Path.Combine(Application.dataPath,"..","result.json"),runtime.GetBuildInfoJson());
             Debug.Log("GUA_UNITY_VARIANT_PASS"); Application.Quit(0);
         } catch(Exception error) {Debug.LogException(error); Application.Quit(1);}
     }
 
-    static async Task CheckAdapterBridge(bool remote, bool development) {
+    static async Task CheckAdapterBridge(bool remote, bool networkEnabled) {
         string previous = GuaUnityRuntime.InspectorBridgeUrl;
         if(remote && !previous.StartsWith("ws://127.0.0.1:",StringComparison.Ordinal))
             throw new Exception("Unity did not start its Loopback listener");
@@ -90,16 +90,16 @@ public static class GuaVariantConsumer {
             throw new Exception("Network replaced a running listener");
         GuaUnityRuntime.StopInspectorBridge();
         if(GuaUnityRuntime.InspectorBridgeUrl.Length!=0) throw new Exception("Stopped listener still advertised");
-        if(remote && development) {
+        if(networkEnabled) {
             bool rejected = false;
             try { GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,"",port); }
             catch(ArgumentException) { rejected = true; }
             if(!rejected || GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,key,port,"missing.pem","missing.key"))
                 throw new Exception("Invalid Network configuration accepted");
         }
-        if(GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,key,port)!=(remote && development))
+        if(GuaUnityRuntime.StartNetworkInspectorBridge(IPAddress.Loopback,key,port)!=(networkEnabled))
             throw new Exception("Unity Network availability mismatch");
-        if(remote && development) {
+        if(networkEnabled) {
             if(GuaUnityRuntime.InspectorBridgeUrl!="ws://127.0.0.1:19463") throw new Exception("Wrong Network endpoint");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
             using var client = new ClientWebSocket();

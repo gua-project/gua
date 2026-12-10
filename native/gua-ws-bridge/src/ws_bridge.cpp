@@ -1243,8 +1243,9 @@ public:
                 throw std::invalid_argument("Network requires an explicit IPv4 bind address");
             if (network_key_.size() != 64 || network_key_.find_first_not_of("0123456789abcdef") != std::string::npos)
                 throw std::invalid_argument("Network requires a 64-character lowercase hex key");
-            if (std::string_view(GUA_DISTRIBUTION_FLAVOR) != "development")
-                throw std::runtime_error("Network requires a development build");
+            if (std::string_view(GUA_DISTRIBUTION_FLAVOR) != "development" &&
+                std::string_view(GUA_DISTRIBUTION_FLAVOR) != "qa")
+                throw std::runtime_error("Network requires a development or QA build");
             if ((*access.bind_address)[0] == 0 || (*access.bind_address)[0] >= 224)
                 throw std::invalid_argument("Network requires a unicast IPv4 bind address");
             if (tls) {

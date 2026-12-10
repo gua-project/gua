@@ -140,7 +140,7 @@ int main(int argc,char** argv) {
     assert(!start());
     assert(!gua_runtime_inspector_bridge_running(r));
     options.certificate_chain_file=nullptr; options.private_key_file=nullptr;
-    const bool network=websocket && std::string(argv[1])=="development";
+    const bool network=websocket && (std::string(argv[1])=="development" || std::string(argv[1])=="qa");
     assert(start()==network);
     if(network) {
         assert(std::string(gua_runtime_inspector_bridge_url(r))=="ws://127.0.0.1:"+std::to_string(port));

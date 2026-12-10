@@ -1,4 +1,4 @@
-if(EMSCRIPTEN OR GUA_BUILD_IOS_LAN_SAMPLE)
+if(EMSCRIPTEN OR GUA_IOS_STATIC_APP)
     set(GUA_RUNTIME_LIBRARY_TYPE STATIC)
 else()
     set(GUA_RUNTIME_LIBRARY_TYPE SHARED)
@@ -18,6 +18,17 @@ if(EMSCRIPTEN)
     target_link_libraries(gua-web-variant-tests PRIVATE gua::runtime)
     target_compile_options(gua-web-variant-tests PRIVATE -UNDEBUG)
     target_link_options(gua-web-variant-tests PRIVATE "-sENVIRONMENT=node" "-sWASM_ASYNC_COMPILATION=0")
+endif()
+
+if(GUA_BUILD_IOS_POLICY_TEST)
+    add_executable(gua-ios-policy MACOSX_BUNDLE tests/build_variant_tests.cpp)
+    target_link_libraries(gua-ios-policy PRIVATE gua::runtime)
+    target_compile_options(gua-ios-policy PRIVATE -UNDEBUG)
+    set_target_properties(gua-ios-policy PROPERTIES
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.gua-project.policy-test"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "org.gua-project.policy-test"
+        MACOSX_BUNDLE_BUNDLE_VERSION "1"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0")
 endif()
 
 if(GUA_DESKTOP_NATIVE AND GUA_BUILD_GODOT)

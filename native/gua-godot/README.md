@@ -25,7 +25,7 @@ configuration-specific runtime DLL. A GDScript runtime can call
 `start_inspector_bridge(8765)` on `GuaContext` so Gua Inspector can connect to
 the running Godot game at `ws://127.0.0.1:8765`.
 
-In a development build, both `GuaContext` and `GuaAutoAdapter` expose
+In a remote-enabled development or QA build, both `GuaContext` and `GuaAutoAdapter` expose
 `start_network_inspector_bridge(bind_ipv4, network_key, port = 8765, certificate_chain_file = null, private_key_file = null)`.
 Pass the four octets of a local unicast address as a `PackedByteArray` and a key
 generated from 32 cryptographically random bytes encoded as 64 lowercase hex digits.

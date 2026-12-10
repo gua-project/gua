@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   ios-development:
-    name: iOS development / device build and simulator smoke
+    name: iOS device builds and simulator policy checks
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -38,6 +38,9 @@ jobs:
           xcrun simctl install "$device" "$app"
           xcrun simctl launch "$device" org.gua-project.lan-development
           dotnet run --project examples/ios-lan/client -- loopback
+          echo "IOS_TEST_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Verify static off, testing and player bundles
+        run: bash scripts/test-ios-game-policy.sh "$IOS_TEST_DEVICE" build/ios-policy
   windows-variants:
     name: Remote variant / ${{ matrix.name }}
     runs-on: windows-latest
@@ -373,6 +376,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         variant:
           - { flavor: shipping, remote: 'off', optin: 'OFF' }
+          - { flavor: qa, remote: 'on', optin: 'ON' }
           - { flavor: ai-player, remote: 'on', optin: 'ON' }
     steps:
       - uses: actions/checkout@v4

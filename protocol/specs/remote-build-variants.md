@@ -16,6 +16,13 @@ remove remote access by itself.
 variants require the actual Release configuration. Debug/Editor remote use is an
 explicit development opt-in, never an effect of `DEBUG` alone.
 
+Game mode `off` selects shipping and disables both native listener paths.
+Game mode `testing` selects QA. Port-only startup and zero-initialized options
+keep the legacy Loopback behavior. Only explicit Network options with a bind
+address and a shared key enable Network, and each connection must authenticate
+before receiving game data. Game mode `player` selects AI-player and retains
+its Player-only Loopback listener. Even valid Network options are rejected.
+
 The compile gate applies to native shared and Godot embedded runtimes, WS and
 WebMCP registration, and managed engine dispatch. Compiled-out bridge C ABI calls
 remain compatibility stubs: start/running return false, URL is empty, stop/publish
