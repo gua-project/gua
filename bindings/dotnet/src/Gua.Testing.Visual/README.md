@@ -58,6 +58,29 @@ Use masks only for genuinely nondeterministic regions such as a clock or generat
 avatar. Masks are excluded from both the diff and the compared-pixel denominator;
 dimension mismatches never resize implicitly.
 
+## Comparing multiple checkpoints on one connection
+
+After your test observes the target state, call `CompareCheckpointAsync` with
+the same `GuaWebSocketContext` for each screen. Each call reads the current
+session epoch and frame, requests a fresh capture, and rejects a reply from
+another epoch or a frame at or before the observed frame.
+
+```csharp
+var title = await GuaVisualAssertions.CompareCheckpointAsync(game, "title", options);
+// Open settings and wait for the game to report that the panel is ready.
+var settings = await GuaVisualAssertions.CompareCheckpointAsync(game, "settings-open", options);
+```
+
+Each result carries the checkpoint ID and a typed `Outcome` of `Matched`,
+`BaselineMissing`, `DimensionMismatch`, or `PixelDifference`. Its `Comparison`
+contains the actual dimensions, pixel counts, difference ratio, baseline path
+and artifact directory. Connection, capture and storage errors propagate as
+exceptions. Use ASCII letters, digits, hyphens and underscores for IDs.
+Pass an explicit `baselinePath` to select an approved PNG. Otherwise the API
+uses the same name and variant layout as the single-image assertion.
+Checkpoint comparisons never create baselines, ignore `GUA_UPDATE_BASELINES`
+and reject `UpdateBaselines = true`.
+
 ## Baselines in CI
 
 Commit reviewed baseline PNGs to the test repository. Normal pull-request and main

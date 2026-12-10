@@ -200,22 +200,50 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
         await requestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false); var id = nextId++; var bytes = Envelope(id, command);
-            using (var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-            {
-                sendTimeout.CancelAfter(requestTimeout);
-                await socket!.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, sendTimeout.Token).ConfigureAwait(false);
-            }
-            while (true)
-            {
-                using var document = JsonDocument.Parse(await ReceiveAsync(cancellationToken, responseTimeout).ConfigureAwait(false)); var root = document.RootElement;
-                if (!root.TryGetProperty("id", out var responseId) || responseId.GetInt32() != id) continue;
-                if (!root.GetProperty("ok").GetBoolean()) throw new InvalidOperationException(root.GetProperty("error").GetString());
-                var result = root.GetProperty("result").Deserialize<T>(JsonOptions); if (result == null && !allowNull) throw new InvalidOperationException("Gua bridge returned an empty result."); return result!;
-            }
+            await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+            return await RequestConnectedAsync<T>(command, cancellationToken, allowNull, responseTimeout).ConfigureAwait(false);
         }
         finally { requestGate.Release(); }
     }
+    // Caller holds requestGate and has established the connection.
+    private async Task<T> RequestConnectedAsync<T>(object command, CancellationToken cancellationToken, bool allowNull = false, TimeSpan? responseTimeout = null)
+    {
+        var id = nextId++; var bytes = Envelope(id, command);
+        using (var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            sendTimeout.CancelAfter(requestTimeout);
+            await socket!.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, sendTimeout.Token).ConfigureAwait(false);
+        }
+        while (true)
+        {
+            using var document = JsonDocument.Parse(await ReceiveAsync(cancellationToken, responseTimeout).ConfigureAwait(false)); var root = document.RootElement;
+            if (!root.TryGetProperty("id", out var responseId) || responseId.GetInt32() != id) continue;
+            if (!root.GetProperty("ok").GetBoolean()) throw new InvalidOperationException(root.GetProperty("error").GetString());
+            var result = root.GetProperty("result").Deserialize<T>(JsonOptions); if (result == null && !allowNull) throw new InvalidOperationException("Gua bridge returned an empty result."); return result!;
+        }
+    }
+
+    public async Task<GuaCapturedScreenshot> CaptureNextScreenshotAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        if (timeout.TotalMilliseconds < 1 || timeout.TotalMilliseconds > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        await requestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+            var status = await RequestConnectedAsync<JsonElement>(new { type = "get_context_status" }, cancellationToken).ConfigureAwait(false);
+            var epoch = status.GetProperty("sessionEpoch").GetUInt64();
+            var frame = status.GetProperty("frameSequence").GetUInt64();
+            var result = await RequestConnectedAsync<JsonElement>(new { type = "capture_screenshot", afterFrameSequence = frame,
+                timeoutMs = (int)timeout.TotalMilliseconds }, cancellationToken, responseTimeout: timeout + requestTimeout).ConfigureAwait(false);
+            var shot = GuaCapturedScreenshot.Parse(result.GetRawText());
+            if (shot.RequestId == 0 || shot.SessionEpoch != epoch || shot.FrameSequence <= frame)
+                throw new GuaRemoteScreenshotException(GuaRemoteScreenshotError.StaleSession, "Capture did not return a new frame from the observed session.");
+            return shot;
+        }
+        finally { requestGate.Release(); }
+    }
+
     private string Raw(object command, TimeSpan? responseTimeout = null, long? observeGeneration = null,
         bool ignoreStaleObserve = false, Action<long>? onConnection = null)
     {

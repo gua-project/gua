@@ -1,4 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text.Json;
+using Gua.Testing;
 using Gua.Core;
 using Gua.Testing.Visual;
 using NUnit.Framework;
@@ -114,6 +118,84 @@ public sealed class VisualTests
             Assert.That(metadata.RootElement.GetProperty("masks")[0].GetProperty("x").GetInt32(), Is.Zero);
             Assert.That(Path.IsPathFullyQualified(metadata.RootElement.GetProperty("baselinePath").GetString()!), Is.True);
         });
+    }
+
+    [Test]
+    public async Task CheckpointsCompareIndependentlyOnOneWebSocket()
+    {
+        string[] ids = ["title", "settings", "pause"];
+        byte[] png = Png(2, 1, 10);
+        var options = Options("windows");
+        using var reservation = new TcpListener(IPAddress.Loopback, 0);
+        reservation.Start();
+        var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+        reservation.Stop();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        // Accept exactly one socket for missing x3, match/difference/match, size mismatch and rejected captures.
+        async Task Serve()
+        {
+            var incoming = await listener.GetContextAsync().WaitAsync(token);
+            using var socket = (await incoming.AcceptWebSocketAsync(null)).WebSocket;
+            for (var i = 0; i < 11; i++)
+            {
+                int frame = 100 + i * 2;
+                foreach (var command in new[] { "get_context_status", "capture_screenshot" })
+                {
+                    var bytes = new byte[4096];
+                    var message = await socket.ReceiveAsync(bytes.AsMemory(), token);
+                    Assert.That(message.EndOfMessage, Is.True);
+                    using var request = JsonDocument.Parse(bytes.AsMemory(0, message.Count));
+                    var root = request.RootElement;
+                    Assert.That(root.GetProperty("type").GetString(), Is.EqualTo(command));
+                    var id = root.GetProperty("id").GetInt32();
+                    object result = new { sessionEpoch = 1, frameSequence = frame };
+                    if (command == "capture_screenshot")
+                    {
+                        Assert.That(root.GetProperty("afterFrameSequence").GetInt32(), Is.EqualTo(frame));
+                        var actual = i == 4 ? Png(2, 1, 20) : i == 6 ? Png(1, 1, 10) : png;
+                        result = new { dataUri = "data:image/png;base64," + Convert.ToBase64String(actual),
+                            width = i == 6 ? 1 : 2, height = 1, requestId = i + 1, sessionEpoch = i == 9 ? 2 : 1,
+                            frameSequence = i == 7 ? frame : i == 8 ? frame - 1 : frame + 1 };
+                    }
+                    object response = i == 10 && command == "capture_screenshot" ? new { id, ok = false, error = "headless" } : new { id, ok = true, result };
+                    await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(response).AsMemory(), WebSocketMessageType.Text, true, token);
+                }
+            }
+        }
+        var serving = Serve();
+        using var context = new GuaWebSocketContext($"ws://127.0.0.1:{port}/");
+        async Task<ScreenshotCheckpointResult> Compare(string id, string? baseline = null) =>
+            await GuaVisualAssertions.CompareCheckpointAsync(context, id, options, baseline, cancellationToken: token);
+        foreach (var id in ids)
+        {
+            var missing = await Compare(id);
+            Assert.That(missing.CheckpointId, Is.EqualTo(id));
+            Assert.That(missing.Outcome, Is.EqualTo(ScreenshotComparisonOutcome.BaselineMissing));
+            Assert.That(File.Exists(missing.Comparison.BaselinePath), Is.False);
+            Assert.That(File.ReadAllBytes(Path.Combine(missing.Comparison.ArtifactPath!, "actual.png")), Is.EqualTo(png));
+        }
+        var approved = Path.Combine(_root, "approved.png");
+        File.WriteAllBytes(approved, png);
+        var results = new List<ScreenshotCheckpointResult>();
+        foreach (var id in ids) results.Add(await Compare(id, approved));
+        Assert.That(results.Select(r => r.CheckpointId), Is.EqualTo(ids));
+        Assert.That(results.Select(r => r.Outcome), Is.EqualTo(new[] { ScreenshotComparisonOutcome.Matched,
+            ScreenshotComparisonOutcome.PixelDifference, ScreenshotComparisonOutcome.Matched }));
+        Assert.That(results.Select(r => r.Comparison.ComparedPixels), Is.EqualTo(new[] { 2, 2, 2 }));
+        Assert.That(results.Select(r => r.Comparison.DifferentPixels), Is.EqualTo(new[] { 0, 2, 0 }));
+        Assert.That(results.All(r => r.Comparison.BaselinePath == approved), Is.True);
+        Assert.That(File.Exists(Path.Combine(results[1].Comparison.ArtifactPath!, "diff.png")), Is.True);
+        Assert.That((await Compare("size", approved)).Outcome, Is.EqualTo(ScreenshotComparisonOutcome.DimensionMismatch));
+        for (var i = 0; i < 3; i++)
+            Assert.That(Assert.ThrowsAsync<GuaRemoteScreenshotException>(() => Compare("stale", approved))!.Error,
+                Is.EqualTo(GuaRemoteScreenshotError.StaleSession));
+        Assert.That(Assert.ThrowsAsync<InvalidOperationException>(() => Compare("headless", approved))!.Message, Does.Contain("headless"));
+        Assert.That(Directory.GetFiles(options.ArtifactDirectory, "comparison.json", SearchOption.AllDirectories), Has.Length.EqualTo(7));
+        await serving;
     }
 
     private ScreenshotOptions Options(string variant, bool update = false, float threshold = 0, double ratio = 0, IReadOnlyList<GuaMaskRectangle>? masks = null) => new() { BaselineDirectory = Path.Combine(_root, "baselines"), ArtifactDirectory = Path.Combine(_root, "artifacts"), BaselineVariant = variant, UpdateBaselines = update, PixelThreshold = threshold, MaxDifferentPixelRatio = ratio, Masks = masks ?? [] };
