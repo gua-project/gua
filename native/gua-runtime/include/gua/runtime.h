@@ -190,6 +190,19 @@ int gua_runtime_get_context_status(gua_runtime_t* runtime, gua_context_status_t*
 int gua_runtime_reset_context(gua_runtime_t* runtime, const gua_reset_options_t* options, gua_reset_report_t* out_report);
 
 int gua_runtime_start_inspector_bridge(gua_runtime_t* runtime, int port);
+enum { GUA_BRIDGE_LOOPBACK = 0, GUA_BRIDGE_NETWORK = 1 };
+typedef struct gua_runtime_bridge_options_t {
+    uint32_t size; /* Set to sizeof(gua_runtime_bridge_options_t). */
+    int access_mode;
+    int port;
+    uint8_t bind_ipv4[4]; /* Network: local unicast address in dotted-decimal order. */
+    const char* network_key; /* Network: 32 random bytes encoded as 64 lowercase hex digits. */
+    const char* certificate_chain_file;
+    const char* private_key_file;
+} gua_runtime_bridge_options_t;
+/* Zero-initialize before setting size and port. Strings are borrowed only during
+ * this call. TLS requires both PEM paths. Stop before (re)starting Network. */
+int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options);
 void gua_runtime_stop_inspector_bridge(gua_runtime_t* runtime);
 int gua_runtime_inspector_bridge_running(gua_runtime_t* runtime);
 const char* gua_runtime_inspector_bridge_url(gua_runtime_t* runtime);

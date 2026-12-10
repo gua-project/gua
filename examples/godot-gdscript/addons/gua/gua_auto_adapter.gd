@@ -476,6 +476,13 @@ func start_inspector_bridge(port: int = 8765) -> bool:
 	return context.start_inspector_bridge(port)
 
 
+func start_network_inspector_bridge(bind_ipv4: PackedByteArray, network_key: String, port: int = 8765,
+		certificate_chain_file: Variant = null, private_key_file: Variant = null) -> bool:
+	if not _ensure_context() or not context.has_method("start_network_inspector_bridge"):
+		return false
+	return context.start_network_inspector_bridge(bind_ipv4, network_key, port, certificate_chain_file, private_key_file)
+
+
 func inspector_bridge_url() -> String:
 	if not _ensure_context():
 		return ""
@@ -1642,9 +1649,11 @@ func _connect_button(button: BaseButton, id: String) -> void:
 
 func _disconnect_buttons() -> void:
 	for connection in connected_buttons.values():
+		if not is_instance_valid(connection.get("button")):
+			continue
 		var button := connection.get("button") as BaseButton
 		var callback: Callable = connection.get("callback", Callable())
-		if is_instance_valid(button) and callback.is_valid() and button.pressed.is_connected(callback):
+		if callback.is_valid() and button.pressed.is_connected(callback):
 			button.pressed.disconnect(callback)
 	connected_buttons.clear()
 

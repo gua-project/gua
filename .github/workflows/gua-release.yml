@@ -13,22 +13,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  windows-assets:
-    name: Build Windows release assets
-    runs-on: windows-latest
+  release-version:
+    name: Determine release version
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read release tag
+        id: version
+        shell: pwsh
+        run: ./.github/scripts/release-version-from-tag.ps1
+
+  windows-assets:
+    name: Build Windows release assets
+    needs: release-version
+    runs-on: windows-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Determine release version
-        id: version
-        shell: pwsh
-        run: .github/scripts/release-version-from-tag.ps1
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -48,7 +54,7 @@ jobs:
       - name: Build Tauri inspector
         shell: pwsh
         run: |
-          scripts/set-inspector-release-version.ps1 -Version '${{ steps.version.outputs.version }}'
+          scripts/set-inspector-release-version.ps1 -Version '${{ needs.release-version.outputs.version }}'
           bun run --filter @gua/inspector tauri:build
 
       - uses: actions/setup-dotnet@v4
@@ -56,10 +62,10 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Configure Debug native build
-        run: cmake --preset windows-msvc-debug "-DGUA_VERSION=${{ steps.version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ steps.version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}"
+        run: cmake --preset windows-msvc-debug "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}"
 
       - name: Configure Release native build
-        run: cmake --preset windows-msvc-release "-DGUA_VERSION=${{ steps.version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ steps.version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}"
+        run: cmake --preset windows-msvc-release "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}"
 
       - name: Verify injected release metadata and Godot configurations
         shell: pwsh
@@ -70,8 +76,8 @@ jobs:
           }
           foreach ($entry in $expected.GetEnumerator()) {
             $cache = Get-Content $entry.Key -Raw
-            if ($cache -notmatch 'GUA_VERSION:STRING=${{ steps.version.outputs.version }}' -or
-                $cache -notmatch 'GUA_GODOT_PLUGIN_VERSION:STRING=${{ steps.version.outputs.version }}' -or
+            if ($cache -notmatch 'GUA_VERSION:STRING=${{ needs.release-version.outputs.version }}' -or
+                $cache -notmatch 'GUA_GODOT_PLUGIN_VERSION:STRING=${{ needs.release-version.outputs.version }}' -or
                 $cache -notmatch 'GUA_BUILD_ID:STRING=${{ github.sha }}' -or
                 $cache -notmatch "GUA_GODOT_CONFIGURATION:STRING=$($entry.Value)") {
               throw "Configured Gua metadata or Godot configuration is invalid: $($entry.Key)"
@@ -109,7 +115,7 @@ jobs:
           $assets = Join-Path $env:RUNNER_TEMP "gua-release-assets"
           $godotRoot = Join-Path $env:RUNNER_TEMP "gua-godot-plugin"
           $godotTarget = Join-Path $godotRoot "addons/gua"
-          $version = '${{ steps.version.outputs.version }}'
+          $version = '${{ needs.release-version.outputs.version }}'
 
           Remove-Item -Recurse -Force $assets, $godotRoot -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $assets, $godotTarget, (Join-Path $godotTarget "bin") | Out-Null
@@ -130,14 +136,14 @@ jobs:
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: gua-release-v${{ steps.version.outputs.version }}
+          name: gua-release-v${{ needs.release-version.outputs.version }}
           path: ${{ steps.package.outputs.assets }}
           if-no-files-found: error
 
       - name: Upload Unity native plugins
         uses: actions/upload-artifact@v4
         with:
-          name: gua-unity-native-v${{ steps.version.outputs.version }}
+          name: gua-unity-native-v${{ needs.release-version.outputs.version }}
           path: |
             ${{ steps.package.outputs.nativeRoot }}
           if-no-files-found: error
@@ -145,7 +151,7 @@ jobs:
       - name: Upload Windows Godot GDExtensions
         uses: actions/upload-artifact@v4
         with:
-          name: gua-godot-desktop-win-x64-v${{ steps.version.outputs.version }}
+          name: gua-godot-desktop-win-x64-v${{ needs.release-version.outputs.version }}
           path: |
             examples/godot-gdscript/addons/gua/bin/gua_godot.windows.debug.x86_64.dll
             examples/godot-gdscript/addons/gua/bin/gua_godot.windows.release.x86_64.dll
@@ -313,7 +319,7 @@ jobs:
           if-no-files-found: error
   portable-native:
     name: Build release native / ${{ matrix.rid }}
-    needs: windows-assets
+    needs: release-version
     strategy:
       fail-fast: false
       matrix:
@@ -340,8 +346,8 @@ jobs:
 
       - name: Configure native and Godot targets
         run: |
-          cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DGUA_BUILD_EXAMPLES=OFF -DGUA_GODOT_CONFIGURATION=Release -DGUA_GODOT_ARCHITECTURE=${{ matrix.arch }} "-DGUA_VERSION=${{ needs.windows-assets.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.windows-assets.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
-          cmake -S . -B build/godot-debug -DCMAKE_BUILD_TYPE=Debug -DGUA_BUILD_EXAMPLES=OFF -DGUA_GODOT_CONFIGURATION=Debug -DGUA_GODOT_ARCHITECTURE=${{ matrix.arch }} "-DGUA_VERSION=${{ needs.windows-assets.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.windows-assets.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
+          cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DGUA_BUILD_EXAMPLES=OFF -DGUA_GODOT_CONFIGURATION=Release -DGUA_GODOT_ARCHITECTURE=${{ matrix.arch }} "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
+          cmake -S . -B build/godot-debug -DCMAKE_BUILD_TYPE=Debug -DGUA_BUILD_EXAMPLES=OFF -DGUA_GODOT_CONFIGURATION=Debug -DGUA_GODOT_ARCHITECTURE=${{ matrix.arch }} "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
 
       - name: Build and test release native targets
         run: |
@@ -383,32 +389,33 @@ jobs:
         run: |
           $stage = "artifacts/native/${{ matrix.rid }}"
           scripts/stage-remote-build.ps1 -BuildDirectory build/native -OutputDirectory $stage -Flavor development -Remote on
-          Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/gua-native-${{ matrix.rid }}-v${{ needs.windows-assets.outputs.version }}.zip" -CompressionLevel Optimal
+          Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/gua-native-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip" -CompressionLevel Optimal
 
       - name: Upload release native archive
         uses: actions/upload-artifact@v4
         with:
           name: gua-release-native-${{ matrix.rid }}
           path: |
-            artifacts/gua-native-${{ matrix.rid }}-v${{ needs.windows-assets.outputs.version }}.zip
+            artifacts/gua-native-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip
             artifacts/native/${{ matrix.rid }}
           if-no-files-found: error
 
       - name: Upload desktop Godot GDExtensions
         uses: actions/upload-artifact@v4
         with:
-          name: gua-godot-desktop-${{ matrix.rid }}-v${{ needs.windows-assets.outputs.version }}
+          name: gua-godot-desktop-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}
           path: examples/godot-gdscript/addons/gua/bin/gua_godot.*
           if-no-files-found: error
 
   native-nuget:
     name: Pack release native NuGet packages
     needs:
+      - release-version
       - windows-assets
       - portable-native
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ needs.windows-assets.outputs.version }}
+      version: ${{ needs.release-version.outputs.version }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -421,7 +428,7 @@ jobs:
       - name: Download Windows native libraries
         uses: actions/download-artifact@v4
         with:
-          name: gua-unity-native-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/download/windows
 
       - name: Download portable native libraries
@@ -457,17 +464,17 @@ jobs:
 
       - name: Pack native NuGet packages
         run: |
-          dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaPackageVersion=${{ needs.windows-assets.outputs.version }} -p:PackageVersion=${{ needs.windows-assets.outputs.version }} -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
-          dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaPackageVersion=${{ needs.windows-assets.outputs.version }} -p:PackageVersion=${{ needs.windows-assets.outputs.version }} -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
+          dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaPackageVersion=${{ needs.release-version.outputs.version }} -p:PackageVersion=${{ needs.release-version.outputs.version }} -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
+          dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaPackageVersion=${{ needs.release-version.outputs.version }} -p:PackageVersion=${{ needs.release-version.outputs.version }} -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
 
       - name: Verify native package contents
         shell: pwsh
-        run: scripts/verify-dotnet-native-packages.ps1 -PackageDirectory artifacts/packages -Version '${{ needs.windows-assets.outputs.version }}'
+        run: scripts/verify-dotnet-native-packages.ps1 -PackageDirectory artifacts/packages -Version '${{ needs.release-version.outputs.version }}'
 
       - name: Upload native NuGet packages
         uses: actions/upload-artifact@v4
         with:
-          name: gua-release-native-nuget-v${{ needs.windows-assets.outputs.version }}
+          name: gua-release-native-nuget-v${{ needs.release-version.outputs.version }}
           path: artifacts/packages/*.nupkg
           if-no-files-found: error
 
@@ -514,6 +521,7 @@ jobs:
   unity-desktop-native:
     name: Aggregate Unity desktop native plugins
     needs:
+      - release-version
       - windows-assets
       - portable-native
     runs-on: macos-latest
@@ -524,7 +532,7 @@ jobs:
       - name: Download Windows native plugins
         uses: actions/download-artifact@v4
         with:
-          name: gua-unity-native-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/download/windows
 
       - name: Download portable native plugins
@@ -570,13 +578,13 @@ jobs:
       - name: Upload Unity desktop native plugins
         uses: actions/upload-artifact@v4
         with:
-          name: gua-unity-desktop-native-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-desktop-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-native
           if-no-files-found: error
 
   web-native:
     name: Build browser native assets
-    needs: windows-assets
+    needs: release-version
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -590,11 +598,11 @@ jobs:
 
       - name: Build Debug Godot Web extension
         shell: pwsh
-        run: scripts/build-web-native.ps1 -Configuration Debug -Version '${{ needs.windows-assets.outputs.version }}' -BuildId '${{ github.sha }}'
+        run: scripts/build-web-native.ps1 -Configuration Debug -Version '${{ needs.release-version.outputs.version }}' -BuildId '${{ github.sha }}'
 
       - name: Build Release Godot Web extension and Unity WebGL runtime
         shell: pwsh
-        run: scripts/build-web-native.ps1 -Configuration Release -Version '${{ needs.windows-assets.outputs.version }}' -BuildId '${{ github.sha }}'
+        run: scripts/build-web-native.ps1 -Configuration Release -Version '${{ needs.release-version.outputs.version }}' -BuildId '${{ github.sha }}'
 
       - name: Verify Godot Web addon contract
         shell: pwsh
@@ -619,22 +627,23 @@ jobs:
           Copy-Item "build/web-release/native/gua-runtime/libgua_runtime.a" (Join-Path $root "unity")
           Copy-Item "build/web-release/native/gua-core/libgua-core.a" (Join-Path $root "unity")
           Copy-Item "build/web-release/stage/unity-web/gua-build-manifest.json" (Join-Path $root "unity")
-          scripts/stage-godot-addon-sources.ps1 -AddonDirectory $godot -Version '${{ needs.windows-assets.outputs.version }}'
+          scripts/stage-godot-addon-sources.ps1 -AddonDirectory $godot -Version '${{ needs.release-version.outputs.version }}'
           Copy-Item "examples/godot-gdscript/addons/gua/bin/gua_godot.web.debug.wasm32.wasm" (Join-Path $godot "bin")
           Copy-Item "examples/godot-gdscript/addons/gua/bin/gua_godot.web.release.wasm32.wasm" (Join-Path $godot "bin")
           scripts/verify-godot-web-addon.ps1 -AddonDirectory $godot -RequireBinaries
-          Compress-Archive -Path (Join-Path $root "gua-godot-plugin-web/addons") -DestinationPath (Join-Path $root "gua-godot-plugin-web-v${{ needs.windows-assets.outputs.version }}.zip")
+          Compress-Archive -Path (Join-Path $root "gua-godot-plugin-web/addons") -DestinationPath (Join-Path $root "gua-godot-plugin-web-v${{ needs.release-version.outputs.version }}.zip")
 
       - name: Upload browser native assets
         uses: actions/upload-artifact@v4
         with:
-          name: gua-web-native-v${{ needs.windows-assets.outputs.version }}
+          name: gua-web-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/web-native
           if-no-files-found: error
 
   godot-addon:
     name: Package cross-platform Godot addon
     needs:
+      - release-version
       - windows-assets
       - portable-native
       - web-native
@@ -653,7 +662,7 @@ jobs:
       - name: Download Web Godot GDExtensions
         uses: actions/download-artifact@v4
         with:
-          name: gua-web-native-v${{ needs.windows-assets.outputs.version }}
+          name: gua-web-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/download/web
 
       - name: Assemble Godot addon
@@ -662,26 +671,26 @@ jobs:
           $root = 'artifacts/godot-addon'
           $addon = Join-Path $root 'addons/gua'
           New-Item -ItemType Directory -Force (Join-Path $addon 'bin') | Out-Null
-          scripts/stage-godot-addon-sources.ps1 -AddonDirectory $addon -Version '${{ needs.windows-assets.outputs.version }}'
+          scripts/stage-godot-addon-sources.ps1 -AddonDirectory $addon -Version '${{ needs.release-version.outputs.version }}'
           foreach ($pattern in 'gua_godot.windows.*', 'gua_godot.linux.*', 'gua_godot.macos.*', 'gua_godot.web.*') {
             $files = @(Get-ChildItem artifacts/download -Recurse -File -Filter $pattern)
             foreach ($file in $files) { Copy-Item $file.FullName (Join-Path $addon 'bin') -Force }
           }
           scripts/verify-godot-desktop-addon.ps1 -AddonDirectory $addon -Rid all -RequireBinaries
           scripts/verify-godot-web-addon.ps1 -AddonDirectory $addon -RequireBinaries
-          Compress-Archive -Path (Join-Path $root 'addons') -DestinationPath "artifacts/gua-godot-addon-v${{ needs.windows-assets.outputs.version }}.zip" -CompressionLevel Optimal
+          Compress-Archive -Path (Join-Path $root 'addons') -DestinationPath "artifacts/gua-godot-addon-v${{ needs.release-version.outputs.version }}.zip" -CompressionLevel Optimal
 
       - name: Upload Godot addon
         uses: actions/upload-artifact@v4
         with:
-          name: gua-godot-addon-v${{ needs.windows-assets.outputs.version }}
-          path: artifacts/gua-godot-addon-v${{ needs.windows-assets.outputs.version }}.zip
+          name: gua-godot-addon-v${{ needs.release-version.outputs.version }}
+          path: artifacts/gua-godot-addon-v${{ needs.release-version.outputs.version }}.zip
           if-no-files-found: error
 
   unity-package:
     name: Build Unity UPM package
     needs:
-      - windows-assets
+      - release-version
       - web-native
       - unity-desktop-native
     runs-on: ubuntu-latest
@@ -698,18 +707,18 @@ jobs:
       - name: Download Unity native plugins
         uses: actions/download-artifact@v4
         with:
-          name: gua-unity-desktop-native-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-desktop-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-native
 
       - name: Download Web native plugins
         uses: actions/download-artifact@v4
         with:
-          name: gua-web-native-v${{ needs.windows-assets.outputs.version }}
+          name: gua-web-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/web-native
 
       - name: Prepare Unity project package dependencies
         shell: pwsh
-        run: scripts/prepare-unity-package-ci.ps1 -Version '${{ needs.windows-assets.outputs.version }}' -NativeAssetsRoot artifacts/unity-native
+        run: scripts/prepare-unity-package-ci.ps1 -Version '${{ needs.release-version.outputs.version }}' -NativeAssetsRoot artifacts/unity-native
 
       - name: Verify Unity CI credentials
         shell: pwsh
@@ -754,19 +763,19 @@ jobs:
 
       - name: Package Unity UPM archive
         shell: pwsh
-        run: scripts/package-unity-upm-ci.ps1 -Version '${{ needs.windows-assets.outputs.version }}' -OutputDirectory artifacts/unity-release -WebNativeDirectory artifacts/web-native
+        run: scripts/package-unity-upm-ci.ps1 -Version '${{ needs.release-version.outputs.version }}' -OutputDirectory artifacts/unity-release -WebNativeDirectory artifacts/web-native
 
       - name: Upload Unity UPM artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gua-unity-upm-v${{ needs.windows-assets.outputs.version }}
-          path: artifacts/unity-release/com.link1345.gua-${{ needs.windows-assets.outputs.version }}.tgz
+          name: gua-unity-upm-v${{ needs.release-version.outputs.version }}
+          path: artifacts/unity-release/com.link1345.gua-${{ needs.release-version.outputs.version }}.tgz
           if-no-files-found: error
 
   unity-player-build:
     name: Build Unity ${{ matrix.rid }} Player
     needs:
-      - windows-assets
+      - release-version
       - unity-package
     runs-on: ubuntu-latest
     environment: release
@@ -794,14 +803,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: gua-unity-upm-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-upm-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-upm
       - name: Install released UPM package into fixture
         shell: pwsh
         run: |
           $target = 'examples/unity-smoke/Packages/com.link1345.gua'
           New-Item -ItemType Directory -Force $target | Out-Null
-          tar -xzf "artifacts/unity-upm/com.link1345.gua-${{ needs.windows-assets.outputs.version }}.tgz" -C artifacts/unity-upm
+          tar -xzf "artifacts/unity-upm/com.link1345.gua-${{ needs.release-version.outputs.version }}.tgz" -C artifacts/unity-upm
           Copy-Item artifacts/unity-upm/package/* $target -Recurse -Force
           $manifestPath = 'examples/unity-smoke/Packages/manifest.json'
           $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
@@ -822,14 +831,14 @@ jobs:
           allowDirtyBuild: true
       - uses: actions/upload-artifact@v4
         with:
-          name: gua-unity-player-${{ matrix.rid }}-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-player-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-player
           if-no-files-found: error
 
   unity-editor-smoke:
     name: Smoke Unity Editor / ${{ matrix.rid }}
     needs:
-      - windows-assets
+      - release-version
       - unity-package
     environment: release
     strategy:
@@ -871,6 +880,8 @@ jobs:
         id: unity-setup
         uses: buildalon/unity-setup@v2
         with:
+          # Unity does not publish the 3.12.0 installer under the Windows x64 filename used by this action.
+          hub-version: ${{ matrix.kind != 'windows' && '3.12.0' || '' }}
           version-file: examples/unity-smoke/ProjectSettings/ProjectVersion.txt
           unity-version: 6000.5.3f1
           architecture: ${{ matrix.architecture }}
@@ -886,19 +897,29 @@ jobs:
           password: ${{ secrets.UNITY_PASSWORD }}
       - uses: actions/download-artifact@v4
         with:
-          name: gua-unity-upm-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-upm-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-upm
       - name: Install released UPM package into fixture
         shell: pwsh
         run: |
           $target = 'examples/unity-smoke/Packages/com.link1345.gua'
           New-Item -ItemType Directory -Force $target | Out-Null
-          tar -xzf "artifacts/unity-upm/com.link1345.gua-${{ needs.windows-assets.outputs.version }}.tgz" -C artifacts/unity-upm
+          tar -xzf "artifacts/unity-upm/com.link1345.gua-${{ needs.release-version.outputs.version }}.tgz" -C artifacts/unity-upm
           Copy-Item artifacts/unity-upm/package/* $target -Recurse -Force
           $manifestPath = 'examples/unity-smoke/Packages/manifest.json'
           $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           $manifest.dependencies.PSObject.Properties.Remove('com.link1345.gua')
           $manifest | ConvertTo-Json -Depth 100 | Set-Content $manifestPath -Encoding utf8NoBOM
+      # Import the released package before starting the smoke's 120-second bridge wait.
+      - name: Import the packaged fixture on Intel macOS
+        if: matrix.rid == 'osx-x64'
+        timeout-minutes: 15
+        shell: bash
+        env:
+          UNITY_EXECUTABLE: ${{ steps.unity-setup.outputs.unity-editor-path }}
+        run: |
+          "$UNITY_EXECUTABLE" -batchmode -quit -disable-assembly-updater \
+            -projectPath "$GITHUB_WORKSPACE/examples/unity-smoke" -logFile -
       - name: Run Editor Play Mode external smoke
         if: matrix.kind != 'linux'
         shell: pwsh
@@ -925,7 +946,7 @@ jobs:
   unity-player-smoke:
     name: Smoke Unity ${{ matrix.rid }} Player
     needs:
-      - windows-assets
+      - release-version
       - unity-player-build
     strategy:
       fail-fast: false
@@ -951,7 +972,7 @@ jobs:
           dotnet-version: 10.0.x
       - uses: actions/download-artifact@v4
         with:
-          name: gua-unity-player-${{ matrix.rid }}-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-player-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-player
       - name: Locate Player
         id: player
@@ -981,6 +1002,7 @@ jobs:
   publish:
     name: Publish Gua release
     needs:
+      - release-version
       - windows-assets
       - game-sdk-candidates
       - game-sdk-linux-candidates
@@ -998,19 +1020,19 @@ jobs:
       - name: Download Windows release assets
         uses: actions/download-artifact@v4
         with:
-          name: gua-release-v${{ needs.windows-assets.outputs.version }}
+          name: gua-release-v${{ needs.release-version.outputs.version }}
           path: release-assets
 
       - name: Download Unity UPM package
         uses: actions/download-artifact@v4
         with:
-          name: gua-unity-upm-v${{ needs.windows-assets.outputs.version }}
+          name: gua-unity-upm-v${{ needs.release-version.outputs.version }}
           path: release-assets/unity
 
       - name: Download cross-platform Godot addon
         uses: actions/download-artifact@v4
         with:
-          name: gua-godot-addon-v${{ needs.windows-assets.outputs.version }}
+          name: gua-godot-addon-v${{ needs.release-version.outputs.version }}
           path: release-assets/godot
 
       - name: Download portable native archives
@@ -1024,7 +1046,7 @@ jobs:
         shell: pwsh
         run: |
           scripts/package-github-release-assets.ps1 `
-            -Version '${{ needs.windows-assets.outputs.version }}' `
+            -Version '${{ needs.release-version.outputs.version }}' `
             -WindowsAssetsDirectory release-assets `
             -NativeAssetsDirectory release-assets/native `
             -GodotAddonDirectory release-assets/godot `
@@ -1034,8 +1056,8 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.windows-assets.outputs.tag }}
-          name: Gua v${{ needs.windows-assets.outputs.version }}
+          tag_name: ${{ needs.release-version.outputs.tag }}
+          name: Gua v${{ needs.release-version.outputs.version }}
           body: |
             Automated Gua release build from `${{ github.sha }}`.
 

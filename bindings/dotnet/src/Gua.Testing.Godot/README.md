@@ -151,3 +151,9 @@ stdout/stderr files, and optional on-demand screenshot capture to the common
 `GuaDiagnosticsSession` layout. Capture runs while the process and bridge are
 still alive. A screenshot or attachment failure is returned as a secondary
 capture error and does not replace the original assertion/action exception.
+
+## 実行中の開発用Networkホストに接続する
+
+.NET 10の外部テストからは `new GuaRemoteContext(endpoint, TimeSpan.FromSeconds(5))`
+で接続できます。`endpoint`はURL、認証キー、必要ならWSS用の信頼するCAを渡して作成します。
+設定例と平文WSの利用条件は [Gua.Testing](../Gua.Testing/README.md) を参照してください。

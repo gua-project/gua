@@ -56,6 +56,8 @@ button:disabled {
   outline: none;
 }
 
+.gua-connect input[type=password] { width: 145px; min-width: 0; }
+
 .gua-app {
   min-height: 100vh;
   background: #0f1216;

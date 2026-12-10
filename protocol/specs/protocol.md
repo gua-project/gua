@@ -538,6 +538,65 @@ For the Inspector WebSocket bridge, commands are sent as JSON text messages with
 a numeric `id`. Responses echo the same `id` and either include `result` or
 `error`.
 
+The native bridge admits up to 32 simultaneous TCP connections per server,
+including connections waiting for the WebSocket upgrade. At capacity it closes
+new connections before the upgrade. A caller can reconnect after a slot is free.
+The client has five seconds from admission to finish sending the HTTP upgrade
+headers. Partial headers do not extend this deadline. Expiry closes the socket
+and frees its slot. Established WebSocket sessions have no such idle timeout.
+
+Send each native bridge command as one final, masked, uncompressed text frame.
+The incoming command payload limit is 1 MiB (1,048,576 bytes), excluding the
+WebSocket header and mask. Exactly that size is allowed. A larger declared
+payload or a fragmented command closes the connection before command dispatch.
+
+In a development build, the native C++ bridge can explicitly select Network,
+bind a specific local unicast IPv4 address, and accept a shared key through
+the four-argument constructor. Generate 32 cryptographically random bytes and
+encode them as 64 lowercase hexadecimal characters. Provision the same secret
+on each authorized client. After HTTP 101, send the key as the entire first
+WebSocket text message (one final masked frame) within five seconds. Wait for
+`{"type":"authenticated"}` before issuing commands. This acknowledgement
+precedes any host-provided snapshot. Each connection authenticates
+independently. A rejected or expired connection closes before game callbacks
+or snapshots. Never put the key in a URL, log, trace, or diagnostic.
+
+Native runtime hosts can call `gua_runtime_start_inspector_bridge_with_options`
+with a zero-initialized `gua_runtime_bridge_options_t`, its size, and a port.
+This defaults to the same Loopback listener as the existing port-only API.
+Set `access_mode = GUA_BRIDGE_NETWORK`, the four local IPv4 octets in
+`bind_ipv4`, and `network_key` to opt in. For TLS, also set both PEM paths.
+The function returns zero on invalid settings or a failed start. Stop the
+current listener before starting Network or changing its settings.
+
+Plaintext `ws://` exposes the key and game data to interception and allows
+traffic tampering. Use it only on a trusted, isolated development network.
+Native development builds can enable the TLS listener with the CMake option
+`-DGUA_ENABLE_BRIDGE_TLS=ON`. It requires OpenSSL 3 and standalone Asio
+headers (CMake `GUA_ASIO_INCLUDE_DIR`). The default build requires neither.
+Pass a fifth constructor argument, `BridgeTlsOptions{certificate_chain_file,
+private_key_file}`, to select TLS for that listener. Provide a PEM chain
+(leaf first) and its matching, unencrypted PEM private key, readable only by
+the development host. Invalid credentials or unavailable TLS support fail at
+construction, before binding. The TLS listener accepts TLS 1.2 or later and
+never switches to plaintext. The TLS handshake and HTTP headers share the
+five-second admission deadline. The subsequent key authentication and
+the existing Loopback command sequence are unchanged.
+
+The Bun MCP client accepts a TLS-enabled endpoint through `GUA_BRIDGE_URL`
+(`wss://`) and an optional PEM trust anchor through `GUA_BRIDGE_CA_FILE`.
+It verifies the certificate chain and endpoint name before sending
+`GUA_BRIDGE_KEY`, waits for the authenticated acknowledgement, and does not
+retry a failed TLS connection over plaintext.
+
+In the browser Inspector, enter the WebSocket URL and the Network key in
+separate fields, then select Connect. Leave the key empty for a legacy
+Loopback bridge. The Inspector keeps the key in memory for the active client
+and authenticates again when reconnecting. Select Mock to disconnect. For
+WSS, the browser must trust the certificate chain and its name must match the
+endpoint. Plain WS exposes the key and data to interception and tampering;
+use it only on a trusted, isolated development network.
+
 ```json
 { "id": 1, "type": "get_ui_tree" }
 { "id": 2, "type": "click_node", "nodeId": "start" }

@@ -452,3 +452,20 @@ heap limit: the existing input snapshot, fixed bundled Viewer, serializer buffer
 Bound input separately with the reader limits. `WriteHtml(directory, path)` shares
 this renderer and retains its create-only behavior and existing error contract;
 its legacy overload has no caller-selectable output budget.
+
+## 開発用Networkブリッジに接続する（.NET 10）
+
+実行中のホストに直接接続するときは、URLと64桁の小文字16進キーを別々に渡します。
+
+```csharp
+var endpoint = new GuaNetworkBridgeEndpoint(
+    "wss://game-dev.example:3000",
+    Environment.GetEnvironmentVariable("GUA_BRIDGE_KEY")!,
+    trustedCaFile: "development-ca.pem");
+using var client = new GuaWebSocketContext(endpoint);
+string tree = client.GetUiTreeJson();
+```
+
+WSSは証明書チェーンとホスト名を検証します。OSが発行元を信頼している場合は
+`trustedCaFile`を省略できます。各接続でホストの認証応答を待ってからコマンドを送ります。
+平文のWSはキーと通信内容を盗聴・改ざんされるおそれがあるため、信頼済みの隔離開発ネットワークに限って使用してください。

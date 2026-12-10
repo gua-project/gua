@@ -1537,6 +1537,45 @@ public sealed class SelectorParityTests
         }
     }
 
+    [Test]
+    public async Task ManagedNetworkListenerAuthenticatesBeforeDispatch()
+    {
+        using var runtime = new GuaRuntime();
+        var key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        var address = IPAddress.Loopback;
+        var port = ReservePort();
+        Assert.Throws<ArgumentException>(() => runtime.StartNetworkInspectorBridge(IPAddress.IPv6Loopback, key, port));
+        Assert.Throws<ArgumentException>(() => runtime.StartNetworkInspectorBridge(address, key + "\0", port));
+        Assert.Throws<ArgumentException>(() => runtime.StartNetworkInspectorBridge(address, key, port, "chain.pem"));
+        Assert.Throws<ArgumentException>(() => runtime.StartNetworkInspectorBridge(address, key, port, "chain.pem\0suffix", "key.pem"));
+        Assert.That(runtime.StartNetworkInspectorBridge(address, key, port, "missing-chain.pem", "missing-key.pem"), Is.False);
+        Assert.That(runtime.InspectorBridgeRunning, Is.False);
+
+        Assert.That(runtime.StartNetworkInspectorBridge(address, key, port), Is.True);
+        Assert.That(runtime.InspectorBridgeUrl, Is.EqualTo($"ws://127.0.0.1:{port}"));
+        Assert.That(runtime.StartInspectorBridge(port), Is.False);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(new Uri(runtime.InspectorBridgeUrl), timeout.Token);
+        await socket.SendAsync(Encoding.ASCII.GetBytes(key).AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
+        var ack = new byte[128];
+        using var message = new MemoryStream();
+        ValueWebSocketReceiveResult frame;
+        do {
+            frame = await socket.ReceiveAsync(ack.AsMemory(), timeout.Token);
+            Assert.That(frame.MessageType, Is.EqualTo(WebSocketMessageType.Text));
+            message.Write(ack, 0, frame.Count);
+        } while (!frame.EndOfMessage);
+        using var json = JsonDocument.Parse(message.ToArray());
+        Assert.That(json.RootElement.GetProperty("type").GetString(), Is.EqualTo("authenticated"));
+        var logs = await SendRawCommandAsync(socket, """{"id":41,"type":"get_logs"}""");
+        Assert.That(logs.GetProperty("ok").GetBoolean(), Is.True);
+        Assert.That(logs.GetProperty("result").GetRawText(), Does.Not.Contain(key));
+        socket.Abort();
+        runtime.StopInspectorBridge();
+        Assert.That(runtime.StartInspectorBridge(port), Is.True);
+    }
+
     private static int ReservePort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);

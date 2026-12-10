@@ -29,6 +29,27 @@ func _ready() -> void:
         fail("Godot embedded runtime transport availability mismatch")
         return
     context.call("stop_inspector_bridge")
+    var key := Crypto.new().generate_random_bytes(32).hex_encode()
+    var ip := PackedByteArray([127, 0, 0, 1])
+    if context.call("start_network_inspector_bridge", ip, key, 19463, "missing.pem", null):
+        fail("Incomplete TLS settings opened a listener")
+        return
+    if context.call("start_network_inspector_bridge", ip, key, 19463, "missing.pem", "missing.key"):
+        fail("Invalid TLS credentials opened a listener")
+        return
+    if context.call("start_network_inspector_bridge", ip, "", 19463) or context.call("start_network_inspector_bridge", PackedByteArray(), key, 19463):
+        fail("Invalid Network settings opened a listener")
+        return
+    var network_enabled: bool = bool(expected.remote) and expected.flavor == "development"
+    if bool(context.call("start_network_inspector_bridge", ip, key, 19463)) != network_enabled:
+        fail("Packaged Godot Network availability mismatch")
+        return
+    if network_enabled:
+        var url := str(context.call("inspector_bridge_url"))
+        if url != "ws://127.0.0.1:19463" or not await authenticate(url, key):
+            fail("Godot client failed to authenticate to the configured listener")
+            return
+        context.call("stop_inspector_bridge")
     context = null
     var report: FileAccess = FileAccess.open("user://gua-variant-result.json", FileAccess.WRITE)
     if report == null:
@@ -42,3 +63,24 @@ func _ready() -> void:
 func fail(message: String) -> void:
     push_error(message)
     get_tree().quit(1)
+
+func authenticate(url: String, key: String) -> bool:
+    var peer := WebSocketPeer.new()
+    if peer.connect_to_url(url) != OK:
+        return false
+    var sent := false
+    var deadline := Time.get_ticks_msec() + 5000
+    while Time.get_ticks_msec() < deadline:
+        peer.poll()
+        if peer.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+            return false
+        if peer.get_ready_state() == WebSocketPeer.STATE_OPEN and not sent:
+            if peer.send_text(key) != OK:
+                return false
+            sent = true
+        if peer.get_available_packet_count() > 0:
+            var ack: Variant = JSON.parse_string(peer.get_packet().get_string_from_utf8())
+            peer.close()
+            return ack is Dictionary and ack.get("type") == "authenticated"
+        await get_tree().process_frame
+    return false

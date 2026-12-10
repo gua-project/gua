@@ -38,6 +38,21 @@ where recordings, baselines, and visual failure artifacts are written. The
 artifact directory defaults to `.gua`; tool-provided names are sanitized and
 cannot escape that directory.
 
+For a native development Network session, set `GUA_BRIDGE_URL` and supply
+the shared key separately through `GUA_BRIDGE_KEY` (64 lowercase hex digits).
+The client sends commands after the bridge acknowledges the key. Plaintext
+`ws://` exposes the key and game data to interception and tampering; use it
+only on a trusted, isolated development network.
+
+For a TLS-enabled endpoint, configure `wss://` with the hostname or IP in its
+certificate. WSS URLs with a literal IP address require Bun 1.4.0 or newer.
+On earlier Bun versions, use a DNS name listed in the certificate.
+To trust a private CA for this connection, set
+`GUA_BRIDGE_CA_FILE` to its PEM file. Certificate errors stop the connection
+before authentication, with no fallback to plaintext. For a native listener,
+build with `GUA_ENABLE_BRIDGE_TLS=ON` and pass the PEM chain and matching
+private key using `BridgeTlsOptions` on the Network constructor.
+
 ## Semantic actions
 
 AI clients can inspect the tree and invoke all protocol v1 semantic actions:

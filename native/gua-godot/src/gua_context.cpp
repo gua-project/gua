@@ -995,6 +995,37 @@ bool GuaContext::start_inspector_bridge(int port)
     return gua_runtime_start_inspector_bridge(runtime_, port) != 0;
 }
 
+bool GuaContext::start_network_inspector_bridge(const PackedByteArray& bind_ipv4, const String& network_key,
+    int64_t port, const Variant& certificate_chain_file, const Variant& private_key_file)
+{
+    if (bind_ipv4.size() != 4 || port < 1 || port > 65535 || network_key.length() != 64) return false;
+    const bool tls = certificate_chain_file.get_type() != Variant::NIL || private_key_file.get_type() != Variant::NIL;
+    CharString certificate, private_key;
+    if (tls) {
+        if (certificate_chain_file.get_type() != Variant::STRING || private_key_file.get_type() != Variant::STRING) return false;
+        const String chain = certificate_chain_file, pem = private_key_file;
+        // The C ABI expects NUL-terminated paths. Reject truncation before conversion.
+        const auto valid_path = [](const String& path) {
+            if (path.is_empty()) return false;
+            for (int64_t i = 0; i < path.length(); ++i) if (path[i] == 0) return false;
+            return true;
+        };
+        if (!valid_path(chain) || !valid_path(pem)) return false;
+        certificate = chain.utf8();
+        private_key = pem.utf8();
+    }
+    const CharString key = network_key.utf8();
+    gua_runtime_bridge_options_t options{};
+    options.size = sizeof(options);
+    options.access_mode = GUA_BRIDGE_NETWORK;
+    options.port = static_cast<int>(port);
+    for (int i = 0; i < 4; ++i) options.bind_ipv4[i] = bind_ipv4[i];
+    options.network_key = key.get_data();
+    options.certificate_chain_file = tls ? certificate.get_data() : nullptr;
+    options.private_key_file = tls ? private_key.get_data() : nullptr;
+    return gua_runtime_start_inspector_bridge_with_options(runtime_, &options) != 0;
+}
+
 void GuaContext::stop_inspector_bridge()
 {
     gua_runtime_stop_inspector_bridge(runtime_);
@@ -1137,6 +1168,8 @@ void GuaContext::_bind_methods()
     ClassDB::bind_method(D_METHOD("complete_game_input_request", "result"), &GuaContext::complete_game_input_request);
     ClassDB::bind_method(D_METHOD("tick_game_input_leases", "elapsed_ms"), &GuaContext::tick_game_input_leases);
     ClassDB::bind_method(D_METHOD("start_inspector_bridge", "port"), &GuaContext::start_inspector_bridge, DEFVAL(8765));
+    ClassDB::bind_method(D_METHOD("start_network_inspector_bridge", "bind_ipv4", "network_key", "port", "certificate_chain_file", "private_key_file"),
+        &GuaContext::start_network_inspector_bridge, DEFVAL(8765), DEFVAL(Variant()), DEFVAL(Variant()));
     ClassDB::bind_method(D_METHOD("stop_inspector_bridge"), &GuaContext::stop_inspector_bridge);
     ClassDB::bind_method(D_METHOD("inspector_bridge_running"), &GuaContext::inspector_bridge_running);
     ClassDB::bind_method(D_METHOD("inspector_bridge_url"), &GuaContext::inspector_bridge_url);

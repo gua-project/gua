@@ -50,6 +50,7 @@ export function GuaInspectorApp({ client }: GuaInspectorAppProps) {
   const [inspectorClient, setInspectorClient] = useState<GuaInspectorClient>(() => client ?? new MockInspectorClient());
   const [clientLabel, setClientLabel] = useState(() => client === undefined ? "Mock runtime" : "Custom client");
   const [webSocketUrl, setWebSocketUrl] = useState(() => window.localStorage.getItem("gua.inspector.wsUrl") ?? defaultWebSocketUrl);
+  const [networkKey, setNetworkKey] = useState("");
   const [state, setState] = useState<InspectorState>(() => createInspectorState());
   const [status, setStatus] = useState<"idle" | "refreshing" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -156,6 +157,7 @@ export function GuaInspectorApp({ client }: GuaInspectorAppProps) {
   }, [autoRefresh, refresh]);
 
   const connectMock = () => {
+    setNetworkKey("");
     closeClient(inspectorClient);
     setState(createInspectorState());
     setClock(null);
@@ -165,13 +167,22 @@ export function GuaInspectorApp({ client }: GuaInspectorAppProps) {
   };
 
   const connectWebSocket = () => {
+    let next: WebSocketInspectorClient;
+    try {
+      next = new WebSocketInspectorClient(webSocketUrl, undefined, networkKey || undefined);
+    } catch (caught) {
+      setError((caught as Error).message);
+      return;
+    }
     closeClient(inspectorClient);
-    window.localStorage.setItem("gua.inspector.wsUrl", webSocketUrl);
+    const endpoint = new URL(webSocketUrl);
+    window.localStorage.setItem("gua.inspector.wsUrl", endpoint.href);
+    setNetworkKey("");
     setState(createInspectorState());
     setClock(null);
     setError(null);
-    setClientLabel(webSocketUrl);
-    setInspectorClient(new WebSocketInspectorClient(webSocketUrl));
+    setClientLabel(endpoint.origin);
+    setInspectorClient(next);
   };
 
   const selectedNode = getSelectedNode(state);
@@ -265,7 +276,15 @@ export function GuaInspectorApp({ client }: GuaInspectorAppProps) {
               <input
                 aria-label="Gua WebSocket bridge URL"
                 value={webSocketUrl}
-                onChange={(event) => setWebSocketUrl(event.currentTarget.value)}
+                onChange={(event) => { setWebSocketUrl(event.currentTarget.value); setNetworkKey(""); }}
+              />
+              <input
+                type="password"
+                autoComplete="off"
+                aria-label="Network key"
+                placeholder="Network key (LAN)"
+                value={networkKey}
+                onChange={(event) => setNetworkKey(event.currentTarget.value)}
               />
               <button type="submit">Connect</button>
               <button type="button" onClick={connectMock}>Mock</button>
