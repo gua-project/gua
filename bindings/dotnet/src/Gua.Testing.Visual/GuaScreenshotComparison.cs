@@ -25,6 +25,11 @@ public sealed class ScreenshotOptions
 public sealed record ScreenshotComparisonResult(bool Matched, int Width, int Height, long ComparedPixels,
     long DifferentPixels, double DifferentPixelRatio, string BaselinePath, string? ArtifactPath, bool BaselineUpdated);
 
+public enum ScreenshotComparisonOutcome { Matched, BaselineMissing, DimensionMismatch, PixelDifference }
+
+public sealed record ScreenshotCheckpointResult(string CheckpointId, ScreenshotComparisonOutcome Outcome,
+    ScreenshotComparisonResult Comparison);
+
 public static class GuaVisualAssertions
 {
     private const string PngPrefix = "data:image/png;base64,";
@@ -40,17 +45,44 @@ public static class GuaVisualAssertions
             await GuaAssertions.WaitForStableSnapshotAsync(context, options.StableFrames, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var actualBytes = ReadScreenshot(context.GetDiagnosticsJson());
+        var update = options.UpdateBaselines || string.Equals(Environment.GetEnvironmentVariable("GUA_UPDATE_BASELINES"), "1", StringComparison.Ordinal);
+        var result = Compare(actualBytes, name, options, update, null, out var failure);
+        if (failure != null) throw new InvalidOperationException(failure);
+        return result.Comparison;
+    }
+
+    public static async Task<ScreenshotCheckpointResult> CompareCheckpointAsync(GuaWebSocketContext context, string checkpointId,
+        ScreenshotOptions? options = null, string? baselinePath = null, TimeSpan? captureTimeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (context is null) throw new ArgumentNullException(nameof(context));
+        if (string.IsNullOrEmpty(checkpointId) || checkpointId.Any(c =>
+            !(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_')))
+            throw new ArgumentException("Use ASCII letters, digits, hyphens or underscores for a checkpoint ID.", nameof(checkpointId));
+        options ??= new ScreenshotOptions();
+        Validate(options);
+        if (options.UpdateBaselines) throw new ArgumentException("Checkpoint comparison requires read-only baselines.", nameof(options));
+        if (options.WaitForStableSnapshot)
+            await GuaAssertions.WaitForStableSnapshotAsync(context, options.StableFrames, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var shot = await context.CaptureNextScreenshotAsync(captureTimeout ?? TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Compare(shot.DecodePng(), checkpointId, options, false, baselinePath, out _);
+    }
+
+    private static ScreenshotCheckpointResult Compare(byte[] actualBytes, string name, ScreenshotOptions options, bool update,
+        string? baselinePath, out string? failure)
+    {
+        failure = null;
         var safeName = Sanitize(name);
         var variant = Sanitize(options.BaselineVariant);
-        var baseline = Path.GetFullPath(Path.Combine(options.BaselineDirectory, safeName, variant + ".png"));
-        var update = options.UpdateBaselines || string.Equals(Environment.GetEnvironmentVariable("GUA_UPDATE_BASELINES"), "1", StringComparison.Ordinal);
+        var baseline = Path.GetFullPath(baselinePath ?? Path.Combine(options.BaselineDirectory, safeName, variant + ".png"));
         if (!File.Exists(baseline))
         {
             if (update)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(baseline)!);
                 File.WriteAllBytes(baseline, actualBytes);
-                return new(true, 0, 0, 0, 0, 0, baseline, null, true);
+                return new(name, ScreenshotComparisonOutcome.Matched, new(true, 0, 0, 0, 0, 0, baseline, null, true));
             }
             var missingDir = CreateArtifactDirectory(options, safeName);
             File.WriteAllBytes(Path.Combine(missingDir, "actual.png"), actualBytes);
@@ -73,14 +105,15 @@ public static class GuaVisualAssertions
                 masks = options.Masks,
                 baselinePath = baseline
             });
-            throw new InvalidOperationException($"Screenshot baseline is missing: {baseline}. Artifacts: {missingDir}");
+            failure = $"Screenshot baseline is missing: {baseline}. Artifacts: {missingDir}";
+            return new(name, ScreenshotComparisonOutcome.BaselineMissing, new(false, missingActual.Width, missingActual.Height, 0, 0, 0, baseline, missingDir, false));
         }
 
         var expectedBytes = File.ReadAllBytes(baseline);
         var expected = ImageResult.FromMemory(expectedBytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
         var actual = ImageResult.FromMemory(actualBytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
         if (expected.Width != actual.Width || expected.Height != actual.Height)
-            return FailDimension(expectedBytes, actualBytes, expected, actual, baseline, options, safeName, name);
+            return FailDimension(expectedBytes, actualBytes, expected, actual, baseline, options, safeName, name, out failure);
 
         var diff = new byte[actual.Data.Length];
         long compared = 0, different = 0;
@@ -127,7 +160,7 @@ public static class GuaVisualAssertions
                 masks = options.Masks,
                 baselinePath = baseline
             });
-            return new(true, actual.Width, actual.Height, compared, different, ratio, baseline, matchedDirectory, false);
+            return new(name, ScreenshotComparisonOutcome.Matched, new(true, actual.Width, actual.Height, compared, different, ratio, baseline, matchedDirectory, false));
         }
         var directory = CreateArtifactDirectory(options, safeName);
         var diffBytes = PngBytes(diff, actual.Width, actual.Height);
@@ -152,10 +185,11 @@ public static class GuaVisualAssertions
             masks = options.Masks,
             baselinePath = baseline
         });
-        throw new InvalidOperationException($"Screenshot comparison failed: ratio {ratio:F6} exceeds {options.MaxDifferentPixelRatio:F6}. Artifacts: {directory}");
+        failure = $"Screenshot comparison failed: ratio {ratio:F6} exceeds {options.MaxDifferentPixelRatio:F6}. Artifacts: {directory}";
+        return new(name, ScreenshotComparisonOutcome.PixelDifference, new(false, actual.Width, actual.Height, compared, different, ratio, baseline, directory, false));
     }
 
-    private static ScreenshotComparisonResult FailDimension(byte[] expectedBytes, byte[] actualBytes, ImageResult expected, ImageResult actual, string baseline, ScreenshotOptions options, string safeName, string name)
+    private static ScreenshotCheckpointResult FailDimension(byte[] expectedBytes, byte[] actualBytes, ImageResult expected, ImageResult actual, string baseline, ScreenshotOptions options, string safeName, string name, out string? failure)
     {
         var directory = CreateArtifactDirectory(options, safeName);
         File.WriteAllBytes(Path.Combine(directory, "expected.png"), expectedBytes);
@@ -180,7 +214,8 @@ public static class GuaVisualAssertions
             masks = options.Masks,
             baselinePath = baseline
         });
-        throw new InvalidOperationException($"Screenshot dimensions differ: expected {expected.Width}x{expected.Height}, actual {actual.Width}x{actual.Height}. Artifacts: {directory}");
+        failure = $"Screenshot dimensions differ: expected {expected.Width}x{expected.Height}, actual {actual.Width}x{actual.Height}. Artifacts: {directory}";
+        return new(name, ScreenshotComparisonOutcome.DimensionMismatch, new(false, actual.Width, actual.Height, 0, 0, 0, baseline, directory, false));
     }
 
     private static byte[] ReadScreenshot(string diagnosticsJson)
