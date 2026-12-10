@@ -159,7 +159,7 @@ jobs:
 
   game-sdk-native-inputs:
     name: Build game SDK native candidate / ${{ matrix.mode }}
-    needs: windows-assets
+    needs: [release-version, windows-assets]
     runs-on: windows-latest
     permissions:
       contents: read
@@ -181,7 +181,7 @@ jobs:
       - name: Build and accept versioned native inputs
         shell: pwsh
         run: |
-          scripts/test-remote-build-variant.ps1 -Flavor '${{ matrix.flavor }}' -Remote '${{ matrix.remote }}' -Configuration Release -WithGodot -ProductVersion '${{ needs.windows-assets.outputs.version }}' -BuildParallel 4
+          scripts/test-remote-build-variant.ps1 -Flavor '${{ matrix.flavor }}' -Remote '${{ matrix.remote }}' -Configuration Release -WithGodot -ProductVersion '${{ needs.release-version.outputs.version }}' -BuildParallel 4
           $package = Get-ChildItem 'build/remote-${{ matrix.flavor }}-${{ matrix.remote }}-Release' -Directory -Filter 'package-*' | Sort-Object Name | Select-Object -Last 1
           if (!$package) { throw 'Missing accepted game SDK native candidate.' }
           New-Item -ItemType Directory -Force artifacts | Out-Null
@@ -189,7 +189,7 @@ jobs:
           scripts/stage-cpp-imports.ps1 -BuildDirectory 'build/remote-${{ matrix.flavor }}-${{ matrix.remote }}-Release' -PackageDirectory $package.FullName -OutputDirectory artifacts/game-cpp-imports
       - uses: actions/upload-artifact@v4
         with:
-          name: gua-game-cpp-imports-${{ matrix.mode }}-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-cpp-imports-${{ matrix.mode }}-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-cpp-imports
           if-no-files-found: error
       - name: Build game-owned verifier templates
@@ -203,18 +203,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.mode == 'off'
         with:
-          name: gua-game-policy-templates-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-policy-templates-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-policy-templates
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: gua-game-native-${{ matrix.mode }}-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-native-${{ matrix.mode }}-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-native
           if-no-files-found: error
 
   game-sdk-candidates:
     name: Prepare Windows and Godot Web game SDK candidates (not published)
-    needs: [windows-assets, game-sdk-native-inputs, unity-package, web-native]
+    needs: [release-version, windows-assets, game-sdk-native-inputs, unity-package, web-native]
     runs-on: windows-latest
     permissions:
       contents: read
@@ -225,28 +225,28 @@ jobs:
           dotnet-version: 10.0.x
       - uses: actions/download-artifact@v4
         with:
-          pattern: gua-game-native-*-v${{ needs.windows-assets.outputs.version }}
+          pattern: gua-game-native-*-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-inputs
       - uses: actions/download-artifact@v4
         with:
-          pattern: gua-game-cpp-imports-*-v${{ needs.windows-assets.outputs.version }}
+          pattern: gua-game-cpp-imports-*-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-cpp-imports
       - uses: actions/download-artifact@v4
         with:
-          name: gua-game-managed-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-managed-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-managed
       - uses: actions/download-artifact@v4
         with:
-          name: gua-game-policy-templates-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-policy-templates-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-policy-templates
       - uses: actions/download-artifact@v4
         with:
-          name: gua-game-web-provider-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-web-provider-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-web-provider
       - name: Stage and accept developer SDK candidates
         shell: pwsh
         run: |
-          $version = '${{ needs.windows-assets.outputs.version }}'
+          $version = '${{ needs.release-version.outputs.version }}'
           $packages = @{
             ShippingPackage = "artifacts/game-inputs/gua-game-native-off-v$version"
             TestingPackage = "artifacts/game-inputs/gua-game-native-testing-v$version"
@@ -263,18 +263,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gua-game-cpp-evidence-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-cpp-evidence-v${{ needs.release-version.outputs.version }}
           path: build/cpp-candidate-acceptance
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
-          name: gua-game-sdk-candidate-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-sdk-candidate-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-sdk-candidates
           if-no-files-found: error
 
   game-sdk-linux-candidates:
     name: Prepare Linux Godot game SDK candidate (not published)
-    needs: windows-assets
+    needs: [release-version, windows-assets]
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     permissions:
@@ -288,26 +288,26 @@ jobs:
           python-version: '3.12'
       - name: Build three native modes and stage the verified candidate
         run: |
-          python scripts/build-godot-linux-game-inputs.py --build build/linux-game-provider --output artifacts/linux-game-provider --product-version '${{ needs.windows-assets.outputs.version }}'
+          python scripts/build-godot-linux-game-inputs.py --build build/linux-game-provider --output artifacts/linux-game-provider --product-version '${{ needs.release-version.outputs.version }}'
           python scripts/stage-godot-linux-game-sdk.py --off artifacts/linux-game-provider/off.so --testing artifacts/linux-game-provider/testing.so --player artifacts/linux-game-provider/player.so --template artifacts/linux-game-provider/GodotPolicyTemplate.so --output artifacts/linux-game-sdk
       - name: Get digest-pinned official engine inputs
         shell: pwsh
         run: scripts/get-godot-web-test-tools.ps1 -OutputDirectory artifacts/linux-game-tools -IncludeLinuxDesktop
       - name: Accept actual Release games and package build-only output
         run: |
-          python scripts/package-godot-linux-game-sdk.py --sdk artifacts/linux-game-sdk --version '${{ needs.windows-assets.outputs.version }}' --source '${{ github.sha }}' --output artifacts/linux-game-candidates
-          python -m zipfile -e 'artifacts/linux-game-candidates/gua-game-build-godot-linux-x64-${{ needs.windows-assets.outputs.version }}.zip' artifacts/linux-game-sdk-roundtrip
+          python scripts/package-godot-linux-game-sdk.py --sdk artifacts/linux-game-sdk --version '${{ needs.release-version.outputs.version }}' --source '${{ github.sha }}' --output artifacts/linux-game-candidates
+          python -m zipfile -e 'artifacts/linux-game-candidates/gua-game-build-godot-linux-x64-${{ needs.release-version.outputs.version }}.zip' artifacts/linux-game-sdk-roundtrip
           python scripts/test-godot-linux-game-policy.py --sdk artifacts/linux-game-sdk-roundtrip --godot-editor artifacts/linux-game-tools/editor/Godot_v4.7-stable_linux.x86_64 --release-template artifacts/linux-game-tools/linux-release.x86_64 --output build/linux-game-acceptance
           python scripts/test-godot-linux-sdk-inputs.py --sdk artifacts/linux-game-sdk-roundtrip --inputs artifacts/linux-game-provider --template artifacts/linux-game-provider/GodotPolicyTemplate.so --output build/linux-sdk-input-acceptance
       - uses: actions/upload-artifact@v4
         with:
-          name: gua-game-sdk-linux-candidate-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-sdk-linux-candidate-v${{ needs.release-version.outputs.version }}
           path: artifacts/linux-game-candidates
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gua-game-linux-evidence-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-linux-evidence-v${{ needs.release-version.outputs.version }}
           path: |
             build/linux-game-acceptance/**/*.json
             build/linux-game-acceptance/**/*.log
@@ -610,11 +610,11 @@ jobs:
 
       - name: Prepare three protected Godot Web game SDK inputs
         shell: pwsh
-        run: scripts/build-godot-web-game-inputs.ps1 -OutputDirectory artifacts/game-web-provider -BuildDirectory build/game-web-provider -ProductVersion '${{ needs.windows-assets.outputs.version }}'
+        run: scripts/build-godot-web-game-inputs.ps1 -OutputDirectory artifacts/game-web-provider -BuildDirectory build/game-web-provider -ProductVersion '${{ needs.release-version.outputs.version }}'
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gua-game-web-provider-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-web-provider-v${{ needs.release-version.outputs.version }}
           path: artifacts/game-web-provider
           if-no-files-found: error
 
@@ -748,12 +748,12 @@ jobs:
 
       - name: Compile and inspect three managed game SDK modes
         shell: pwsh
-        run: scripts/build-unity-managed-variants.ps1 -ReferencesDirectory artifacts/private-unity-references -Version '${{ needs.windows-assets.outputs.version }}' -OutputDirectory artifacts/unity-game-managed
+        run: scripts/build-unity-managed-variants.ps1 -ReferencesDirectory artifacts/private-unity-references -Version '${{ needs.release-version.outputs.version }}' -OutputDirectory artifacts/unity-game-managed
 
       - name: Upload only redistributable Gua managed candidates
         uses: actions/upload-artifact@v4
         with:
-          name: gua-game-managed-v${{ needs.windows-assets.outputs.version }}
+          name: gua-game-managed-v${{ needs.release-version.outputs.version }}
           path: |
             artifacts/unity-game-managed/*/Gua.Core.dll
             artifacts/unity-game-managed/*/Gua.Runtime.dll
