@@ -76,8 +76,8 @@ jobs:
         if: matrix.godot
         shell: pwsh
         run: |
-          Invoke-WebRequest 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_win64.exe.zip' -OutFile godot.zip
-          Invoke-WebRequest 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_export_templates.tpz' -OutFile templates.zip
+          Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_win64.exe.zip' -OutFile godot.zip
+          Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_export_templates.tpz' -OutFile templates.zip
           Expand-Archive godot.zip godot-editor
           Expand-Archive templates.zip godot-templates
       - name: Run packaged Godot consumer and preserve selected package
@@ -188,11 +188,11 @@ jobs:
           }
           scripts/stage-godot-game-sdk.ps1 @packages -OutputDirectory artifacts/godot-native-game-sdk
           scripts/stage-godot-web-game-sdk.ps1 -ProviderInputs artifacts/godot-web-provider -NativeSdkDirectory artifacts/godot-native-game-sdk -OutputDirectory artifacts/godot-game-sdk
-          Invoke-WebRequest 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_win64.exe.zip' -OutFile artifacts/godot-game-editor.zip
-          Invoke-WebRequest 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_export_templates.tpz' -OutFile artifacts/godot-game-templates.zip
+          Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_win64.exe.zip' -OutFile artifacts/godot-game-editor.zip
+          Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 'https://github.com/godotengine/godot-builds/releases/download/4.7-stable/Godot_v4.7-stable_export_templates.tpz' -OutFile artifacts/godot-game-templates.zip
           Expand-Archive artifacts/godot-game-editor.zip artifacts/godot-game-editor
           Expand-Archive artifacts/godot-game-templates.zip artifacts/godot-game-templates
-          Invoke-WebRequest 'https://github.com/gua-project/gua/releases/download/gua-v1.2.0/gua-godot-addon-v1.2.0.zip' -OutFile artifacts/official-godot.zip
+          Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 'https://github.com/gua-project/gua/releases/download/gua-v1.2.0/gua-godot-addon-v1.2.0.zip' -OutFile artifacts/official-godot.zip
           if ((Get-FileHash artifacts/official-godot.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'effcad4cfc6083528bee4e469e171047cd9d2d49547a09d16be04845fcda7873') { throw 'Official reproduction input digest changed.' }
           Expand-Archive artifacts/official-godot.zip artifacts/official-godot
           scripts/test-godot-game-owned-policy.ps1 -SdkDirectory artifacts/godot-game-sdk -GodotExecutable "$PWD/artifacts/godot-game-editor/Godot_v4.7-stable_win64_console.exe" -ReleaseTemplate "$PWD/artifacts/godot-game-templates/templates/windows_release_x86_64.exe" -OfficialGodotExtension "$PWD/artifacts/official-godot/addons/gua/bin/gua_godot.windows.release.x86_64.dll"

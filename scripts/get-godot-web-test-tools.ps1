@@ -6,7 +6,7 @@ $editor=if($IsWindows){@{name='Godot_v4.7-stable_win64.exe.zip';hash='02a5312236
 $inputs=@($editor,@{name='Godot_v4.7-stable_export_templates.tpz';hash='9714459dc071907c0f3d5f17d608faf69e7cda21331fc5d39c4503ffa4e99eec'})
 foreach($entry in $inputs){
     $path=Join-Path $out $entry.name
-    Invoke-WebRequest "https://github.com/godotengine/godot-builds/releases/download/4.7-stable/$($entry.name)" -OutFile $path
+    Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 "https://github.com/godotengine/godot-builds/releases/download/4.7-stable/$($entry.name)" -OutFile $path
     if((Get-FileHash $path).Hash.ToLowerInvariant() -ne $entry.hash){throw 'Official Web test input digest mismatch.'}
 }
 Expand-Archive (Join-Path $out $editor.name) (Join-Path $out 'editor')
