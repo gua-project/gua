@@ -17,6 +17,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ['sdk','godot-editor','release-template','output']:
         parser.add_argument('--'+name,required=True,type=Path)
+    parser.add_argument('--standard-package',action='store_true',help='Accept the standard ZIP through its opt-in plugin.')
     args=parser.parse_args()
     sdk=args.sdk.resolve(strict=True);editor=args.godot_editor.resolve(strict=True)
     template=args.release_template.resolve(strict=True);out=args.output.resolve()
@@ -73,7 +74,7 @@ config/name="Gua Linux policy {mode}"
 run/main_scene="res://fixture.tscn"
 run/max_fps=120
 [editor_plugins]
-enabled=PackedStringArray("res://addons/gua/plugin.cfg")
+enabled=PackedStringArray("res://addons/{"gua_game_build" if args.standard_package else "gua"}/plugin.cfg")
 [gua]
 remote_mode="{mode}"
 [rendering]
@@ -102,6 +103,15 @@ binary_format/embed_pck=false
         assert ('LINUX_REMOTE_START=true' in text)==(mode!='off')
         results.append({'case':mode,**result,'wireInputCount':0 if mode=='off' else 1,'localSave':True})
     on=sdk/'addons/gua/.linux_variants/testing/addons/gua/bin/gua_godot.linux.release.x86_64.so'
+    if args.standard_package:
+        off=out/'off'
+        shutil.copyfile(on,off/'out/gua-native/gua.so')
+        result,text=run(off,'off')
+        if result['sdkMappings'] != 0 or result['exitCode'] == 0 or 'LINUX_GAME_CALLBACK_ENTERED' in text:
+            raise AssertionError('The packaged OFF game accepted a remote-enabled SDK')
+        results.append({'case':'swap-before-start',**result})
+        (out/'results.json').write_text(json.dumps(results,indent=2))
+        return
     for name,racing in [('swap-before-start',False),('swap-after-verification',True)]:
         project=out/name;shutil.copytree(out/'off/out',project/'out')
         target=project/'out/gua-native/gua.so';original=digest(target);denied=[]

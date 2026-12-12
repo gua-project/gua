@@ -171,7 +171,9 @@ func _prepare_web(mode: String) -> bool:
 			if source == "":
 				return false
 		_write(ROOT + name, source)
-	if mode == "off" and FileAccess.file_exists(ROOT + "gua_webmcp_bridge.gd"):
+	# A standard installation also uses the bridge for its development backend.
+	# The exporter excludes it from OFF games in _export_file.
+	if mode == "off" and not FileAccess.file_exists(ROOT + ".standard/active-descriptor.txt") and FileAccess.file_exists(ROOT + "gua_webmcp_bridge.gd"):
 		if DirAccess.remove_absolute(ROOT + "gua_webmcp_bridge.gd") != OK:
 			return false
 	_exporter.set_meta("gua_web_manifest", manifest.duplicate(true))

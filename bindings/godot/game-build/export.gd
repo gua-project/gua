@@ -102,5 +102,8 @@ func _export_file(path: String, _type: String, _features: PackedStringArray) -> 
 	if (_failed and path in ["res://gua_generated/policy.gd", "res://gua_generated/web_policy.gd"]) or (_web_target and path == "res://gua_generated/policy.gd") or (not _web_target and path == "res://gua_generated/web_policy.gd"):
 		skip()
 		return
+	if path.begins_with("res://addons/gua_game_build/") or path.begins_with("res://addons/gua/bin/") or path.begins_with("res://addons/gua/.standard/"):
+		skip()
+		return
 	if path.begins_with("res://addons/gua/.variants/") or path.begins_with("res://addons/gua/.linux_variants/") or path.begins_with("res://addons/gua/.web_variants/") or path.begins_with("res://addons/gua/editor/") or path == "res://addons/gua/plugin.cfg" or (path.ends_with("gua_webmcp_bridge.gd") and (not _web_target or str(get_meta("gua_web_mode", "off")) == "off")):
 		skip()

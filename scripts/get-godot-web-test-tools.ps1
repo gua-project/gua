@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$OutputDirectory,[switch]$IncludeLinuxDesktop)
+param([Parameter(Mandatory)][string]$OutputDirectory,[switch]$IncludeLinuxDesktop,[switch]$IncludeWindowsDesktop)
 $ErrorActionPreference='Stop'
 if(Test-Path $OutputDirectory){throw 'Use a new portable test-tools directory.'}
 $out=(New-Item -ItemType Directory $OutputDirectory).FullName
@@ -16,6 +16,11 @@ try{
     $entries=@($archive.Entries|Where-Object FullName -CEQ 'templates/web_dlink_nothreads_release.zip')
     if($entries.Count -ne 1){throw 'Missing/duplicate official single-thread Web template.'}
     [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],(Join-Path $out 'web-release-dlink.zip'))
+    if($IncludeWindowsDesktop){
+        $windows=@($archive.Entries|Where-Object FullName -CEQ 'templates/windows_release_x86_64.exe')
+        if($windows.Count -ne 1){throw 'Missing/duplicate official Windows Release template.'}
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($windows[0],(Join-Path $out 'windows-release.exe'))
+    }
     if($IncludeLinuxDesktop){
         $linux=@($archive.Entries|Where-Object FullName -CEQ 'templates/linux_release.x86_64')
         if($linux.Count -ne 1){throw 'Missing/duplicate official Linux Release template.'}
