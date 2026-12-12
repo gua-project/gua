@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$GodotExecutable,
     [Parameter(Mandatory)][string]$ReleaseTemplate,
     [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$StandardPackage,
     [switch]$OffOnly
 )
 $ErrorActionPreference='Stop'
@@ -19,6 +20,7 @@ function Run-Editor($name,[string[]]$arguments) {
     if(!$p.WaitForExit(90000)){throw "Owned export Editor remains alive PID=$($p.Id); leave it running."}
     return $p.ExitCode
 }
+$plugin=if($StandardPackage){'gua_game_build'}else{'gua'}
 $cases=if($OffOnly){@('off')}else{@('off','testing','player','custom')}
 foreach($case in $cases) {
     $mode=if($case -eq 'custom'){'off'}else{$case}
@@ -41,7 +43,7 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 [rendering]
 renderer/rendering_method="gl_compatibility"
 [editor_plugins]
-enabled=PackedStringArray("res://addons/gua/plugin.cfg")
+enabled=PackedStringArray("res://addons/$plugin/plugin.cfg")
 $setting
 "@|Set-Content (Join-Path $project 'project.godot')
     $custom=if($case -eq 'custom'){'res://addons/gua/editor/web-custom-shell.html'}else{''}
@@ -61,8 +63,13 @@ variant/thread_support=false
 html/custom_html_shell="$custom"
 progressive_web_app/enabled=false
 "@|Set-Content (Join-Path $project 'export_presets.cfg')
+    if($StandardPackage) {
+        # Exercise ordinary plugin startup before the import-only CI pass.
+        $opened=Run-Editor "$case-open" @('--headless','--editor','--path',('"'+$project+'"'),'--quit-after','120')
+        if($opened -ne 0){throw "Standard Editor startup failed: $case ($opened)"}
+    }
     $import=Run-Editor "$case-import" @('--headless','--editor','--path',('"'+$project+'"'),'--import')
-    if($import -ne 0 -or (Get-Content (Join-Path $out "$case-import.stderr") -Raw) -match 'SCRIPT ERROR:'){throw "Owned Web import failed: $case"}
+    if($import -ne 0 -or (Get-Content (Join-Path $out "$case-import.stderr") -Raw) -match 'SCRIPT ERROR:'){throw "Owned Web import failed: $case (exit $import; see $out/$case-import.stderr)"}
     $parse=Run-Editor "$case-parse" @('--headless','--path',('"'+$project+'"'),'--check-only','--script','res://fixture.gd')
     if($parse -ne 0 -or (Get-Content (Join-Path $out "$case-parse.stderr") -Raw) -match 'SCRIPT ERROR:'){throw "Actual Web fixture parser refused: $case"}
     $product=(New-Item -ItemType Directory (Join-Path $out $case)).FullName

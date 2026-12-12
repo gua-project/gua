@@ -772,11 +772,58 @@ jobs:
           path: artifacts/unity-release/com.link1345.gua-${{ needs.release-version.outputs.version }}.tgz
           if-no-files-found: error
 
+  standard-packages:
+    name: Assemble standard engine packages with Game Build inputs
+    needs: [release-version, godot-addon, unity-package, game-sdk-candidates, game-sdk-linux-candidates]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.release-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: gua-godot-addon-v${{ env.VERSION }}
+          path: inputs/godot
+      - uses: actions/download-artifact@v4
+        with:
+          name: gua-unity-upm-v${{ env.VERSION }}
+          path: inputs/unity
+      - uses: actions/download-artifact@v4
+        with:
+          name: gua-game-sdk-candidate-v${{ env.VERSION }}
+          path: inputs/desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: gua-game-sdk-linux-candidate-v${{ env.VERSION }}
+          path: inputs/linux
+      - name: Assemble standard ZIP and UPM
+        run: |
+          python scripts/package-standard-game-sdks.py --version "$VERSION" --source "$GITHUB_SHA" --desktop inputs/desktop --linux inputs/linux --godot "inputs/godot/gua-godot-addon-v$VERSION.zip" --unity "inputs/unity/com.link1345.gua-$VERSION.tgz" --output standard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gua-standard-upm-v${{ env.VERSION }}
+          path: standard/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gua-standard-addon-v${{ env.VERSION }}
+          path: standard/*.zip
+          if-no-files-found: error
+      - name: Exercise protected Linux exports from the final ZIP
+        shell: pwsh
+        run: |
+          Expand-Archive "standard/gua-godot-addon-v$env:VERSION.zip" sdk
+          scripts/get-godot-web-test-tools.ps1 -OutputDirectory engine -IncludeLinuxDesktop
+          python scripts/test-godot-linux-game-policy.py --standard-package --sdk sdk --godot-editor engine/editor/Godot_v4.7-stable_linux.x86_64 --release-template engine/linux-release.x86_64 --output build/linux-standard
+
   unity-player-build:
     name: Build Unity ${{ matrix.rid }} Player
     needs:
       - release-version
-      - unity-package
+      - standard-packages
     runs-on: ubuntu-latest
     environment: release
     strategy:
@@ -803,7 +850,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: gua-unity-upm-v${{ needs.release-version.outputs.version }}
+          name: gua-standard-upm-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-upm
       - name: Install released UPM package into fixture
         shell: pwsh
@@ -839,7 +886,7 @@ jobs:
     name: Smoke Unity Editor / ${{ matrix.rid }}
     needs:
       - release-version
-      - unity-package
+      - standard-packages
     environment: release
     strategy:
       fail-fast: false
@@ -897,7 +944,7 @@ jobs:
           password: ${{ secrets.UNITY_PASSWORD }}
       - uses: actions/download-artifact@v4
         with:
-          name: gua-unity-upm-v${{ needs.release-version.outputs.version }}
+          name: gua-standard-upm-v${{ needs.release-version.outputs.version }}
           path: artifacts/unity-upm
       - name: Install released UPM package into fixture
         shell: pwsh
@@ -910,6 +957,32 @@ jobs:
           $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           $manifest.dependencies.PSObject.Properties.Remove('com.link1345.gua')
           $manifest | ConvertTo-Json -Depth 100 | Set-Content $manifestPath -Encoding utf8NoBOM
+      - uses: actions/download-artifact@v4
+        if: matrix.kind == 'windows'
+        with:
+          name: gua-standard-addon-v${{ needs.release-version.outputs.version }}
+          path: artifacts/standard-godot
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.kind == 'windows'
+      - name: Switch modes in clean Windows consumers of the final ZIP and TGZ
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        env:
+          UNITY_EXECUTABLE: ${{ steps.unity-setup.outputs.unity-editor-path }}
+          VERSION: ${{ needs.release-version.outputs.version }}
+        run: |
+          scripts/test-standard-unity-game-sdk.ps1 -Archive "artifacts/unity-upm/com.link1345.gua-$env:VERSION.tgz" -UnityExecutable $env:UNITY_EXECUTABLE -OutputDirectory build/unity-standard
+          scripts/get-godot-web-test-tools.ps1 -OutputDirectory engine -IncludeWindowsDesktop
+          $zip = "artifacts/standard-godot/gua-godot-addon-v$env:VERSION.zip"
+          scripts/test-standard-godot-game-sdk.ps1 -Archive $zip -Godot "$PWD/engine/editor/Godot_v4.7-stable_win64_console.exe" -ReleaseTemplate engine/windows-release.exe -OutputDirectory build/godot-standard
+          Expand-Archive $zip sdk
+          scripts/test-godot-web-game-policy.ps1 -StandardPackage -SdkDirectory sdk -GodotExecutable "$PWD/engine/editor/Godot_v4.7-stable_win64.exe" -ReleaseTemplate engine/web-release-dlink.zip -OutputDirectory build/web-standard
+          $env:CHROME_EXECUTABLE = "$env:ProgramFiles/Google/Chrome/Application/chrome.exe"
+          foreach ($case in 'off','testing','player','swap') {
+            $product = if ($case -eq 'swap') { 'off' } else { $case }
+            bun scripts/verify-godot-web-game-policy.ts "build/web-standard/$product" $case sdk/addons/gua/.web_variants/testing/gua.wasm
+            if ($LASTEXITCODE) { throw "Standard Godot Web acceptance failed: $case" }
+          }
       # Import the released package before starting the smoke's 120-second bridge wait.
       - name: Import the packaged fixture on Intel macOS
         if: matrix.rid == 'osx-x64'
@@ -1008,7 +1081,7 @@ jobs:
       - game-sdk-linux-candidates
       - portable-native
       - native-package-smoke
-      - unity-package
+      - standard-packages
       - unity-player-smoke
       - unity-editor-smoke
       - godot-addon
@@ -1026,13 +1099,13 @@ jobs:
       - name: Download Unity UPM package
         uses: actions/download-artifact@v4
         with:
-          name: gua-unity-upm-v${{ needs.release-version.outputs.version }}
+          name: gua-standard-upm-v${{ needs.release-version.outputs.version }}
           path: release-assets/unity
 
       - name: Download cross-platform Godot addon
         uses: actions/download-artifact@v4
         with:
-          name: gua-godot-addon-v${{ needs.release-version.outputs.version }}
+          name: gua-standard-addon-v${{ needs.release-version.outputs.version }}
           path: release-assets/godot
 
       - name: Download portable native archives
