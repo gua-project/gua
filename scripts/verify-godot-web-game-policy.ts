@@ -31,22 +31,41 @@ const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
   const body=Bun.file(selected);return await body.exists()?new Response(body,{headers}):new Response('Not found',{status:404});
 }});
 const profile=await mkdtemp(resolve(root,'.owned-browser-'));
-const debuggingPort=19596;
+
 const page=`http://127.0.0.1:${server.port}/index.html`;
-const chrome=Bun.spawn([browser,'--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-component-update','--enable-logging=stderr','--no-first-run','--enable-webgl','--ignore-gpu-blocklist','--use-angle=swiftshader','--enable-unsafe-swiftshader','--remote-allow-origins=*',`--remote-debugging-port=${debuggingPort}`,'--remote-debugging-address=127.0.0.1',`--user-data-dir=${profile}`,page],{stdout:'ignore',stderr:'pipe'});
+const chrome=Bun.spawn([browser,'--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-component-update','--enable-logging=stderr','--no-first-run','--enable-webgl','--ignore-gpu-blocklist','--use-angle=swiftshader','--enable-unsafe-swiftshader','--remote-allow-origins=*','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',`--user-data-dir=${profile}`,'about:blank'],{stdout:'ignore',stderr:'pipe'});
 const logReader=chrome.stderr.getReader();
 let browserLog='';
 const drainLog=(async()=>{try{for(;;){const chunk=await logReader.read();if(chunk.done)break;browserLog=(browserLog+new TextDecoder().decode(chunk.value)).slice(-10000);}}catch{}})();
 let passed=false;
 let client:ReturnType<typeof createCdpClient>|undefined;
 try {
-  let target:any;const deadline=Date.now()+20000;
-  while(Date.now()<deadline){
-    try{const targets=await fetch(`http://127.0.0.1:${debuggingPort}/json/list`).then(r=>r.json()) as any[];target=targets.find(t=>t.type==='page'&&t.url===page);if(target)break;}catch{}
+  // Chrome publishes the ephemeral port in this launch's private profile.
+  // Attach before navigation so discovery never depends on game startup.
+  const deadline=performance.now()+30000;
+  let diagnostic='Waiting for DevToolsActivePort';
+  while(performance.now()<deadline && chrome.exitCode===null){
+    try{
+      const info=await Bun.file(resolve(profile,'DevToolsActivePort')).text();
+      const port=Number(info.split('\n')[0]);
+      if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid DevTools port');
+      const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(2000)});
+      if(!response.ok)throw Error(`DevTools returned HTTP ${response.status}`);
+      const targets=await response.json() as {type:string,url:string,webSocketDebuggerUrl:string}[];
+      const target=targets.find(t=>t.type==='page'&&t.url==='about:blank');
+      if(target?.webSocketDebuggerUrl){
+        client=createCdpClient(target.webSocketDebuggerUrl);
+        break;
+      }
+      diagnostic=`No blank page among ${targets.length} targets`;
+    }catch(error){diagnostic=String(error);}
     await Bun.sleep(100);
   }
-  if(!target)throw Error('Owned browser did not expose the fixture page.');
-  client=createCdpClient(target.webSocketDebuggerUrl);await client.open();await client.send('Runtime.enable');
+  if(!client)throw Error(`Chrome discovery failed (exit=${chrome.exitCode}): ${diagnostic}`);
+  await client.open();
+  await client.send('Runtime.enable');
+  const navigation=await client.send('Page.navigate',{url:page}) as {errorText?:string};
+  if(navigation.errorText)throw Error(`Fixture navigation failed: ${navigation.errorText}`);
   await waitForDefaultExecutionContext(client,10000,page);
   const result=await client.send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(${async function(mode:string){
     const g:any=globalThis;const deadline=performance.now()+25000;

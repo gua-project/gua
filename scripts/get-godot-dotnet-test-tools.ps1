@@ -9,7 +9,7 @@ $inputs=@(
 )
 foreach($inputFile in $inputs) {
     $path=Join-Path $out $inputFile.Name
-    Invoke-WebRequest "$base/$($inputFile.Name)" -OutFile $path
+    Invoke-WebRequest -MaximumRetryCount 3 -RetryIntervalSec 5 "$base/$($inputFile.Name)" -OutFile $path
     if((Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $inputFile.Hash){throw 'Official Godot .NET test input digest mismatch.'}
 }
 Expand-Archive (Join-Path $out $inputs[0].Name) (Join-Path $out 'editor')
