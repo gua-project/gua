@@ -1,9 +1,8 @@
 # Bug-hunting subagent
 
 The repository includes the project-local Codex skill `$gua-bug-hunt` for an
-independent, evidence-driven defect pass. It complements `$gua-repo`: the latter
-defines architecture rules, while `$gua-bug-hunt` defines investigation and
-reporting behavior.
+independent, evidence-driven defect pass. See [AGENTS.md](../AGENTS.md) for
+design principles, validation requirements and the risk-based audit gate.
 
 Ask the main agent to delegate a bounded component or diff, for example:
 
@@ -13,16 +12,21 @@ and error-handling bugs. Keep the pass read-only and return file/line evidence,
 reproduction steps, and verification results.
 ```
 
-Good delegation scopes are one changed diff, one protocol path, or one adapter.
-For cross-language work, divide by independent boundary (for example core ABI,
-WebSocket/MCP, and Godot) and let the parent agent deduplicate findings. The
-subagent must not edit product files; fixes remain a separate, explicit task.
+For automatic review, give one auditor the cumulative diff across all affected
+boundaries. The [audit matrix](../.codex/skills/gua-bug-hunt/references/audit-matrix.md)
+lists the checks for each boundary.
+
+## Applying the audit gate
+
+| Cumulative change | Decision | What to check |
+| --- | --- | --- |
+| Only a README typo | Normally skip | Check wording and links locally. No runtime lane applies. |
+| Unity-only fix for a duplicated TMP label with unchanged contracts | Recommended | Unity 6 reflection and the existing label-count assertion in `UnityIntegrationTests.cs`. |
+| Documentation follows an earlier C ABI struct change on the branch | Required | Core C ABI layout/version and affected consumers, including .NET P/Invoke and C++ helpers where they use that struct. |
 
 ## Pull-request-wide local audit
 
-The bounded subagent gate runs after ordinary repository edits. Before handing
-off a large pull request, use the dedicated cumulative-diff harness from the PR
-branch or its worktree:
+For an explicit PR-wide review, run the harness from the PR branch or worktree:
 
 ```powershell
 git fetch origin main

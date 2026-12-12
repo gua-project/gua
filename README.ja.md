@@ -676,8 +676,8 @@ docs/                 ネイティブツールチェーン・変更監査資料
 
 ## Contributor向け変更監査
 
-repository fileを変更した後は、GuaのCodex instructionによりfocused validationと、
-関連untracked fileを含む累積diffへのread-onlyな`gua_auditor`監査を1回実行します。
+変更に応じた検証を行い、[監査基準](AGENTS.md#review-and-automatic-audit-gate)に沿って
+累積差分から独立監査の要否を判断します。
 PR全体を意図的に監査する場合は次を実行します。
 
 ```powershell
