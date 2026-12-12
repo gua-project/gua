@@ -24,7 +24,6 @@ def verify_nuget(candidate, version, source):
         deps = metadata.findall(".//{*}dependency")
         require(len(groups) == 1 and groups[0].get("targetFramework") == "net10.0" and
                 len(deps) == 1 and deps[0] in list(groups[0]) and deps[0].attrib == {"id": "Gua.Runtime", "version": f"[{version}]"}, "Wrong runtime dependency")
-        pkg.read("buildTransitive/Gua.GameBuild.targets")
         required = {"Gua.GameBuild.targets", "godot/GuaGodotRuntime.cs", "tools/Gua.GameBuild.dll",
                     "tools/Gua.GameBuild.runtimeconfig.json", "tools/Gua.GameBuild.deps.json",
                     "tools/GameGuard.cs.txt", "tools/GodotGameGuard.cs.txt"}
@@ -33,12 +32,15 @@ def verify_nuget(candidate, version, source):
             build = manifest["build"]
             require(build["sourceCommit"] == source and build["remotePermissionCeiling"] == ceiling and
                     build["remoteEnabled"] is (mode != "off"), f"Wrong {mode} inputs")
-            required.update(f"{mode}/{name}" for name in ["gua.dll", "gua_runtime.dll", "gua-build-manifest.json"])
-        names = {n for n in sdk.namelist() if not n.endswith("/")}
-        require(required <= names, "Missing SDK inputs")
+            required.update(f"{mode}/{name}" for name in ["gua.dll", "gua_runtime.dll", "gua-build-manifest.json", "LICENSE"])
+        require(sorted(sdk.namelist()) == sorted(required), "Unexpected or missing SDK inputs")
         prefix = "game-build/win-x64/"
-        require({n[len(prefix):] for n in pkg.namelist() if n.startswith(prefix)} == names, "NuGet payload mismatch")
-        for name in names:
+        package_files = {"_rels/.rels", "[Content_Types].xml", "Gua.GameBuild.nuspec",
+                         "package/services/metadata/core-properties/nuget.psmdcp",
+                         "buildTransitive/Gua.GameBuild.targets", "lib/net10.0/_._"}
+        package_files.update(prefix + name for name in required)
+        require(sorted(pkg.namelist()) == sorted(package_files), "Unexpected or missing NuGet package files")
+        for name in required:
             require(pkg.read(prefix + name) == sdk.read(name), f"Different packaged input: {name}")
 
 
