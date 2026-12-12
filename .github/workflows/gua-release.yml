@@ -213,7 +213,7 @@ jobs:
           if-no-files-found: error
 
   game-sdk-candidates:
-    name: Prepare Windows and Godot Web game SDK candidates (not published)
+    name: Prepare Windows and Godot Web game SDK candidates
     needs: [release-version, windows-assets, game-sdk-native-inputs, unity-package, web-native]
     runs-on: windows-latest
     permissions:
@@ -273,7 +273,7 @@ jobs:
           if-no-files-found: error
 
   game-sdk-linux-candidates:
-    name: Prepare Linux Godot game SDK candidate (not published)
+    name: Prepare Linux Godot game SDK candidate
     needs: [release-version, windows-assets]
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -1053,6 +1053,23 @@ jobs:
             -UnityPackageDirectory release-assets/unity `
             -OutputDirectory publish-assets
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: gua-game-sdk-candidate-v${{ needs.release-version.outputs.version }}
+          path: sdk/desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: gua-game-sdk-linux-candidate-v${{ needs.release-version.outputs.version }}
+          path: sdk/linux
+      - name: Verify and bundle candidate SDK inventories
+        env:
+          VERSION: ${{ needs.release-version.outputs.version }}
+        run: |
+          for platform in desktop linux; do
+            (cd "sdk/$platform" && zip -q "../../publish-assets/gua-game-sdk-candidate-$platform-v$VERSION.zip" *)
+          done
+          python scripts/verify-game-sdk-release.py publish-assets "$VERSION" "$GITHUB_SHA" > "publish-assets/gua-game-sdk-candidate-v$VERSION.sha256"
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
@@ -1062,5 +1079,30 @@ jobs:
             Automated Gua release build from `${{ github.sha }}`.
 
             This release contains native runtime archives for Windows x64, Linux x64, Intel macOS, and Apple Silicon macOS; the Windows Inspector installers; one Godot addon archive with desktop and Web GDExtensions; and the Unity Package Manager archive for Unity 6000.5+ Mono on Windows, Linux, and Intel/Apple Silicon macOS plus experimental WebGL runtimes.
+
+            Game Build SDK candidates for v${{ needs.release-version.outputs.version }} are attached below. Use the desktop ZIP for Windows x64 (.NET 10, Godot 4.7, Unity Mono, MSVC C++) and Godot single-thread Web, or the Linux ZIP for Godot 4.7 Linux x64. Verify the ZIP against the attached SHA-256 checksums before extraction.
           files: publish-assets/*
           fail_on_unmatched_files: true
+
+      - name: Verify anonymous Release downloads
+        env:
+          VERSION: ${{ needs.release-version.outputs.version }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.release-version.outputs.tag }}
+        run: |
+          mkdir public-sdk
+          cd public-sdk
+          for file in ../publish-assets/gua-game-sdk-candidate-*; do
+            name=$(basename "$file")
+            curl -fsSL --retry 5 "$RELEASE_URL/$name" -o "$name"
+            cmp "$file" "$name"
+          done
+          sha256sum -c "gua-game-sdk-candidate-v$VERSION.sha256"
+
+  publish-game-build-nuget:
+    needs: [release-version, publish]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/nuget-publish.yml
+    with:
+      game_build_version: ${{ needs.release-version.outputs.version }}
