@@ -274,7 +274,7 @@ ownership, lease, confirmation, and engine setup details.
 - **gui-mcp:** [![NPM Version](https://img.shields.io/npm/v/gui-mcp)](https://www.npmjs.com/package/gui-mcp) ![NPM Downloads](https://img.shields.io/npm/dw/gui-mcp)<br>
   A thin MCP server that exposes Gua runtime actions to AI agents through the
   same WebSocket bridge used by the Inspector.
-- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/link1345/gua/gua-release.yml?branch=main&label=Gua%20Release)](https://github.com/link1345/gua/actions/workflows/gua-release.yml)<br>
+- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/link1345/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/link1345/gua/actions/workflows/nuget-publish.yml)<br>
   A browser and Windows desktop UI for inspecting the semantic UI tree, node
   state, screenshots, and logs, and for sending runtime commands.
 
@@ -794,6 +794,13 @@ completion when the connected bridge supports it.
 
 ## Release automation
 
+`nuget-publish.yml` calls `gua-release.yml` to build and test the release once.
+All build and smoke jobs must pass before the eight .NET packages are pushed.
+GameBuild then uses the staged SDK and the public Core and Runtime packages.
+After public GameBuild consumer tests pass, the same staged assets go to
+GitHub Releases. npm runs independently. Publication across registries is
+not atomic. Retry failed jobs on the original run to reuse accepted artifacts.
+
 Pushing a manually created `gua-vX.Y.Z` tag runs the release workflows. The
 Inspector, Godot addon, and Unity package are built together and attached to the
 matching GitHub Release, while the MCP and .NET packages publish the same
@@ -806,6 +813,10 @@ example):
 
 ```text
 gua-godot-addon-v1.0.0.zip
+gua-godot-plugin-windows-v1.0.0.zip
+gua-game-sdk-candidate-desktop-v1.0.0.zip
+gua-game-sdk-candidate-linux-v1.0.0.zip
+gua-game-sdk-candidate-v1.0.0.sha256
 com.link1345.gua-1.0.0.tgz
 gua-native-win-x64-v1.0.0.zip
 gua-native-linux-x64-v1.0.0.zip
@@ -824,7 +835,7 @@ Each `gua-native-<rid>-v1.0.0.zip` contains the `Gua.Core` and `Gua.Runtime`
 shared libraries for that RID plus `LICENSE`.
 
 The MCP workflow uses npm trusted publishing through GitHub Actions OIDC. The
-`gua-world-tools`, `gua-webmcp`, and `gui-mcp` packages must each be configured
+`gua-value-tools`, `gua-world-tools`, `gua-webmcp`, and `gui-mcp` packages must each be configured
 on npm with this repository, the `.github/workflows/mcp-publish.yml` workflow,
 and the `release` environment.
 

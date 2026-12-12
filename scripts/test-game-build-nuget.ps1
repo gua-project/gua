@@ -2,19 +2,22 @@ param(
     [Parameter(Mandatory)][string]$BundleRoot,
     [string]$Version='0.0.0-integrity-fixture',
     [string]$ReleaseFeed,
-    [switch]$PublicFeed
+    [switch]$PublicFeed,
+    [switch]$LocalRuntime
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $bundle=[IO.Path]::GetFullPath($BundleRoot)
 $output=Join-Path $root ('build/nuget-game-consumer-'+[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff'))
 $nugetSource = '<add key="nuget.org" value="https://api.nuget.org/v3/index.json"/>'
+if ($LocalRuntime -and (!$ReleaseFeed -or $PublicFeed)) { throw 'Local runtime testing requires a candidate feed.' }
 if ($PublicFeed) {
     $sources = $nugetSource
 } elseif ($ReleaseFeed) {
     $feed = [Security.SecurityElement]::Escape((Resolve-Path $ReleaseFeed).Path)
     $sources = "<add key=`"candidate`" value=`"$feed`"/>$nugetSource"
-    $mapping = '<packageSourceMapping><packageSource key="candidate"><package pattern="Gua.GameBuild"/></packageSource><packageSource key="nuget.org"><package pattern="*"/></packageSource></packageSourceMapping>'
+    $runtimePatterns = if ($LocalRuntime) { '<package pattern="Gua.Runtime"/><package pattern="Gua.Core"/>' } else { '' }
+    $mapping = '<packageSourceMapping><packageSource key="candidate"><package pattern="Gua.GameBuild"/>' + $runtimePatterns + '</packageSource><packageSource key="nuget.org"><package pattern="*"/></packageSource></packageSourceMapping>'
 } else {
     $feed=Join-Path $output 'feed'; $managed=Join-Path $output 'managed'
     New-Item -ItemType Directory -Force $feed | Out-Null

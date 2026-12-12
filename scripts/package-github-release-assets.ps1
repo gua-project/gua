@@ -56,11 +56,14 @@ $inspectorFiles = @(
     Get-ChildItem -LiteralPath (Join-Path $WindowsAssetsDirectory "inspector") -Recurse -File |
         Where-Object { $_.Extension -in ".exe", ".msi" }
 )
-if ($inspectorFiles.Count -eq 0) {
-    throw "No Inspector installer was found below $WindowsAssetsDirectory"
+foreach ($extension in '.exe', '.msi') {
+    if (!($inspectorFiles | Where-Object Extension -EQ $extension)) {
+        throw "Missing Inspector $extension installer below $WindowsAssetsDirectory"
+    }
 }
 foreach ($inspectorFile in $inspectorFiles) {
-    $destination = Join-Path $OutputDirectory $inspectorFile.Name
+    # Use the public asset name before upload so anonymous downloads match.
+    $destination = Join-Path $OutputDirectory ($inspectorFile.Name.Replace(' ', '.'))
     if (Test-Path -LiteralPath $destination) {
         throw "Inspector installer names must be unique: $($inspectorFile.Name)"
     }

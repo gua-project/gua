@@ -15,6 +15,9 @@ jobs:
       - name: Verify tag-driven Inspector and packaged Godot versions
         shell: pwsh
         run: scripts/test-release-visible-version.ps1
+      - name: Reject incomplete package sets and NuGet indexing timeouts
+        shell: pwsh
+        run: scripts/test-release-publication.ps1
 
   godot-desktop-addon-contract:
     name: Godot desktop / ${{ matrix.rid }}

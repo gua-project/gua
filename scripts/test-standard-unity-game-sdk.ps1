@@ -7,9 +7,10 @@ New-Item -Type Directory "$fixture/Assets/Editor","$fixture/Packages","$fixture/
 Copy-Item "$root/bindings/unity/Tests~/Fixtures/GuaVariantFixtureBuild.cs" "$fixture/Assets/Editor"
 Copy-Item "$root/examples/unity-smoke/ProjectSettings/ProjectVersion.txt" "$fixture/ProjectSettings"
 Copy-Item $Archive "$fixture/Packages/gua.tgz"
-$manifest=Get-Content "$root/examples/unity-smoke/Packages/manifest.json" -Raw | ConvertFrom-Json
-$manifest.dependencies.'com.link1345.gua'='file:gua.tgz'
-$manifest | ConvertTo-Json | Set-Content "$fixture/Packages/manifest.json"
+# The embedded-package smoke fixture may already have removed this dependency.
+$manifest=Get-Content "$root/examples/unity-smoke/Packages/manifest.json" -Raw | ConvertFrom-Json -AsHashtable
+$manifest['dependencies']['com.link1345.gua']='file:gua.tgz'
+$manifest | ConvertTo-Json -Depth 100 | Set-Content "$fixture/Packages/manifest.json"
 function Invoke-Editor($method,$log) {
     $process=Start-Process $UnityExecutable -ArgumentList @('-batchmode','-nographics','-quit','-projectPath',("`"$fixture`""),'-executeMethod',$method,'-logFile',("`"$fixture/$log.log`"")) -PassThru -WindowStyle Hidden
     if(!$process.WaitForExit(600000) -or $process.ExitCode -ne 0){throw "Unity failed: $log"}

@@ -1,4 +1,4 @@
-name: NuGet Publish
+name: Gua Release and NuGet Publish
 
 on:
   workflow_dispatch:
@@ -7,272 +7,48 @@ on:
         description: Published SDK release version to promote
         type: string
         required: true
-  workflow_call:
-    inputs:
-      game_build_version:
-        type: string
-        required: true
   push:
     tags:
       - "gua-v[0-9]*"
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
-  group: nuget-publish-${{ inputs.game_build_version || github.ref }}
+  group: nuget-publish-${{ inputs.game_build_version && format('gua-v{0}', inputs.game_build_version) || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  native-assets:
-    if: ${{ !inputs.game_build_version }}
-    name: Build native assets / ${{ matrix.rid }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            rid: win-x64
-            core-file: build/native/native/gua-core/Release/gua.dll
-            runtime-file: build/native/native/gua-runtime/Release/gua_runtime.dll
-          - os: ubuntu-22.04
-            rid: linux-x64
-            core-file: build/native/native/gua-core/libgua.so
-            runtime-file: build/native/native/gua-runtime/libgua_runtime.so
-          - os: macos-15-intel
-            rid: osx-x64
-            core-file: build/native/native/gua-core/libgua.dylib
-            runtime-file: build/native/native/gua-runtime/libgua_runtime.dylib
-          - os: macos-latest
-            rid: osx-arm64
-            core-file: build/native/native/gua-core/libgua.dylib
-            runtime-file: build/native/native/gua-runtime/libgua_runtime.dylib
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+  build:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/gua-release.yml
+    secrets:
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
 
-      - name: Determine release version
-        id: version
-        shell: pwsh
-        run: .github/scripts/release-version-from-tag.ps1
-
-      - name: Configure native assets
-        run: cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DGUA_BUILD_EXAMPLES=OFF -DGUA_BUILD_GODOT=OFF "-DGUA_VERSION=${{ steps.version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
-
-      - name: Build and test native assets
-        run: |
-          cmake --build build/native --config Release --parallel
-          ctest --test-dir build/native -C Release --output-on-failure
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Stage native assets
-        shell: pwsh
-        run: |
-          scripts/stage-remote-build.ps1 -BuildDirectory build/native -OutputDirectory "artifacts/native/${{ matrix.rid }}" -Flavor development -Remote on
-
-      - name: Upload native assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: gua-nuget-native-${{ matrix.rid }}
-          path: artifacts/native/${{ matrix.rid }}
-          if-no-files-found: error
-
-  pack:
-    name: Pack .NET packages
-    needs: native-assets
-    runs-on: windows-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    environment: release
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Determine release version
-        id: version
-        shell: pwsh
-        run: .github/scripts/release-version-from-tag.ps1
-
-      - name: Download native assets
-        uses: actions/download-artifact@v4
-        with:
-          pattern: gua-nuget-native-*
-          path: artifacts/download
-
-      - name: Normalize native asset layout
-        shell: pwsh
-        run: |
-          foreach ($rid in 'win-x64', 'linux-x64', 'osx-x64', 'osx-arm64') {
-            $source = "artifacts/download/gua-nuget-native-$rid"
-            if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Missing native artifact: $rid" }
-            New-Item -ItemType Directory -Force "artifacts/native/$rid" | Out-Null
-            Copy-Item "$source/*" "artifacts/native/$rid/"
-          }
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Restore
-        shell: pwsh
-        run: |
-          dotnet restore bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj
-          dotnet restore bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj
-          dotnet restore bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj
-          dotnet restore bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj
-          dotnet restore bindings/dotnet/tests/Gua.Visual.Tests/Gua.Visual.Tests.csproj
-          dotnet restore bindings/dotnet/tests/Gua.Snapshots.Tests/Gua.Snapshots.Tests.csproj
-
-      - name: Set up Bun for the shared Trace Viewer
-        uses: oven-sh/setup-bun@v2
-
-      - name: Build the packaged offline Trace Viewer
-        run: |
-          bun install --frozen-lockfile
-          bun run --filter @gua/inspector build:trace
-
-      - name: Build Gua.Core and Gua.Testing target frameworks
-        run: |
-          dotnet build bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release --framework net10.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release --framework netstandard2.1 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release --framework net10.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release --framework netstandard2.1 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release --framework net10.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release --framework netstandard2.1 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release --framework net10.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release --framework net8.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release --framework netstandard2.1 --no-restore -p:Version=${{ steps.version.outputs.version }}
-
-      - name: Build Visual and Recording target frameworks
-        run: |
-          dotnet build bindings/dotnet/src/Gua.Testing.Visual/Gua.Testing.Visual.csproj --configuration Release --framework net10.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Snapshots/Gua.Testing.Snapshots.csproj --configuration Release --framework net10.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Visual/Gua.Testing.Visual.csproj --configuration Release --framework netstandard2.1 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Snapshots/Gua.Testing.Snapshots.csproj --configuration Release --framework netstandard2.1 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Recording/Gua.Testing.Recording.csproj --configuration Release --framework net10.0 --no-restore -p:Version=${{ steps.version.outputs.version }}
-          dotnet build bindings/dotnet/src/Gua.Testing.Recording/Gua.Testing.Recording.csproj --configuration Release --framework netstandard2.1 --no-restore -p:Version=${{ steps.version.outputs.version }}
-
-      - name: Build existing consumers
-        run: dotnet build bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release --no-restore -p:Version=${{ steps.version.outputs.version }}
-
-      - name: Test semantic snapshot package
-        run: dotnet test bindings/dotnet/tests/Gua.Snapshots.Tests/Gua.Snapshots.Tests.csproj --configuration Release --no-restore -p:Version=${{ steps.version.outputs.version }}
-
-      - name: Test Visual and Recording packages
-        run: dotnet test bindings/dotnet/tests/Gua.Visual.Tests/Gua.Visual.Tests.csproj --configuration Release --no-restore -p:Version=${{ steps.version.outputs.version }}
-        env:
-          GUA_NATIVE_DIR: ${{ github.workspace }}\artifacts\native\win-x64
-
-      - name: Pack Gua.Core
-        run: dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release --no-build -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native -p:RepositoryCommit=${{ github.sha }} -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
-
-      - name: Pack Gua.Testing
-        run: dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
-
-      - name: Pack Gua.Testing.Godot
-        run: dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
-
-      - name: Pack Unity runtime and testing host
-        run: |
-          dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release --no-build -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native -p:RepositoryCommit=${{ github.sha }} -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
-          dotnet pack bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
-
-      - name: Verify native package contents
-        shell: pwsh
-        run: scripts/verify-dotnet-native-packages.ps1 -PackageDirectory artifacts/packages -Version '${{ steps.version.outputs.version }}'
-
-      - name: Pack Gua.Testing.Snapshots
-        run: dotnet pack bindings/dotnet/src/Gua.Testing.Snapshots/Gua.Testing.Snapshots.csproj --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
-
-      - name: Pack Gua.Testing.Visual
-        run: dotnet pack bindings/dotnet/src/Gua.Testing.Visual/Gua.Testing.Visual.csproj --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
-
-      - name: Pack Gua.Testing.Recording
-        run: dotnet pack bindings/dotnet/src/Gua.Testing.Recording/Gua.Testing.Recording.csproj --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} -p:GuaPackageVersion=${{ steps.version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
-
-      - name: Upload package artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: gua-nuget-packages
-          path: |
-            artifacts/packages/*.nupkg
-            artifacts/packages/*.snupkg
-          if-no-files-found: error
-
-  package-smoke:
-    name: Package smoke / ${{ matrix.rid }}
-    needs: pack
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            rid: win-x64
-          - os: ubuntu-22.04
-            rid: linux-x64
-          - os: macos-15-intel
-            rid: osx-x64
-          - os: macos-latest
-            rid: osx-arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Download package artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: gua-nuget-packages
-          path: artifacts/packages
-
-      - name: Restore package-only smoke
-        run: dotnet restore bindings/dotnet/tests/Gua.PackageSmoke/Gua.PackageSmoke.csproj -p:GuaPackageVersion=${{ needs.pack.outputs.version }} --source "${{ github.workspace }}/artifacts/packages"
-
-      - name: Run package-only smoke
-        run: dotnet run --project bindings/dotnet/tests/Gua.PackageSmoke/Gua.PackageSmoke.csproj --configuration Release --no-restore -p:GuaPackageVersion=${{ needs.pack.outputs.version }}
-        env:
-          GUA_NATIVE_DIR: ""
-          GUA_RUNTIME_NATIVE_DIR: ""
-
-      - name: Accept external archive, offline resources and .NET Tool
-        shell: pwsh
-        run: scripts/verify-distribution-consumer.ps1 -PackageDirectory artifacts/packages -Version '${{ needs.pack.outputs.version }}' -SourceCommit '${{ github.sha }}' -Rid '${{ matrix.rid }}' -OutputDirectory artifacts/distribution-evidence
-
-      - name: Upload distribution acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gua-distribution-${{ matrix.rid }}-${{ github.sha }}
-          path: artifacts/distribution-evidence
-          if-no-files-found: error
   publish:
-    name: Publish .NET packages
-    needs:
-      - pack
-      - package-smoke
+    name: Publish tested .NET packages
+    needs: build
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     environment: release
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - name: Download package artifacts
         uses: actions/download-artifact@v4
         with:
           name: gua-nuget-packages
           path: artifacts/packages
+
+      - name: Check downloaded packages
+        shell: pwsh
+        run: .github/scripts/verify-release-packages.ps1 -Directory artifacts/packages -Version '${{ needs.build.outputs.version }}'
 
       - name: Check NuGet trusted publisher user
         shell: pwsh
@@ -290,21 +66,27 @@ jobs:
       - name: Publish packages to NuGet
         shell: pwsh
         run: |
-          Push-Location artifacts/packages
-          Get-ChildItem . -Filter *.nupkg | ForEach-Object {
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem artifacts/packages -File -Filter *.nupkg | Sort-Object Name | ForEach-Object {
             dotnet nuget push $_.FullName `
               --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" `
               --source https://api.nuget.org/v3/index.json `
               --skip-duplicate
+            if ($LASTEXITCODE) { throw "Failed to publish $($_.Name)" }
           }
-          Pop-Location
 
   publish-game-build:
-    if: inputs.game_build_version && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    needs: [build, publish]
+    if: >-
+      !cancelled() && ((github.event_name == 'push' && needs.build.result == 'success' && needs.publish.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    permissions:
+      contents: read
+      id-token: write
     runs-on: windows-latest
     environment: release
     env:
-      VERSION: ${{ inputs.game_build_version }}
+      VERSION: ${{ inputs.game_build_version || needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -312,27 +94,34 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: gua-public-assets-v${{ env.VERSION }}
+          path: sdk
       - name: Verify SDK source, NuGet package and exact runtime dependency
         shell: pwsh
         run: |
           if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid version' }
           $source = git rev-parse "refs/tags/gua-v$($env:VERSION)^{commit}"
           if ($LASTEXITCODE) { throw 'Missing source tag' }
-          $base = "${{ github.server_url }}/${{ github.repository }}/releases/download/gua-v$env:VERSION"
-          mkdir sdk
-          foreach ($platform in 'desktop','linux') {
-            $name = "gua-game-sdk-candidate-$platform-v$env:VERSION.zip"
-            Invoke-WebRequest "$base/$name" -OutFile "sdk/$name"
-          }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $base = "${{ github.server_url }}/${{ github.repository }}/releases/download/gua-v$env:VERSION"
+            mkdir sdk
+            foreach ($platform in 'desktop','linux') {
+              $name = "gua-game-sdk-candidate-$platform-v$env:VERSION.zip"
+              Invoke-WebRequest "$base/$name" -OutFile "sdk/$name"
+            }
+          } elseif ($source -cne $env:GITHUB_SHA) { throw 'Tag moved during release' }
           python scripts/verify-game-sdk-release.py sdk $env:VERSION $source
           if ($LASTEXITCODE) { throw 'Release verification failed' }
           Expand-Archive "sdk/gua-game-sdk-candidate-desktop-v$env:VERSION.zip" sdk/desktop
           Expand-Archive "sdk/desktop/gua-game-build-dotnet-win-x64-$env:VERSION.zip" sdk/bundle
-          # The standard NuGet packages are published by the parallel tag workflow.
-          for ($i = 0; $i -lt 60; $i++) {
-            if ($env:VERSION -in (Invoke-RestMethod 'https://api.nuget.org/v3-flatcontainer/gua.runtime/index.json').versions) { break }
-            Start-Sleep 30
-          }
+          .github/scripts/wait-nuget-version.ps1 -Package Gua.Core -Version $env:VERSION
+          .github/scripts/wait-nuget-version.ps1 -Package Gua.Runtime -Version $env:VERSION
           scripts/test-game-build-nuget.ps1 -BundleRoot sdk/bundle -Version $env:VERSION -ReleaseFeed sdk/desktop
       - uses: NuGet/login@v1
         id: login
@@ -346,11 +135,7 @@ jobs:
       - name: Verify publicly restored Windows .NET and Godot .NET games
         shell: pwsh
         run: |
-          $index = 'https://api.nuget.org/v3-flatcontainer/gua.gamebuild/index.json'
-          for ($i = 0; $i -lt 60; $i++) {
-            try { if ($env:VERSION -in (Invoke-RestMethod $index).versions) { break } } catch { }
-            Start-Sleep 30
-          }
+          .github/scripts/wait-nuget-version.ps1 -Package Gua.GameBuild -Version $env:VERSION
           scripts/test-game-build-nuget.ps1 -BundleRoot sdk/bundle -Version $env:VERSION -PublicFeed
           scripts/get-godot-dotnet-test-tools.ps1 -OutputDirectory sdk/godot
           $engine = "$PWD/sdk/godot/editor/Godot_v4.7-stable_mono_win64/Godot_v4.7-stable_mono_win64.exe"
@@ -372,3 +157,43 @@ jobs:
             build/godot-public/*.log
             build/godot-export/*.json
             build/godot-export/*.log
+
+  github-release:
+    needs: [build, publish, publish-game-build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gua-public-assets-v${{ needs.build.outputs.version }}
+          path: publish-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Gua v${{ needs.build.outputs.version }}
+          body: |
+            Automated Gua release build from `${{ github.sha }}`.
+
+            This release contains native runtime archives for Windows x64, Linux x64, Intel macOS, and Apple Silicon macOS; the Windows Inspector installers; one Godot addon archive with desktop and Web GDExtensions; and the Unity Package Manager archive for Unity 6000.5+ Mono on Windows, Linux, and Intel/Apple Silicon macOS plus experimental WebGL runtimes.
+
+            Game Build SDK candidates for v${{ needs.build.outputs.version }} are attached below. Use the desktop ZIP for Windows x64 (.NET 10, Godot 4.7, Unity Mono, MSVC C++) and Godot single-thread Web, or the Linux ZIP for Godot 4.7 Linux x64. Verify the ZIP against the attached SHA-256 checksums before extraction.
+          files: publish-assets/*
+          fail_on_unmatched_files: true
+
+      - name: Verify anonymous Release downloads
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+        run: |
+          mkdir public-sdk
+          cd public-sdk
+          for file in ../publish-assets/*; do
+            name=$(basename "$file")
+            curl -fsSL --retry 5 "$RELEASE_URL/$name" -o "$name"
+            cmp "$file" "$name"
+          done
+          sha256sum -c "gua-game-sdk-candidate-v$VERSION.sha256"

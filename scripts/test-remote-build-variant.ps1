@@ -44,7 +44,7 @@ try {
         ctest --test-dir $build -C $Configuration -R '^gua-ws-authentication$' --no-tests=error --output-on-failure
         if ($LASTEXITCODE) { throw 'QA Network authentication acceptance failed.' }
     }
-    ctest --test-dir $build -C $Configuration -R '^gua-build-variant-tests$' --output-on-failure
+    ctest --test-dir $build -C $Configuration -R '^gua-build-variant-tests$' --no-tests=error --output-on-failure
     if ($LASTEXITCODE) { throw 'Native variant acceptance failed.' }
 } finally { $env:PATH = $previousPath }
 & (Join-Path $PSScriptRoot 'verify-remote-build-graph.ps1') -BuildDirectory $build -Configuration $Configuration -Remote $Remote
