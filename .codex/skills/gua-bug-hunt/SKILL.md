@@ -10,14 +10,16 @@ high-confidence findings over a long list of speculative concerns.
 
 ## Establish the contract
 
-1. Read the repository `AGENTS.md`, `README.md`, and
-   `protocol/specs/protocol.md`.
-2. Read `.codex/skills/gua-repo/SKILL.md`.
-3. Inspect `git status`, the requested diff or component, and nearby tests.
-4. If the scope crosses a protocol boundary, read the matching schema before
-   judging an implementation.
-5. Use [references/audit-matrix.md](references/audit-matrix.md) to select the
-   smallest relevant audit lanes. Do not scan every lane by default.
+1. Read [AGENTS.md](../../../AGENTS.md), [README.md](../../../README.md) and
+   the [protocol](../../../protocol/specs/protocol.md).
+2. Inspect the requested component or reconstruct the cumulative review scope
+   defined in AGENTS.md. Include nearby tests and applicable schemas.
+3. Select every affected lane in the [audit matrix](references/audit-matrix.md),
+   including indirect consumers. Skip unrelated lanes.
+4. Check the Contract Validation mapping against the supplied context, PR body
+   or explicitly referenced artifacts. Could a broken implementation pass?
+   Verify selected violation-detection evidence on the actual path. Mark missing
+   or inaccessible evidence unverified within this pass.
 
 ## Investigate
 
@@ -40,9 +42,6 @@ high-confidence findings over a long list of speculative concerns.
   asks for a fix.
 - Do not report style preferences, broad redesign ideas, or missing features as
   bugs unless they violate an explicit contract.
-- Do not assume enqueue acceptance means host action completion.
-- Do not make TypeScript a second runtime source of truth. Treat MCP and
-  Inspector as protocol consumers.
 - Do not weaken assertions merely to make a failing test pass.
 - Preserve user changes and ignore unrelated dirty-worktree files.
 
@@ -60,7 +59,3 @@ Order findings by severity. For each confirmed issue include:
 
 Say explicitly when no actionable bug is found. In that case, list the audited
 surfaces and verification commands, then note only concrete residual risks.
-
-When operating as a subagent, return findings to the parent agent and do not
-modify files. The parent owns deduplication, cross-finding prioritization, and
-any subsequent fix.

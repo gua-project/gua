@@ -959,9 +959,9 @@ docs/                 Native toolchain and change-audit guidance
 
 ## Change auditing for contributors
 
-After repository edits, Gua's Codex instructions run focused validation and one
-read-only `gua_auditor` pass over the cumulative diff, including relevant
-untracked files. For a deliberate pull-request-wide review, run:
+Run focused checks and use the [audit gate](AGENTS.md#review-and-automatic-audit-gate)
+to decide whether the cumulative change needs independent review. For a
+pull-request-wide review, run:
 
 ```powershell
 ./scripts/run-local-pr-audit.ps1 -Base origin/main
