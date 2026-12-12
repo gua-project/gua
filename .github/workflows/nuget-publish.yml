@@ -1,6 +1,17 @@
 name: NuGet Publish
 
 on:
+  workflow_dispatch:
+    inputs:
+      game_build_version:
+        description: Published SDK release version to promote
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      game_build_version:
+        type: string
+        required: true
   push:
     tags:
       - "gua-v[0-9]*"
@@ -10,11 +21,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: nuget-publish-${{ github.ref }}
+  group: nuget-publish-${{ inputs.game_build_version || github.ref }}
   cancel-in-progress: false
 
 jobs:
   native-assets:
+    if: ${{ !inputs.game_build_version }}
     name: Build native assets / ${{ matrix.rid }}
     strategy:
       fail-fast: false
@@ -286,3 +298,77 @@ jobs:
               --skip-duplicate
           }
           Pop-Location
+
+  publish-game-build:
+    if: inputs.game_build_version && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: windows-latest
+    environment: release
+    env:
+      VERSION: ${{ inputs.game_build_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Verify SDK source, NuGet package and exact runtime dependency
+        shell: pwsh
+        run: |
+          if ($env:VERSION -cnotmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid version' }
+          $source = git rev-parse "refs/tags/gua-v$($env:VERSION)^{commit}"
+          if ($LASTEXITCODE) { throw 'Missing source tag' }
+          $base = "${{ github.server_url }}/${{ github.repository }}/releases/download/gua-v$env:VERSION"
+          mkdir sdk
+          foreach ($platform in 'desktop','linux') {
+            $name = "gua-game-sdk-candidate-$platform-v$env:VERSION.zip"
+            Invoke-WebRequest "$base/$name" -OutFile "sdk/$name"
+          }
+          python scripts/verify-game-sdk-release.py sdk $env:VERSION $source
+          if ($LASTEXITCODE) { throw 'Release verification failed' }
+          Expand-Archive "sdk/gua-game-sdk-candidate-desktop-v$env:VERSION.zip" sdk/desktop
+          Expand-Archive "sdk/desktop/gua-game-build-dotnet-win-x64-$env:VERSION.zip" sdk/bundle
+          # The standard NuGet packages are published by the parallel tag workflow.
+          for ($i = 0; $i -lt 60; $i++) {
+            if ($env:VERSION -in (Invoke-RestMethod 'https://api.nuget.org/v3-flatcontainer/gua.runtime/index.json').versions) { break }
+            Start-Sleep 30
+          }
+          scripts/test-game-build-nuget.ps1 -BundleRoot sdk/bundle -Version $env:VERSION -ReleaseFeed sdk/desktop
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish verified GameBuild package
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "sdk/desktop/Gua.GameBuild.$env:VERSION.nupkg" --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_API_KEY --skip-duplicate
+      - name: Verify publicly restored Windows .NET and Godot .NET games
+        shell: pwsh
+        run: |
+          $index = 'https://api.nuget.org/v3-flatcontainer/gua.gamebuild/index.json'
+          for ($i = 0; $i -lt 60; $i++) {
+            try { if ($env:VERSION -in (Invoke-RestMethod $index).versions) { break } } catch { }
+            Start-Sleep 30
+          }
+          scripts/test-game-build-nuget.ps1 -BundleRoot sdk/bundle -Version $env:VERSION -PublicFeed
+          scripts/get-godot-dotnet-test-tools.ps1 -OutputDirectory sdk/godot
+          $engine = "$PWD/sdk/godot/editor/Godot_v4.7-stable_mono_win64/Godot_v4.7-stable_mono_win64.exe"
+          $env:NUGET_PACKAGES = "$PWD/build/godot-public/packages"
+          scripts/test-godot-dotnet-game-policy.ps1 -BundleRoot sdk/bundle -PublicFeed -Version $env:VERSION -GodotExecutable $engine -OutputDirectory build/godot-public
+          # Use different, authentic managed assemblies for the substitution case.
+          '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Gua.Runtime" Version="[1.2.0]"/></ItemGroup></Project>' | Set-Content sdk/substitution.csproj
+          dotnet restore sdk/substitution.csproj --source https://api.nuget.org/v3/index.json --packages sdk/substitution
+          if ($LASTEXITCODE) { throw 'Failed to restore substitution inputs' }
+          scripts/test-godot-dotnet-export.ps1 -MatrixDirectory build/godot-public -BundleRoot sdk/bundle -GodotExecutable $engine -ReleaseTemplate sdk/godot/windows_release_x86_64.exe -OutputDirectory build/godot-export -OfficialCoreAssembly "sdk/substitution/gua.core/1.2.0/lib/net10.0/Gua.Core.dll" -OfficialRuntimeAssembly "sdk/substitution/gua.runtime/1.2.0/lib/net10.0/Gua.Runtime.dll"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: game-build-nuget-acceptance-v${{ env.VERSION }}
+          path: |
+            build/nuget-game-consumer-*/results.json
+            build/nuget-game-consumer-*/*/*.log
+            build/godot-public/*.json
+            build/godot-public/*.log
+            build/godot-export/*.json
+            build/godot-export/*.log

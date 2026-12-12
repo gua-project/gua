@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$BundleRoot,
-    [Parameter(Mandatory)][string]$DependencyFeed,
+    [Parameter(Mandatory,ParameterSetName='Private')][string]$DependencyFeed,
+    [Parameter(Mandatory,ParameterSetName='Public')][switch]$PublicFeed,
     [Parameter(Mandatory)][string]$GodotExecutable,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Version='0.0.0-integrity-fixture'
@@ -8,10 +9,10 @@ param(
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $sdk=(Resolve-Path $BundleRoot).Path
-$feed=(Resolve-Path $DependencyFeed).Path
+if (!$PublicFeed) { $feed=(Resolve-Path $DependencyFeed).Path }
 $engine=(Resolve-Path $GodotExecutable).Path
 $godotFeed=Join-Path (Split-Path $engine) 'GodotSharp/Tools/nupkgs'
-if(!(Test-Path $godotFeed)){throw 'Require the official portable Godot .NET engine and its local SDK feed.'}
+if(!$PublicFeed -and !(Test-Path $godotFeed)){throw 'Require the official portable Godot .NET engine and its local SDK feed.'}
 if(Test-Path $OutputDirectory){throw 'Use a new Godot .NET acceptance directory.'}
 $out=(New-Item -ItemType Directory $OutputDirectory).FullName
 foreach($tool in 'Gua.ProcessLoadProbe','Gua.EngineWireProbe','Gua.ArtifactProbe') {
@@ -83,8 +84,12 @@ try {
         @"
 <Project Sdk="Godot.NET.Sdk/4.7.0"><PropertyGroup><TargetFramework>net10.0</TargetFramework><AssemblyName>GuardedGodotGame</AssemblyName><EnableDynamicLoading>true</EnableDynamicLoading><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><RestorePackagesPath>$out/packages</RestorePackagesPath>$setting</PropertyGroup><ItemGroup><PackageReference Include="Gua.GameBuild" Version="[$Version]" /></ItemGroup></Project>
 "@|Set-Content (Join-Path $project 'GuardedGodotGame.csproj') -Encoding utf8NoBOM
-        $f=[Security.SecurityElement]::Escape($feed);$g=[Security.SecurityElement]::Escape($godotFeed)
-        "<configuration><packageSources><clear/><add key=`"private-gua`" value=`"$f`"/><add key=`"official-godot`" value=`"$g`"/><add key=`"nuget`" value=`"https://api.nuget.org/v3/index.json`"/></packageSources><packageSourceMapping><packageSource key=`"private-gua`"><package pattern=`"Gua.*`"/></packageSource><packageSource key=`"official-godot`"><package pattern=`"Godot*`"/></packageSource><packageSource key=`"nuget`"><package pattern=`"*`"/></packageSource></packageSourceMapping></configuration>"|Set-Content (Join-Path $project 'NuGet.Config') -Encoding utf8NoBOM
+        if ($PublicFeed) {
+            '<configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>' | Set-Content (Join-Path $project 'NuGet.Config') -Encoding utf8NoBOM
+        } else {
+            $f=[Security.SecurityElement]::Escape($feed);$g=[Security.SecurityElement]::Escape($godotFeed)
+            "<configuration><packageSources><clear/><add key=`"private-gua`" value=`"$f`"/><add key=`"official-godot`" value=`"$g`"/><add key=`"nuget`" value=`"https://api.nuget.org/v3/index.json`"/></packageSources><packageSourceMapping><packageSource key=`"private-gua`"><package pattern=`"Gua.*`"/></packageSource><packageSource key=`"official-godot`"><package pattern=`"Godot*`"/></packageSource><packageSource key=`"nuget`"><package pattern=`"*`"/></packageSource></packageSourceMapping></configuration>"|Set-Content (Join-Path $project 'NuGet.Config') -Encoding utf8NoBOM
+        }
         dotnet build (Join-Path $project 'GuardedGodotGame.csproj') --nologo -v quiet -m:1 -nr:false *> (Join-Path $out "$mode-build.log")
         if($LASTEXITCODE){throw "PackageReference-only Godot game build failed: $mode"}
         $binary=Join-Path $project '.godot/mono/temp/bin/Debug'
