@@ -17,6 +17,7 @@ if(Test-Path $output) {throw 'Package candidate SDKs into a new output directory
 $producer=(& git -C $root rev-parse HEAD).Trim()
 if($LASTEXITCODE) {throw 'Cannot identify SDK producer source.'}
 $dirty=![string]::IsNullOrWhiteSpace([string](& git -C $root status --porcelain))
+if($LASTEXITCODE) {throw 'Cannot determine SDK producer working tree status.'}
 if($dirty -and !$AllowWorkingTreeValidation) {throw 'Candidate delivery requires a clean producer checkout; local working-tree validation must be explicit.'}
 foreach($mode in 'off','testing','player') {
     foreach($manifestPath in (Join-Path $DotnetSdkDirectory "$mode/gua-build-manifest.json"),(Join-Path $GodotSdkDirectory "addons/gua/.variants/$mode/gua-build-manifest.json")) {

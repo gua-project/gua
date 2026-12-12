@@ -292,7 +292,7 @@ capability、owner、lease、confirmation、engine設定の詳細は
 - **gui-mcp:** [![NPM Version](https://img.shields.io/npm/v/gui-mcp)](https://www.npmjs.com/package/gui-mcp) ![NPM Downloads](https://img.shields.io/npm/dw/gui-mcp)<br>
   Inspectorと同じWebSocketブリッジを通じて、Guaのランタイム操作を
   AIエージェントへ公開する薄いMCPサーバーです。
-- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/link1345/gua/gua-release.yml?branch=main&label=Gua%20Release)](https://github.com/link1345/gua/actions/workflows/gua-release.yml)<br>
+- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/link1345/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/link1345/gua/actions/workflows/nuget-publish.yml)<br>
   Semantic UI Tree、ノード状態、スクリーンショット、ログを確認し、ランタイムへ
   コマンドを送信できるブラウザー・WindowsデスクトップUIです。
 
@@ -629,6 +629,13 @@ UIの意味データ、追加状態、物理読取、記録、配布では確認
 
 ## リリース自動化
 
+`nuget-publish.yml` が `gua-release.yml` を呼び出し、ビルドと利用側のテストを行います。
+全ジョブの成功後に通常版の .NET パッケージ8件を公開し、同じ実行で作った SDK と
+公開済みの Core・Runtime で GameBuild を検証・公開します。公開版の利用テストに
+合格すると GitHub Release に検証済みファイルを添付します。npm は独立して実行します。
+各配布先の公開は一括で取り消せません。途中で失敗した場合は元の実行の失敗ジョブを
+再実行し、検証済み成果物を再利用してください。
+
 手動で作成した`gua-vX.Y.Z`タグをpushすると、リリースワークフローが実行されます。
 Inspector・Godotアドオン・Unityパッケージはまとめてビルドされ、対応する
 GitHub Releaseへ添付されます。MCPと.NETパッケージも同じバージョンでnpm・
@@ -640,6 +647,10 @@ NuGetへ公開されます。`main`への変更だけではパッケージは公
 
 ```text
 gua-godot-addon-v1.0.0.zip
+gua-godot-plugin-windows-v1.0.0.zip
+gua-game-sdk-candidate-desktop-v1.0.0.zip
+gua-game-sdk-candidate-linux-v1.0.0.zip
+gua-game-sdk-candidate-v1.0.0.sha256
 com.link1345.gua-1.0.0.tgz
 gua-native-win-x64-v1.0.0.zip
 gua-native-linux-x64-v1.0.0.zip
