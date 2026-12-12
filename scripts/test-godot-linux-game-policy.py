@@ -42,7 +42,9 @@ def main():
     def export(project):
         for name,tail in [('import',['--editor','--import','--quit']),('export',['--export-release','Linux'])]:
             result=editor_run(project,tail,project/(name+'.log'))
-            if result:raise RuntimeError('Godot '+name+' failed; see '+str(project/(name+'.log')))
+            if result:
+                log=project/(name+'.log')
+                raise RuntimeError(f'Godot {name} failed (exit {result}); see {log}\n{log.read_text(errors="replace")[-4096:]}')
     def environment(project,mode):
         env=os.environ.copy()
         env.update(XDG_DATA_HOME=str(project/'userdata'),XDG_CONFIG_HOME=str(project/'config'),XDG_CACHE_HOME=str(project/'cache'))
@@ -67,6 +69,15 @@ def main():
     for mode in ['off','testing','player']:
         project=out/mode;(project/'out').mkdir(parents=True)
         shutil.copytree(sdk/'addons',project/'addons')
+        if args.standard_package and editor.suffix.lower() != '.exe':
+            # Godot 4.7 on Linux crashes at shutdown if the first headless
+            # scan loads the extension late. Load the real standard descriptor
+            # at startup, as in an existing project, before enabling Game Build.
+            descriptor=project/'addons/gua/gua.gdextension'
+            if not descriptor.is_file():
+                raise FileNotFoundError(descriptor)
+            (project/'.godot').mkdir()
+            (project/'.godot/extension_list.cfg').write_text('res://addons/gua/gua.gdextension\n')
         (project/'fixture.gd').write_text(fixture)
         (project/'project.godot').write_text(f'''config_version=5
 [application]

@@ -158,7 +158,7 @@ jobs:
           if-no-files-found: error
 
   game-sdk-native-inputs:
-    name: Build game SDK native candidate / ${{ matrix.mode }}
+    name: Build game SDK native candidate
     needs: [release-version, windows-assets]
     runs-on: windows-latest
     permissions:
@@ -318,7 +318,7 @@ jobs:
             artifacts/linux-game-provider/environment.json
           if-no-files-found: error
   portable-native:
-    name: Build release native / ${{ matrix.rid }}
+    name: Build release native
     needs: release-version
     strategy:
       fail-fast: false
@@ -479,7 +479,7 @@ jobs:
           if-no-files-found: error
 
   native-package-smoke:
-    name: Smoke release native package / ${{ matrix.rid }}
+    name: Smoke release native package
     needs: native-nuget
     strategy:
       fail-fast: false
@@ -820,7 +820,7 @@ jobs:
           python scripts/test-godot-linux-game-policy.py --standard-package --sdk sdk --godot-editor engine/editor/Godot_v4.7-stable_linux.x86_64 --release-template engine/linux-release.x86_64 --output build/linux-standard
 
   unity-player-build:
-    name: Build Unity ${{ matrix.rid }} Player
+    name: Build Unity Player
     needs:
       - release-version
       - standard-packages
@@ -883,7 +883,7 @@ jobs:
           if-no-files-found: error
 
   unity-editor-smoke:
-    name: Smoke Unity Editor / ${{ matrix.rid }}
+    name: Smoke Unity Editor
     needs:
       - release-version
       - standard-packages
@@ -1017,7 +1017,7 @@ jobs:
         run: xvfb-run --auto-servernum dotnet test bindings/dotnet/tests/Gua.Unity.Integration.Tests/Gua.Unity.Integration.Tests.csproj -c Release --filter RenderedEditorPlayMode_ReflectsFixture
 
   unity-player-smoke:
-    name: Smoke Unity ${{ matrix.rid }} Player
+    name: Smoke Unity Player
     needs:
       - release-version
       - unity-player-build
