@@ -23,15 +23,11 @@ dependency of the reusable Gua packages.
 This project intentionally references `Gua.Testing` as a NuGet package instead
 of a source `ProjectReference`.
 
-Run it after building the release native runtime and packing the local NuGet
-packages. `Gua.Core` carries `gua.dll` as a `runtimes/win-x64/native` asset, so
-`GUA_NATIVE_DIR` is not required for this package-based sample.
+First [pack the matching packages](../../README.md#net-testing) into the local
+feed. NuGet selects Core and Testing native assets by RID. Leave the native
+directory overrides unset for this package test.
 
 ```powershell
-cmake --preset windows-msvc-release
-cmake --build --preset windows-msvc-release --target gua
-dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release
-dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release
 dotnet test examples/dotnet-nunit/GuaDotNetNUnitSample.csproj
 ```
 

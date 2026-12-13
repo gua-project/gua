@@ -294,7 +294,7 @@ jobs:
           bun run --filter @gua/inspector build:trace
 
       - name: Configure portable native targets
-        run: cmake -S . -B build/portable -DCMAKE_BUILD_TYPE=Release -DGUA_BUILD_GODOT=OFF -DGUA_BUILD_IMGUI_EXAMPLE=OFF "-DGUA_VERSION=0.0.0-ci" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
+        run: cmake -S . -B build/portable -DCMAKE_BUILD_TYPE=Release -DGUA_TESTING_PNG=ON -DGUA_BUILD_GODOT=OFF -DGUA_BUILD_IMGUI_EXAMPLE=OFF "-DGUA_VERSION=0.0.0-ci" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
 
       - name: Build portable native targets
         run: |
@@ -326,6 +326,15 @@ jobs:
         run: |
           scripts/stage-remote-build.ps1 -BuildDirectory build/portable -OutputDirectory "artifacts/native/${{ matrix.rid }}" -Flavor development -Remote on
 
+          scripts/stage-testing-sdk.ps1 -BuildDirectory build/portable -NativeDirectory "artifacts/native/${{ matrix.rid }}" -Rid '${{ matrix.rid }}' -ArchivePath 'artifacts/gua-testing-${{ matrix.rid }}-v0.0.0-ci.zip'
+
+      - name: Upload desktop Testing SDK
+        uses: actions/upload-artifact@v4
+        with:
+          name: gua-testing-sdk-${{ matrix.rid }}
+          path: artifacts/gua-testing-${{ matrix.rid }}-v0.0.0-ci.zip
+          if-no-files-found: error
+
       - name: Upload native package assets
         uses: actions/upload-artifact@v4
         with:
@@ -352,6 +361,12 @@ jobs:
           pattern: gua-native-*
           path: artifacts/download
 
+      - name: Download Testing SDKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gua-testing-sdk-*
+          path: artifacts/download
+
       - name: Normalize native asset layout
         shell: pwsh
         run: |
@@ -361,6 +376,7 @@ jobs:
             New-Item -ItemType Directory -Force "artifacts/native/$rid" | Out-Null
             Copy-Item "$source/*" "artifacts/native/$rid/"
           }
+          scripts/verify-testing-sdk.ps1 -ArchiveDirectory artifacts/download -SdkRoot artifacts/testing-sdk -NativeAssetsRoot artifacts/native -Version '0.0.0-ci'
 
       - name: Pack native packages
         run: |
@@ -376,7 +392,9 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run --filter @gua/inspector build:trace
-          dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release -p:GuaPackageVersion=0.0.0-ci -p:PackageVersion=0.0.0-ci -p:RepositoryCommit=${{ github.sha }}
+          dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release -p:GuaPackageVersion=0.0.0-ci -p:PackageVersion=0.0.0-ci -p:RepositoryCommit=${{ github.sha }} -p:GuaTestingSdkRoot=${{ github.workspace }}/artifacts/testing-sdk -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native
+          dotnet pack bindings/dotnet/src/Gua.Testing.Snapshots/Gua.Testing.Snapshots.csproj --configuration Release -p:GuaPackageVersion=0.0.0-ci -p:PackageVersion=0.0.0-ci -p:RepositoryCommit=${{ github.sha }}
+          dotnet pack bindings/dotnet/src/Gua.Testing.Visual/Gua.Testing.Visual.csproj --configuration Release -p:GuaPackageVersion=0.0.0-ci -p:PackageVersion=0.0.0-ci -p:RepositoryCommit=${{ github.sha }}
           dotnet pack bindings/dotnet/src/Gua.Testing.Recording/Gua.Testing.Recording.csproj --configuration Release -p:GuaPackageVersion=0.0.0-ci -p:PackageVersion=0.0.0-ci -p:RepositoryCommit=${{ github.sha }}
           dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release -p:GuaPackageVersion=0.0.0-ci -p:PackageVersion=0.0.0-ci -p:RepositoryCommit=${{ github.sha }}
           dotnet pack bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release -p:GuaPackageVersion=0.0.0-ci -p:PackageVersion=0.0.0-ci -p:RepositoryCommit=${{ github.sha }}
@@ -422,6 +440,20 @@ jobs:
         with:
           name: gua-native-nuget
           path: artifacts/packages
+
+      - name: Download the desktop Testing SDK
+        uses: actions/download-artifact@v4
+        with:
+          name: gua-testing-sdk-${{ matrix.rid }}
+          path: artifacts/sdk-archive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Exercise CMake and NuGet consumers outside the checkout
+        shell: pwsh
+        run: scripts/test-testing-sdk.ps1 -ArchiveDirectory artifacts/sdk-archive -PackageDirectory artifacts/packages -Version '0.0.0-ci' -Rid '${{ matrix.rid }}'
 
       - name: Restore package-only smoke
         run: dotnet restore bindings/dotnet/tests/Gua.PackageSmoke/Gua.PackageSmoke.csproj -p:GuaPackageVersion=0.0.0-ci --source "${{ github.workspace }}/artifacts/packages"
@@ -524,7 +556,7 @@ jobs:
       - name: Build native runtime for managed clock tests
         run: |
           cmake -S . -B build/dotnet-native -DCMAKE_BUILD_TYPE=Release -DGUA_BUILD_EXAMPLES=OFF -DGUA_BUILD_GODOT=OFF -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
-          cmake --build build/dotnet-native --config Release --target gua gua-runtime --parallel
+          cmake --build build/dotnet-native --config Release --target gua gua-runtime gua-testing-native --parallel
 
       - name: Restore
         run: |
@@ -574,6 +606,8 @@ jobs:
 
       - name: Test semantic snapshot package
         run: dotnet test bindings/dotnet/tests/Gua.Snapshots.Tests/Gua.Snapshots.Tests.csproj --configuration Release --no-restore
+        env:
+          GUA_NATIVE_DIR: ${{ github.workspace }}/build/dotnet-native/native/gua-core
 
       - name: Test Visual and Recording packages
         run: dotnet test bindings/dotnet/tests/Gua.Visual.Tests/Gua.Visual.Tests.csproj --configuration Release --no-restore

@@ -84,7 +84,7 @@ jobs:
         run: cmake --preset windows-msvc-debug "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}"
 
       - name: Configure Release native build
-        run: cmake --preset windows-msvc-release -DGUA_BUILD_EXAMPLES=OFF "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}"
+        run: cmake --preset windows-msvc-release -DGUA_BUILD_EXAMPLES=OFF -DGUA_TESTING_PNG=ON "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}"
 
       - name: Verify injected release metadata and Godot configurations
         shell: pwsh
@@ -150,6 +150,7 @@ jobs:
 
           $nativeRoot = Join-Path $env:RUNNER_TEMP "gua-native-win-x64"
           scripts/stage-remote-build.ps1 -BuildDirectory build/windows-msvc-release -OutputDirectory $nativeRoot -Flavor development -Remote on
+          scripts/stage-testing-sdk.ps1 -BuildDirectory build/windows-msvc-release -NativeDirectory $nativeRoot -Rid win-x64 -ArchivePath (Join-Path $assets "gua-testing-win-x64-v$version.zip")
           "nativeRoot=$nativeRoot" >> $env:GITHUB_OUTPUT
           Compress-Archive -Path (Join-Path $nativeRoot "*") -DestinationPath (Join-Path $assets "gua-native-win-x64-v$version.zip") -CompressionLevel Optimal
 
@@ -416,7 +417,7 @@ jobs:
 
       - name: Configure native and Godot targets
         run: |
-          cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DGUA_BUILD_EXAMPLES=OFF -DGUA_GODOT_CONFIGURATION=Release -DGUA_GODOT_ARCHITECTURE=${{ matrix.arch }} "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
+          cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DGUA_TESTING_PNG=ON -DGUA_BUILD_EXAMPLES=OFF -DGUA_GODOT_CONFIGURATION=Release -DGUA_GODOT_ARCHITECTURE=${{ matrix.arch }} "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
           cmake -S . -B build/godot-debug -DCMAKE_BUILD_TYPE=Debug -DGUA_BUILD_EXAMPLES=OFF -DGUA_GODOT_CONFIGURATION=Debug -DGUA_GODOT_ARCHITECTURE=${{ matrix.arch }} "-DGUA_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_GODOT_PLUGIN_VERSION=${{ needs.release-version.outputs.version }}" "-DGUA_BUILD_ID=${{ github.sha }}" -DGUA_DISTRIBUTION_FLAVOR=development -DGUA_ENABLE_REMOTE_AUTOMATION=ON -DGUA_STAGE_IN_SAMPLE=ON
 
       - name: Build and test release native targets
@@ -461,6 +462,7 @@ jobs:
         run: |
           $stage = "artifacts/native/${{ matrix.rid }}"
           scripts/stage-remote-build.ps1 -BuildDirectory build/native -OutputDirectory $stage -Flavor development -Remote on
+          scripts/stage-testing-sdk.ps1 -BuildDirectory build/native -NativeDirectory $stage -Rid '${{ matrix.rid }}' -ArchivePath 'artifacts/gua-testing-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip'
           Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/gua-native-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip" -CompressionLevel Optimal
 
       - name: Upload release native archive
@@ -469,6 +471,7 @@ jobs:
           name: gua-release-native-${{ matrix.rid }}
           path: |
             artifacts/gua-native-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip
+            artifacts/gua-testing-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip
             artifacts/native/${{ matrix.rid }}
           if-no-files-found: error
 
@@ -503,6 +506,12 @@ jobs:
           name: gua-unity-native-v${{ needs.release-version.outputs.version }}
           path: artifacts/download/windows
 
+      - name: Download Windows Testing SDK
+        uses: actions/download-artifact@v4
+        with:
+          name: gua-release-v${{ needs.release-version.outputs.version }}
+          path: artifacts/download/windows-release
+
       - name: Download portable native libraries
         uses: actions/download-artifact@v4
         with:
@@ -533,6 +542,7 @@ jobs:
               Copy-Item $matches[0].FullName $target
             }
           }
+          scripts/verify-testing-sdk.ps1 -ArchiveDirectory artifacts/download -SdkRoot artifacts/testing-sdk -NativeAssetsRoot artifacts/native -Version '${{ needs.release-version.outputs.version }}'
 
       - name: Restore
         shell: pwsh
@@ -582,17 +592,20 @@ jobs:
 
       - name: Test semantic snapshot package
         run: dotnet test bindings/dotnet/tests/Gua.Snapshots.Tests/Gua.Snapshots.Tests.csproj --configuration Release --no-restore -p:Version=${{ needs.release-version.outputs.version }}
+        env:
+          GUA_NATIVE_DIR: ${{ github.workspace }}/artifacts/testing-sdk/win-x64/bin
 
       - name: Test Visual and Recording packages
         run: dotnet test bindings/dotnet/tests/Gua.Visual.Tests/Gua.Visual.Tests.csproj --configuration Release --no-restore -p:Version=${{ needs.release-version.outputs.version }}
         env:
-          GUA_NATIVE_DIR: ${{ github.workspace }}\artifacts\native\win-x64
+          GUA_NATIVE_DIR: ${{ github.workspace }}/artifacts/testing-sdk/win-x64/bin
+          GUA_RUNTIME_NATIVE_DIR: ${{ github.workspace }}/artifacts/native/win-x64
 
       - name: Pack Gua.Core
         run: dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release --no-build -p:GuaPackageVersion=${{ needs.release-version.outputs.version }} -p:PackageVersion=${{ needs.release-version.outputs.version }} -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native -p:RepositoryCommit=${{ github.sha }} -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
 
       - name: Pack Gua.Testing
-        run: dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release --no-build -p:PackageVersion=${{ needs.release-version.outputs.version }} -p:GuaPackageVersion=${{ needs.release-version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
+        run: dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release --no-build -p:PackageVersion=${{ needs.release-version.outputs.version }} -p:GuaPackageVersion=${{ needs.release-version.outputs.version }} -p:RepositoryCommit=${{ github.sha }} -p:GuaTestingSdkRoot=${{ github.workspace }}/artifacts/testing-sdk -p:GuaNativeAssetsRoot=${{ github.workspace }}/artifacts/native
 
       - name: Pack Gua.Testing.Godot
         run: dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release --no-build -p:PackageVersion=${{ needs.release-version.outputs.version }} -p:GuaPackageVersion=${{ needs.release-version.outputs.version }} -p:RepositoryCommit=${{ github.sha }}
@@ -659,6 +672,20 @@ jobs:
         with:
           name: gua-nuget-packages
           path: artifacts/packages
+
+      - name: Download the desktop Testing SDK
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.rid == 'win-x64' && format('gua-release-v{0}', needs.pack.outputs.version) || format('gua-release-native-{0}', matrix.rid) }}
+          path: artifacts/sdk-archive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Exercise CMake and NuGet consumers outside the checkout
+        shell: pwsh
+        run: scripts/test-testing-sdk.ps1 -ArchiveDirectory artifacts/sdk-archive -PackageDirectory artifacts/packages -Version '${{ needs.pack.outputs.version }}' -Rid '${{ matrix.rid }}'
 
       - name: Restore package-only smoke
         run: dotnet restore bindings/dotnet/tests/Gua.PackageSmoke/Gua.PackageSmoke.csproj -p:GuaPackageVersion=${{ needs.pack.outputs.version }} --source "${{ github.workspace }}/artifacts/packages"
