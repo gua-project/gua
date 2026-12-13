@@ -58,18 +58,18 @@ C# の[公開 API](../bindings/dotnet/src)と[既存試験](../bindings/dotnet/t
 | World Object Tree と距離・属性検索 | `WorldObject`, `Scalar`, `publish_world`, `world_for`, `query_world` | `runtime/explicit_world` で明示登録 3 件から door だけが一致。64 bit 整数の精度、Player の距離制約、reset 後の空の木を検査 |
 | 操作の取得・イベント・キャンセル・厳格な reset | `Gesture`, `enqueue_for`, `consume`, `succeed`, `fail`, `poll`, `cancel`, `emit_observed` | `runtime/request_specific` で要求 ID、epoch、revision を照合。未処理 1 件で strict reset を拒否し epoch を保持。`testing/future_wakes` で要求の破棄をホスト失敗として確認 |
 | 画像の公開・取得・次フレーム待機 | `set_screenshot`, `request_screenshot`, `consume_screenshot`, `capture`, `screenshot_png` | `runtime/screenshots` と `testing/captures_a_new_frame` で一回だけの結果、headless、reset 後の stale_session、通信時の ID・epoch・後続フレーム・PNG のバイト一致 |
-| Inspector／MCP、WebSocket、認証と TLS | `start_bridge`, `start_network`, `Client::loopback`, `Client::network` | `mcp.py` で既存 CLI から ID 1 の完了、game 画面と hero 1 件を確認。`game.py` で誤鍵を拒否。`network.py` でテスト CA、名前不一致、未信頼、余分な応答フィールド・重複キー、キャンセル、鍵非露出 |
-| GuaValue、列挙型、Observe、lint | `Catalog`, `Value`, `observe_owner`, `Property`, `Subscription`, `RemoteSubscription`, `lint` | `observations/remote_subscription` で列挙型のカタログと reset を検証。`network.py` で空の購読結果、別 ID、件数不一致、ホスト変更を拒否。`observations/value_catalog` でカタログ解放後の値、初回 2 件、差分 1 件、再読 0 件、旧カーソルの失効。`consumer/probe` で購読・ポーリング・解除・lint |
+| Inspector／MCP、WebSocket、認証と TLS | `start_bridge`, `start_network`, `Client::loopback`, `Client::network` | ブラウザー版 Inspector で Start → Ready、記録 1 件を確認。`mcp.py` で既存 CLI から ID 1 の完了、game 画面と hero 1 件を確認。`game.py` で誤鍵を拒否。`network.py` でテスト CA、名前不一致、未信頼、余分な応答フィールド・重複キー、キャンセル、鍵非露出 |
+| GuaValue、列挙型、Observe、lint | `Catalog`, `Value`, `observe_owner`, `Property`, `Subscription`, `RemoteSubscription`, `lint` | `observations/remote_subscription` で列挙型のカタログと reset を検証。`network.py` で空の購読結果や名前、別 ID、件数不一致、ホスト変更、通知の欠落、gap 後の偽の成功を拒否。`observations/value_catalog` でカタログ解放後の値、初回 2 件、差分 1 件、再読 0 件、旧カーソルの失効。`consumer/probe` で購読・ポーリング・解除・lint |
 | GuaSpatial／SpatialHost、境界とバッチ | `Document`, `SpatialHost`, `SpatialLease`, `spatial_client`, `spatial_batch` | `observations/spatial_binding` と `spatial_loopback` でバッチ 1 の 2 件を照合し各状態と結果 ID を確認。二重取得、権限失効、無応答時の期限切れと取消結果も検査 |
 | Semantic Game Actions、Raw Input、guard | `enable_inputs`, `allow_player_inputs`, `InputSession`, `GameAction`, `DispatchGuard`, `send_input`, `release_inputs` | `runtime/input_grants` と `consumer/probe` で権限・owner・完了を確認し、未許可の pointer を拒否。長押しの解放と破棄後の中立化を検査 |
-| ゲーム入力の受付、所有者別の完了と解放 | `Client::guarded_inputs/enqueue_input`、`InputReceipt::poll/wait` | `testing/input_receipt` で受付 ID 1 は保留、完了まで同じ接続の競合を拒否、秘匿値は記録に残さない。未確定の ID 2 を破棄し、同じ所有者の清掃要求を検出。`consumer/probe` で別接続 B の解放後も A のキーが保持されることを確認 |
+| ゲーム入力の受付、所有者別の完了と解放 | `Client::guarded_inputs/enqueue_input`、`InputReceipt::poll/wait` | `testing/input_receipt` で受付 ID 1 は保留、完了まで同じ接続の競合を拒否、秘匿値は記録に残さない。未確定の ID 2 を破棄し、同じ所有者の清掃要求を検出。`consumer/probe` で別接続 B の解放後も A のキーが保持されることを確認。`tls-input-epoch` は同一 ID で世代の異なる完了を UNCONFIRMED とし、入力の副作用を不明とした上で切断 |
 | 仮想時計、停止中の進行、capability | `clock`, `ClockCommand`, `drain`, `Client::version` | `runtime/virtual_clock` でフレーム公開前に完了しない。`consumer/probe` で 25 ms の実行と非対応機能の拒否を確認 |
 
 ### テスト、診断と保存形式
 
 | C# の機能 | Rust API | 試験と判定条件 |
 | --- | --- | --- |
-| GuaTestHost、ローカル／リモート、起動待ち | `TestHost`, `Client`, `Deadline::connect_loopback` | `testing/lazy_queries` で消費後も完了まで保留。`game.py` でゲーム出力の ID 1 とテストの ID 1 を突き合わせて、画面・World も検査。`consumer/--godot` で既存ゲームの title → loading |
+| GuaTestHost、ローカル／リモート、起動待ち | `TestHost`, `Client`, `Deadline::connect_loopback` | `testing/lazy_queries` で消費後も完了まで保留。`game.py` でゲーム出力の ID 1 とテストの ID 1 を突き合わせて、画面・World も検査。`consumer/--godot` で既存ゲームの title → loading、`consumer/--unity` で 4 件の完了とボタンの有効状態を照合 |
 | Assertions、Waits、Locator と操作 | `Locator` の `from_selector`, `within`, `by_action`, `expect`, `wait_for_count`, `act`, `click`, `press_key` | `testing/lazy_queries` と `count_predicate` で無効中は未送信、2 件で曖昧、再公開後は 0 件。安定待ちは同じフレームの再読を数えず 3 フレームを要求 |
 | UI 操作の受付、完了待ちとイベントキュー | `Locator::enqueue/enqueue_guarded`、`UiReceipt::poll/wait`、`Client::next_event` | `testing/accepted_receipts` で要求 2 の失敗が要求 1 を消費せず、1 の成功だけが記録可能。機密イベントの値は空、reset 後の 4 は UNCONFIRMED。`abandoned_or_cancelled_receipts` で破棄・取消後も要求 3 の完了を識別 |
 | 非同期、期限・切断、診断 | `Wait`, `CancelToken`, `Pending`, `Error`, `TestSession`, `save_diagnostics` | `testing/future_wakes` と `session_keeps` で Drop 後の遅延完了を別処理し、元の TIMEOUT と後処理の失敗を両方保持。未処理 1 件を同じ epoch に限り清掃 |
@@ -104,27 +104,35 @@ C# の[公開 API](../bindings/dotnet/src)と[既存試験](../bindings/dotnet/t
 ## 検証記録
 
 固定した基準は比較用であり、変更後の実行結果とは区別する。
-実装コミット [`0e94bc5`](https://github.com/gua-project/gua/commit/0e94bc5cdede099fca9bda334198df818341093b)
+実装コミット [`2e92181`](https://github.com/gua-project/gua/commit/2e9218144cdf913bbd4d3de2b7552ddaf5b6dc65)
 を Windows 11 x64、MSVC 19.51、Rust 1.96.0、.NET SDK 10.0.401 で再ビルドした。
 開発用 Release、remote 有効、PNG 有効、版 `0.0.0-ci`。ローカルログは `build/` 以下で、
 配布物やリポジトリには含めない。
 
 | 検証 | 結果 | 再現手順または記録 |
 | --- | --- | --- |
-| C ABI・実通信 | 30/30 | `ctest --test-dir build/rust-ci -C Release --no-tests=error --output-on-failure`、`ctest-21.log` |
-| Rust | 45/45 | 展開先を `GUA_RUST_SDK` に指定して `cargo test --locked --manifest-path bindings/rust/Cargo.toml --all-features --all-targets`、`rust-21.log` |
+| C ABI・実通信 | 30/30 | `ctest --test-dir build/rust-ci -C Release --no-tests=error --output-on-failure`、`ctest-23.log` |
+| Rust | 45/45 | 展開先を `GUA_RUST_SDK` に指定して `cargo test --locked --manifest-path bindings/rust/Cargo.toml --all-features --all-targets`、`rust-23.log` |
 | Cargo 構成別 | 既定 8/8、`testing` のみ 33/33 | `cargo test --locked` と `--features testing`、`test-default.log`、`test-testing.log`。各 feature 単独と全機能で `cargo clippy --all-targets -- -D warnings`、全機能で `cargo doc --no-deps` の警告なし。件数は構成間で重複 |
-| .NET | Gua.Visual.Tests 384/384 | `dotnet test` を Release で実行。`csharp-21.log` |
+| .NET | Gua.Visual.Tests 384/384 | `dotnet test` を Release で実行。`csharp-23.log` |
 | 既存ゲーム | Godot 4.7 GDScript の実プロセスで要求 1 が完了し start が消えて loading 1 件になった | `examples/godot-gdscript` の作業用コピーで `GUA_BRIDGE_PORT` を指定し `rust-consumer --godot <port>` を実行。`godot-rust-probe.log`。ゲーム側は基準ツリーのアダプター。初回 import は終了時に Windows 例外 0xC0000005、再 import とゲーム本体は正常終了 |
-| .NET の追加試験 | Snapshots 32/32。Selector 通常構成 482 成功、1 スキップ。スキップした 1 件は TLS 構成で別途成功 | `snapshot-21.log`、`selector-21.log`、`tls-selector.log`。`GUA_ENABLE_BRIDGE_TLS=ON` と localhost 用 PEM で `VerifiedWssRequiresTrustedIssuerAndMatchingHost` を実行 |
-| Rust の TLS 待ち受け | 通常版は TLS の要求を拒否。TLS 対応版は不一致の名前を拒否し localhost で認証後に画面を取得 | `tests/rust-consumer/network.ps1 -NativeTls enabled`、`real-tls.log`。`gua-ws-native-tls` も 1/1（`tls-ctest-21.log`）。OpenSSL 3.6.3、テスト専用 CA |
-| Cargo の独立導入 | win-x64 合格 | `scripts/test-rust-sdk.ps1`、`sdk21-external.log`。4 個のゲーム起動、認証・TLS クライアント 12 例、17 種の別プロセス試験、双方向交換、3 種の改変検出を実行。ローカルの C# はプロジェクト参照と同一ネイティブ資産を使用。NuGet のみの検証は CI で分ける |
-| MCP | ホストと CLI で ID 1 が一致 | `tests/rust-consumer/mcp.py`、`sdk21-mcp.log` |
+| Unity 6 | Windows x64 Mono Player（6000.5.3f1、get_version で Core／Unity ともに 0.15.0）で Start、Back、End、Cancel が順に ID 1〜4 で完了。ロード中の Back は無効、終了後に有効 | [Gua UI Lab for Unity](https://github.com/link1345/gua-sample-unity) の既存ビルドを `-batchmode -nographics` と `GUA_BRIDGE_PORT` で起動し、[rust-consumer --unity](../tests/rust-consumer/src/unity_probe.rs) にポートを渡す。`unity-rust-probe.log` と `rust-unity-game.log`。サンプルの現在のパッケージ表示は 1.0.4。ビルド元コミットは未確定 |
+| .NET の追加試験 | Snapshots 32/32。Selector 通常構成 482 成功、1 スキップ。スキップした 1 件は TLS 構成で別途成功 | `snapshot-23.log`、`selector-23.log`、`tls-selector.log`。`GUA_ENABLE_BRIDGE_TLS=ON` と localhost 用 PEM で `VerifiedWssRequiresTrustedIssuerAndMatchingHost` を実行 |
+| Rust の TLS 待ち受け | 通常版は TLS の要求を拒否。TLS 対応版は不一致の名前を拒否し localhost で認証後に画面を取得 | `tests/rust-consumer/network.ps1 -NativeTls enabled`、`real-tls.log`。`gua-ws-native-tls` も 1/1（`tls-ctest-23.log`）。OpenSSL 3.6.3、テスト専用 CA |
+| Cargo の独立導入 | win-x64 合格 | `scripts/test-rust-sdk.ps1`、`sdk23-external.log`。展開した SDK 内の単体試験 5/5、4 個のゲーム起動、認証・TLS クライアント 16 例、17 種の別プロセス試験、双方向交換、3 種の改変検出を実行。ローカルの C# はプロジェクト参照と同一ネイティブ資産を使用。NuGet のみの検証は CI で分ける |
+| Inspector | ブラウザーの UI Tree は Start 1 件から Ready 1 件に変化。World は arena の hero 1 件、記録は 1 ステップ | `gua-value-tools` と `@gua/inspector` を順にビルドして配信。上記ゲームに Connect → Start recording → Click → Stop。`sdk23-inspector-host.log` で COMPLETED 1。Tauri 版は未検証 |
+| MCP | ホストと CLI で ID 1 が一致 | `tests/rust-consumer/mcp.py`、`sdk23-mcp.log` |
 
 `5e2eaf4` での修正前に、別接続が長押しを解除する例（`owner-prefx.log`）、
 ネイティブ側で不成立のフレームを成功と返す例（`frame-prefx.log`）、
 診断失敗を保存しない例（`capture-prefx.log`）と空の購読結果を受理する例（`peer-prefx.log`）で、
-該当するアサーションの失敗を確認した。修正後の同じ条件は `rust-21.log` と `sdk21-external.log` で成功した。
+該当するアサーションの失敗を確認した。修正後の同じ条件は `rust-23.log` と `sdk23-external.log` で成功した。
+
+さらに `0e94bc5` で空の名前、sequence が 1 から 4 に進んだ空の変更、gap 直後の不正な成功、
+入力受付時と異なる世代の成功を誤って受理することを確認した（`sdk21-before-tls-*.log`）。
+SDK の ZIP だけを使うと、外部の fixture がなく単体試験のコンパイルに失敗した（`sdk21-crate-test.log`）。
+`2e92181` では前者をすべて拒否し、展開後の `cargo test --release --locked --all-features --lib`
+も同じ導入試験内で完走した。
 
 ### 配布版の再現と未検証範囲
 
@@ -152,6 +160,6 @@ NuGet パッケージ内の 3 ライブラリとハッシュを照合してか�
   バックグラウンドでゲーム状態を定期的に読む処理は設けていない。
 - Timed Segment の標準 Runtime はリアルタイム送信と結果時刻を扱う。
   仮想時刻、ホスト適用時刻、同一 tick 適用を保証できない条件は事前に拒否する。
-- iOS 実機、macOS の実 Keychain、Unity ゲーム、Inspector GUI、GitHub の実リポジトリを
+- iOS 実機、macOS の実 Keychain、Unity IL2CPP、Inspector デスクトップ版、GitHub の実リポジトリを
   対象としたビルドは未実行。Bevy Plugin は採用未決定。Godot／Unity 固有の起動 API と NUnit 固有の構文は対象外。
 - タグ作成と正式リリースは行っていない。
