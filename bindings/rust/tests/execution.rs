@@ -197,11 +197,11 @@ fn runtime_registry_authenticates_and_verifies_build_before_persisting() -> Resu
     assert!(!dir.path().join("device.json").exists());
     device.expected_build = "v1".into();
     registry.register("device", &device, false, lookup, None, &deadline)?;
-    assert!(
-        registry
-            .register("device", &device, false, |_| panic!(), None, &deadline)
-            .is_err()
-    );
+    let existing = registry
+        .register("device", &device, false, |_| panic!(), None, &deadline)
+        .unwrap_err();
+    assert_eq!(existing.operation, "device registration conflict");
+    assert_eq!(existing.code, status::REJECTED);
     let saved = registry.load("device")?;
     assert_eq!(saved.device_id, device.device_id);
     assert!(!fs::read_to_string(dir.path().join("device.json"))?.contains(&key));

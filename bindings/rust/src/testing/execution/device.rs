@@ -207,6 +207,52 @@ impl RuntimeDevice {
     }
 }
 
+struct RegistrationLock(File);
+
+impl RegistrationLock {
+    fn acquire(profile: &Path) -> Result<Self> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(profile.with_extension("json.lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(fs::TryLockError::WouldBlock) => {
+                Err(Error::new("profile locked", status::REJECTED))
+            }
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+impl Drop for RegistrationLock {
+    fn drop(&mut self) {
+        // Closing this handle alone can leave the lock held while a child
+        // process still has a duplicate. End ownership on every return path.
+        let _ = self.0.unlock();
+    }
+}
+
+#[test]
+fn registration_lock_ends_even_when_another_handle_survives() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let profile = dir.path().join("device.json");
+    let first = RegistrationLock::acquire(&profile)?;
+    let duplicate = first.0.try_clone()?;
+    let conflict = RegistrationLock::acquire(&profile)
+        .err()
+        .expect("concurrent registration");
+    assert_eq!(
+        (conflict.operation, conflict.code),
+        ("profile locked", status::REJECTED)
+    );
+    drop(first);
+    let _second = RegistrationLock::acquire(&profile)?;
+    drop(duplicate);
+    Ok(())
+}
+
 pub struct DeviceRegistry(pub PathBuf);
 impl DeviceRegistry {
     fn path(&self, name: &str) -> Result<PathBuf> {
@@ -248,13 +294,7 @@ impl DeviceRegistry {
         let path = self.path(name)?;
         profile.endpoint()?;
         fs::create_dir_all(&self.0)?;
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path.with_extension("json.lock"))?;
-        lock.try_lock()
-            .map_err(|_| Error::new("profile locked", status::REJECTED))?;
+        let _lock = RegistrationLock::acquire(&path)?;
         if path.try_exists()? != update || update && self.load(name)?.device_id != profile.device_id
         {
             return Err(Error::new("device registration conflict", status::REJECTED));
