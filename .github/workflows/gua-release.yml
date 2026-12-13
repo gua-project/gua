@@ -131,6 +131,8 @@ jobs:
           $env:PATH = "$PWD/build/windows-msvc-release/native/gua-core/Release;$PWD/build/windows-msvc-release/native/gua-runtime/Release;$env:PATH"
           ctest --test-dir build/windows-msvc-release -C Release --no-tests=error --output-on-failure
 
+      - uses: ./.github/actions/setup-rust-sdk
+
       - name: Package release assets
         id: package
         shell: pwsh
@@ -151,6 +153,7 @@ jobs:
           $nativeRoot = Join-Path $env:RUNNER_TEMP "gua-native-win-x64"
           scripts/stage-remote-build.ps1 -BuildDirectory build/windows-msvc-release -OutputDirectory $nativeRoot -Flavor development -Remote on
           scripts/stage-testing-sdk.ps1 -BuildDirectory build/windows-msvc-release -NativeDirectory $nativeRoot -Rid win-x64 -ArchivePath (Join-Path $assets "gua-testing-win-x64-v$version.zip")
+          scripts/stage-rust-sdk.ps1 -BuildDirectory build/windows-msvc-release -NativeDirectory $nativeRoot -ArchivePath (Join-Path $assets "gua-rust-win-x64-v$version.zip")
           "nativeRoot=$nativeRoot" >> $env:GITHUB_OUTPUT
           Compress-Archive -Path (Join-Path $nativeRoot "*") -DestinationPath (Join-Path $assets "gua-native-win-x64-v$version.zip") -CompressionLevel Optimal
 
@@ -457,12 +460,15 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - uses: ./.github/actions/setup-rust-sdk
+
       - name: Package release native archive
         shell: pwsh
         run: |
           $stage = "artifacts/native/${{ matrix.rid }}"
           scripts/stage-remote-build.ps1 -BuildDirectory build/native -OutputDirectory $stage -Flavor development -Remote on
           scripts/stage-testing-sdk.ps1 -BuildDirectory build/native -NativeDirectory $stage -Rid '${{ matrix.rid }}' -ArchivePath 'artifacts/gua-testing-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip'
+          scripts/stage-rust-sdk.ps1 -BuildDirectory build/native -NativeDirectory $stage -ArchivePath 'artifacts/gua-rust-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip'
           Compress-Archive -Path "$stage/*" -DestinationPath "artifacts/gua-native-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip" -CompressionLevel Optimal
 
       - name: Upload release native archive
@@ -472,6 +478,7 @@ jobs:
           path: |
             artifacts/gua-native-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip
             artifacts/gua-testing-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip
+            artifacts/gua-rust-${{ matrix.rid }}-v${{ needs.release-version.outputs.version }}.zip
             artifacts/native/${{ matrix.rid }}
           if-no-files-found: error
 
@@ -683,9 +690,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Exercise CMake and NuGet consumers outside the checkout
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Exercise CMake, Cargo and NuGet consumers outside the checkout
         shell: pwsh
-        run: scripts/test-testing-sdk.ps1 -ArchiveDirectory artifacts/sdk-archive -PackageDirectory artifacts/packages -Version '${{ needs.pack.outputs.version }}' -Rid '${{ matrix.rid }}'
+        run: scripts/test-testing-sdk.ps1 -ArchiveDirectory artifacts/sdk-archive -PackageDirectory artifacts/packages -Version '${{ needs.pack.outputs.version }}' -Rid '${{ matrix.rid }}' -IncludeRust
 
       - name: Restore package-only smoke
         run: dotnet restore bindings/dotnet/tests/Gua.PackageSmoke/Gua.PackageSmoke.csproj -p:GuaPackageVersion=${{ needs.pack.outputs.version }} --source "${{ github.workspace }}/artifacts/packages"

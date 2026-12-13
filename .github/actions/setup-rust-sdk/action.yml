@@ -1,0 +1,28 @@
+name: Prepare Rust SDK build
+description: Install the target toolchain and Clang for release-time binding generation
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: oven-sh/setup-bun@v2
+    - name: Prepare bindings and offline Trace viewer
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $clang = Join-Path $env:RUNNER_TEMP 'gua-libclang'
+        python -m pip install --only-binary=:all: --target $clang 'libclang==18.1.1'
+        if ($LASTEXITCODE) { throw 'Could not install the release-time Clang library.' }
+        "LIBCLANG_PATH=$clang/clang/native" >> $env:GITHUB_ENV
+        if (!(Test-Path -LiteralPath 'artifacts/trace-viewer/viewer.js')) {
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE) { throw 'Could not install the Trace viewer dependencies.' }
+          bun run --filter @gua/inspector build:trace
+          if ($LASTEXITCODE) { throw 'Could not build the offline Trace viewer.' }
+        }
+        rustc -Vv
+        cargo -V

@@ -1,5 +1,8 @@
 #include "redaction.hpp"
+#include "recording.hpp"
 #include "trace_hash.hpp"
+#include "trace_lifecycle.hpp"
+#include "trace_observe.hpp"
 #include "trace_sink.hpp"
 #include <ctime>
 #include <random>
@@ -64,7 +67,7 @@ struct Step {
     std::set<std::string> requests;
     std::vector<TraceEntry> entries;
     size_t bytes = 0;
-    bool ended = false;
+    bool ended = false, lifecycle = false, uncertain = false, client_completed = false;
 };
 } // namespace
 } // namespace gua::test_detail
@@ -80,6 +83,8 @@ struct gua_testing_trace {
     const Milliseconds timeout;
     std::deque<Step> steps;
     std::map<std::string, std::string> requests;
+    std::map<std::string, trace_observe::Interval> intervals;
+    std::map<std::string, uint64_t> native_sequences;
     std::set<std::string> issues;
     size_t bytes = 0;
     uint64_t sequence = 0, evicted = 0, dropped = 0, unfinished = 0;
@@ -110,6 +115,11 @@ struct gua_testing_trace {
         sink = std::make_unique<TraceSink>(path, dump(manifest(false)), queue, memory_limit);
     }
 
+    void issue(const std::string& reason)
+    {
+        if (issues.size() < 64) issues.insert(reason);
+    }
+
     Json manifest(bool final) const
     {
         auto reasons = arr();
@@ -126,7 +136,7 @@ struct gua_testing_trace {
     {
         ++dropped;
         stopped = true;
-        issues.insert(reason);
+        issue(reason);
         throw Failure{GUA_TESTING_STORAGE, reason};
     }
 
@@ -134,7 +144,7 @@ struct gua_testing_trace {
     {
         for (auto& step : steps) if (step.id == step_id) return step;
         ++dropped;
-        issues.insert("step-outside-retention");
+        issue("step-outside-retention");
         invalid("step_outside_retention");
     }
 
@@ -168,7 +178,7 @@ struct gua_testing_trace {
     Result checkpoint(bool final)
     {
         if (final) {
-            if (unfinished) issues.insert("unfinished-steps");
+            if (unfinished) issue("unfinished-steps");
             closed = true;
         }
         bool discard = final && outcome == "passed" && policy == "onFailure" && issues.empty() && !stopped;
@@ -180,7 +190,7 @@ struct gua_testing_trace {
         const char* problem = sink->checkpoint(std::move(entries), dump(manifest(final)), mode == "recent", discard, timeout);
         if (problem) {
             stopped = true;
-            issues.insert(problem);
+            issue(problem);
         }
         auto summary = manifest(final);
         summary.fields["saved"] = boolean(!discard && !problem);
@@ -209,6 +219,7 @@ struct gua_testing_trace {
             ++evicted;
         }
         auto& step = steps.emplace_back();
+        step.lifecycle = kind == "lifecycle";
         append(step, "step.begin", data);
         if (!key.empty()) {
             step.requests.insert(key);
@@ -218,7 +229,7 @@ struct gua_testing_trace {
         return identified(ok(obj({{"stepId", str(step.id)}})), step.id);
     }
 
-    Result blob(Step& step, const Json& command, bool observation)
+    Result blob(Step& step, const Json& command, bool observation, const Json* metadata = nullptr)
     {
         auto data = obj();
         std::string observation_id;
@@ -233,11 +244,12 @@ struct gua_testing_trace {
             require(!availability.empty() && !text(command, "channel").empty() && !text(command, "reason").empty(),
                 "invalid_observation");
             if (availability == "partial" || availability == "gap" || availability == "failed" ||
-                availability == "stale" || availability == "outsideRetention") issues.insert("observation-" + availability);
+                availability == "stale" || availability == "outsideRetention") issue("observation-" + availability);
             observation_id = new_id();
             data = obj({{"observationId", str(observation_id)}, {"channel", field(command, "channel", Json::string)},
                 {"reason", field(command, "reason", Json::string)}, {"availability", str(availability)},
                 {"host", host}, {"continuity", str(text(command, "continuity", "unverified"))}});
+            if (metadata) data.fields["metadata"] = *metadata;
         } else {
             allow(command, {"op", "stepId", "schema", "content", "sensitive"});
             data.fields["schema"] = field(command, "schema", Json::string);
@@ -245,7 +257,10 @@ struct gua_testing_trace {
         }
         std::string path, content;
         if (auto* payload = find(command, "content")) {
-            content = dump(redaction.apply(*payload, flag(command, "sensitive")));
+            auto masked = redaction.apply(*payload, flag(command, "sensitive"));
+            if (!observation && text(command, "schema") == "gua.timed-segment-result.v1")
+                validate_timed_result(masked);
+            content = dump(masked);
             if (content.size() > attachment_limit) stop(observation ? "snapshot-limit" : "attachment-limit");
             path = (observation ? "snapshots/" : "attachments/") + trace_hash(content) + ".json";
         }
@@ -253,12 +268,41 @@ struct gua_testing_trace {
         return observation ? identified(ok(obj({{"observationId", str(observation_id)}})), observation_id) : ok(obj());
     }
 
+    // A rejected payload is a trace quality failure even when the test
+    // itself passed. Never store arbitrary error text or an untrusted path.
+    Result capture_failure(const Json& command)
+    {
+        allow(command, {"op", "stepId", "channel", "reason"});
+        auto channel = text(command, "channel");
+        auto reason = text(command, "reason");
+        require(channel == "attachment" || channel == "screenshot" || channel == "tree" ||
+            channel == "diagnostics" || channel == "gua.spatial.batch.r1", "invalid_capture_channel");
+        require(reason == "attachment-failed" || reason == "attachment-unavailable" ||
+            reason == "attachment-invalid" || reason == "profile-mismatch" ||
+            reason == "screenshot-unavailable" || reason == "spatial-storage-omitted" ||
+            reason == "diagnostics-failed" || reason == "tree-failed", "invalid_capture_reason");
+        issue(reason);
+        auto& step = lookup(text(command, "stepId"));
+        try {
+            // This small terminal event is allowed after detail stops,
+            // but append still enforces every byte, event and queue limit.
+            append(step, "capture.failure", obj({{"channel", str(channel)}, {"reason", str(reason)}}));
+        } catch (const Failure&) {
+            issue("capture-failure:" + step.id + ":" + channel + ":" + reason);
+            throw;
+        }
+        return ok(obj());
+    }
+
+    Result observations(const Json& command);
+    Result lifecycle(const Json& command);
+
     Result write(const Json& command)
     {
         auto op = text(command, "op");
         if (sink->failed()) {
             stopped = true;
-            issues.insert("write-failed");
+            issue("write-failed");
         }
         if (op == "status") return ok(manifest(closed));
         require(!closed, "trace_closed");
@@ -271,13 +315,16 @@ struct gua_testing_trace {
             return op == "complete" ? checkpoint(true) : ok(obj());
         }
         if (op == "flush") return checkpoint(false);
+        if (op == "captureFailure") return capture_failure(command);
+        if (op == "observeInterval") return observations(command);
         if (stopped) stop("detail-stopped");
+        if (op == "lifecycle") return lifecycle(command);
         if (op == "begin") return begin(command);
         if (op == "phase") {
             allow(command, {"op", "request", "phase", "result", "sensitive"});
             auto key = request_key(command.at("request"));
             if (!requests.contains(key)) {
-                issues.insert("request-outside-correlation-window");
+                issue("request-outside-correlation-window");
                 invalid("request_not_retained");
             }
             append(lookup(requests.at(key)), "request.phase", obj({{"request", command.at("request")},
@@ -290,7 +337,8 @@ struct gua_testing_trace {
             auto result = text(command, "outcome");
             require(is_outcome(result) && !step.ended, "invalid_end");
             append(step, "step.end", obj({{"outcome", str(result)}}));
-            if (result == "interrupted" || result == "unknown") issues.insert("uncertain-step-outcome");
+            step.uncertain = result == "interrupted" || result == "unknown";
+            if (step.uncertain) issue("uncertain-step-outcome");
             step.ended = true;
             --unfinished;
         } else if (op == "correlate") {
@@ -333,6 +381,7 @@ struct gua_testing_trace {
             for (auto name : {"error", "succeeded", "sideEffectsUnknown"})
                 if (auto* value = find(action, name)) data.fields[name] = *value;
             append(step, confirmed ? "request.completion" : "caller.result", data);
+            if (confirmed) step.client_completed = true;
         } else if (op == "record") {
             allow(command, {"op", "stepId", "type", "data", "sensitive"});
             auto type = text(command, "type");
@@ -341,11 +390,166 @@ struct gua_testing_trace {
                 type != "step.begin" && type != "step.end" && type != "request.correlated" &&
                 type != "attachment" && type != "observation", "invalid_type");
             append(step, type, command.at("data"), flag(command, "sensitive"));
+            if (type == "request.completion") step.client_completed = true;
         } else if (op == "attach" || op == "observe") return blob(step, command, op == "observe");
         else invalid("unknown_trace_command");
         return ok(obj());
     }
 };
+
+Result gua_testing_trace::lifecycle(const Json& command)
+{
+    allow(command, {"op", "journal", "sourceId", "after", "failed"});
+    if (profile != "debug") {
+        issue("profile-mismatch");
+        throw Failure{GUA_TESTING_REJECTED, "debug_required"};
+    }
+    if (flag(command, "failed")) {
+        issue("native-capture-failed");
+        throw Failure{GUA_TESTING_UNCONFIRMED, "native_capture_failed"};
+    }
+    auto* journal = find(command, "journal");
+    if (!journal || journal->type == Json::null) {
+        issue("native-lifecycle-not-provided");
+        throw Failure{GUA_TESTING_UNSUPPORTED, "native_lifecycle_not_provided"};
+    }
+    const trace_lifecycle::Journal batch = [&] {
+        try { return trace_lifecycle::Journal(*journal); }
+        catch (...) { issue("native-capture-failed"); throw; }
+    }();
+    auto summary = [&](size_t accepted) {
+        return ok(obj({{"sourceId", str(batch.source)}, {"lastSequence", str(std::to_string(batch.last))},
+                       {"accepted", num(accepted)}}));
+    };
+    if (native_sequences.size() >= 64 && !native_sequences.contains(batch.source)) {
+        issue("native-source-limit");
+        invalid("native_source_limit");
+    }
+    auto& watermark = native_sequences[batch.source];
+    if (!find(command, "after")) {
+        require(!find(command, "sourceId"), "invalid_lifecycle_cursor");
+        return summary(0);
+    }
+    auto cursor = trace_lifecycle::number(command, "after");
+    auto host = field(command, "sourceId", Json::string).text;
+    if (host != batch.source) {
+        issue("native-source-changed");
+        cursor = 0;
+    }
+    size_t accepted = 0;
+    for (auto& event : batch.events) {
+        auto next = trace_lifecycle::number(event, "sequence");
+        if (next <= cursor) continue;
+        if (next != cursor + 1) issue("native-lifecycle-gap");
+        cursor = next;
+        if (next <= watermark) continue;
+        watermark = next;
+        auto request = batch.request(event);
+        auto key = request_key(request);
+        auto phase = text(event, "phase");
+        if (!requests.contains(key)) {
+            if (phase != "enqueue" && phase != "release-requested" && phase != "owner-disconnected") {
+                issue("native-request-outside-correlation-window");
+                continue;
+            }
+            begin(obj({{"kind", str("lifecycle")}, {"label", str("native " + text(event, "domain"))},
+                       {"request", request}}));
+        }
+        auto& step = lookup(requests.at(key));
+        bool late = phase == "completion" && step.ended && step.uncertain && !step.client_completed;
+        append(step, "request.phase", obj({{"request", request},
+            {"phase", str(late ? "late-completion" : phase)}, {"result", event}}));
+        ++accepted;
+        // Only native-only steps end on host facts. A timeout, cancellation
+        // or failure already reported by a caller stays the caller's result.
+        if (step.lifecycle && !step.ended &&
+            (phase == "completion" || phase == "cancelled" || phase == "owner-disconnected")) {
+            auto* succeeded = find(event.at("result"), "succeeded");
+            const bool passed = phase == "owner-disconnected" ||
+                (succeeded && succeeded->type == Json::boolean && succeeded->text == "true");
+            write(obj({{"op", str("end")}, {"stepId", str(step.id)},
+                       {"outcome", str(passed ? "passed" : "failed")}}));
+        }
+    }
+    if (batch.last != cursor) issue("native-lifecycle-gap");
+    return summary(accepted);
+}
+
+Result gua_testing_trace::observations(const Json& command)
+{
+    auto kind = text(command, "kind");
+    bool first = kind == "start", poll = kind == "poll";
+    auto interval_id = first ? new_id() : text(command, "intervalId");
+    if (kind == "release") {
+        allow(command, {"op", "kind", "intervalId"});
+        require(intervals.erase(interval_id) == 1, "invalid_interval");
+        return ok(obj());
+    }
+    allow(command, {"op", "kind", "intervalId", "stepId", "reason", "data"});
+    require(first || poll || kind == "snapshot", "invalid_interval_operation");
+    require(first ? !find(command, "intervalId") && intervals.size() < 64 : intervals.contains(interval_id),
+        "invalid_interval");
+    trace_observe::Interval initial;
+    auto& interval = first ? initial : intervals.at(interval_id);
+    const auto& reason = field(command, "reason", Json::string);
+    require(!reason.text.empty(), "invalid_observation");
+    trace_observe::Projection projection;
+    auto& availability = projection.availability;
+    auto& publication = projection.publication;
+    if (poll && !interval.broken.empty()) availability = interval.broken;
+    else if (auto* data = find(command, "data"); data && data->type != Json::null) {
+        try {
+            projection.prepare(*data, redaction, profile, interval, first, poll);
+        } catch (const Failure&) { projection = {}; }
+          catch (const gua_value_detail::failure&) { projection = {}; }
+    }
+
+    const bool available = availability == "available";
+    if (!available) {
+        issue("observe-" + availability);
+        if (poll) interval.broken = availability;
+    }
+    size_t changes = 0;
+    try {
+        if (stopped) stop("detail-stopped");
+        auto& step = lookup(text(command, "stepId"));
+        if (poll && available) {
+            const auto& catalogs = command.at("data").at("catalogs").items;
+            for (const auto& change : projection.rows.items) {
+                append(step, "observation.change", obj({{"channel", str("observe")}, {"reason", reason},
+                    {"intervalId", str(interval_id)}, {"continuity", str("continuous")},
+                    {"change", change.at("kind")}, {"host", trace_observe::host(change)},
+                    {"received", change}, {"catalogs", catalogs[changes]}}));
+                ++changes;
+            }
+            interval.sequence = projection.sequence;
+        } else {
+            auto host = publication.type == Json::null
+                ? obj({{"sourceId", str(interval.source)}, {"sessionEpoch", str(std::to_string(interval.epoch))}})
+                : trace_observe::host(publication);
+            auto metadata = obj({{"intervalId", str(interval_id)}, {"publication", publication}});
+            auto observation = obj({{"channel", str("observe")}, {"reason", reason}, {"host", host},
+                {"availability", str(availability)},
+                {"continuity", str(first && available ? "subscription-start" : "unverified")}});
+            if (available) {
+                observation.fields["content"] = obj({{"entries", std::move(projection.rows)},
+                    {"catalogs", command.at("data").at("catalogs")}});
+            }
+            blob(step, observation, true, &metadata);
+            if (available && first) {
+                initial.source = text(publication, "sourceId");
+                initial.epoch = numeric<uint64_t>(command.at("data").at("document").at("sessionEpoch"));
+                initial.sequence = projection.sequence;
+                intervals.emplace(interval_id, std::move(initial));
+            }
+        }
+    } catch (...) {
+        issue("observe-storage-gap");
+        if (interval.broken.empty()) interval.broken = "gap";
+        throw;
+    }
+    return ok(obj({{"availability", str(availability)}, {"intervalId", str(interval_id)}, {"changes", num(changes)}}));
+}
 
 extern "C" gua_testing_result_t* gua_testing_trace_create_v1(
     const char* directory, const char* options_json, gua_testing_trace_t** trace)
@@ -367,7 +571,7 @@ extern "C" gua_testing_result_t* gua_testing_trace_write_v1(gua_testing_trace_t*
         require(trace != nullptr);
         try { return trace->write(parse(event_json)); }
         catch (...) {
-            if (!trace->closed && !trace->stopped) trace->issues.insert("capture-failed");
+            if (!trace->closed && !trace->stopped) trace->issue("capture-failed");
             throw;
         }
     });

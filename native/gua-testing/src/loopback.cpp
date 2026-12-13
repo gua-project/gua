@@ -1,4 +1,5 @@
-#include "client.hpp"
+#include "stream.hpp"
+#include "observe_reply.hpp"
 #include "../../gua-ws-bridge/src/handshake.hpp"
 #include <array>
 #include <random>
@@ -35,13 +36,16 @@ bool retry() { return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK 
 [[noreturn]] void disconnected() { throw Failure{GUA_TESTING_DISCONNECTED, "disconnected"}; }
 [[noreturn]] void invalid_reply() { throw Failure{GUA_TESTING_UNCONFIRMED, "invalid_response"}; }
 
-// The test process is the client. No listener, address override, key, proxy,
-// redirects, automatic reconnect, or fallback from a Network endpoint.
+// Loopback owns its socket. Network uses only the transport provided by the
+// binding and requires a separate authentication exchange. Never reconnect.
 class Connection final : public Loopback {
     uint16_t port;
+    std::shared_ptr<StreamQueue> stream;
+    bool authenticated = false;
     Socket socket = none;
     bool closed = false;
     int next_id = 0;
+    observe_reply::Subscriptions subscriptions;
     std::random_device random;
     std::array<char, 8192> input{};
     size_t offset = 0, available = 0;
@@ -49,6 +53,7 @@ class Connection final : public Loopback {
     void close() noexcept override
     {
         closed = true;
+        if (stream) stream->close();
         if (socket == none) return;
 #ifdef _WIN32
         closesocket(socket);
@@ -80,6 +85,10 @@ class Connection final : public Loopback {
     void send(std::string_view bytes, const Budget& budget)
     {
         while (!bytes.empty()) {
+            if (stream) {
+                bytes.remove_prefix(stream->exchange(bytes.data(), nullptr, bytes.size(), budget));
+                continue;
+            }
             wait(true, budget);
 #if defined(MSG_NOSIGNAL)
             constexpr int flags = MSG_NOSIGNAL;
@@ -96,7 +105,10 @@ class Connection final : public Loopback {
     {
         while (size > 0) {
             budget.check();
-            if (available == 0) {
+            if (available == 0 && stream) {
+                offset = 0;
+                available = stream->exchange(nullptr, input.data(), input.size(), budget);
+            } else if (available == 0) {
                 wait(false, budget);
                 auto n = ::recv(socket, input.data(), static_cast<int>(input.size()), 0);
                 if (n < 0 && retry()) continue;
@@ -148,10 +160,14 @@ class Connection final : public Loopback {
             if (getsockopt(socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &length) != 0 || error)
                 disconnected();
         }
+        upgrade("127.0.0.1:" + std::to_string(port), budget);
+    }
+    void upgrade(const std::string& authority, const Budget& budget)
+    {
         std::array<uint8_t, 16> bytes{};
         for (auto& b : bytes) b = static_cast<uint8_t>(random());
         auto key = ws::base64_encode(bytes.data(), bytes.size());
-        send("GET / HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) +
+        send("GET / HTTP/1.1\r\nHost: " + authority +
             "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
             "\r\nSec-WebSocket-Version: 13\r\n\r\n", budget);
         std::string headers;
@@ -200,7 +216,7 @@ class Connection final : public Loopback {
         for (size_t i = 0; i < value.size(); ++i) frame += static_cast<char>(value[i] ^ mask[i % 4]);
         send(frame, budget);
     }
-    Json receive(const Budget& budget)
+    Json receive(const Budget& budget, size_t limit = 64U * 1024U * 1024U)
     {
         std::string message;
         bool fragmented = false;
@@ -224,7 +240,7 @@ class Connection final : public Loopback {
                 if (op == 9) write_frame(10, payload, budget);
                 continue;
             }
-            if (op != (fragmented ? 0 : 1) || size > 64U * 1024U * 1024U - message.size()) invalid_reply();
+            if (op != (fragmented ? 0 : 1) || size > limit - message.size()) invalid_reply();
             const size_t previous = message.size();
             message.resize(previous + static_cast<size_t>(size));
             read(message.data() + previous, static_cast<size_t>(size), budget);
@@ -234,6 +250,7 @@ class Connection final : public Loopback {
     }
 
 public:
+    explicit Connection(std::shared_ptr<StreamQueue> queue) : port(0), stream(std::move(queue)) {}
     explicit Connection(uint16_t number) : port(number)
     {
 #ifdef _WIN32
@@ -245,8 +262,35 @@ public:
     {
         close();
 #ifdef _WIN32
-        WSACleanup();
+        if (!stream) WSACleanup();
 #endif
+    }
+    bool stream_closed() const noexcept override { return !stream || closed; }
+    void authenticate(std::string_view authority, std::string_view key, const Budget& budget) override
+    {
+        require(stream && !closed && !authenticated, "not_new_stream");
+        try {
+            require(key.size() == 64 && key.find_first_not_of("0123456789abcdef") == key.npos, "invalid_key");
+            std::string host(authority);
+            require(!host.empty() && host.size() <= 265 &&
+                host.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.:-[]") == host.npos,
+                "invalid_host");
+            for (char& c : host) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            require(host.find(key) == host.npos, "invalid_host");
+            upgrade(host, budget);
+            write_frame(1, key, budget);
+            auto ack = receive(budget, 256);
+            if (ack.type != Json::object || ack.fields.size() != 1 || text(ack, "type") != "authenticated")
+                invalid_reply();
+            budget.check();
+            authenticated = true;
+        } catch (const Failure&) {
+            close();
+            throw;
+        } catch (...) {
+            close();
+            invalid_reply();
+        }
     }
     Json request(Json command, const Budget& budget) override
     {
@@ -254,7 +298,8 @@ public:
         // No exchange has started. Preserve an idle connection for cleanup.
         budget.check();
         try {
-            if (socket == none) connect(budget);
+            if (stream && !authenticated) throw Failure{GUA_TESTING_REJECTED, "authentication_required"};
+            if (!stream && socket == none) connect(budget);
             command.fields["id"] = num(++next_id);
             write_frame(1, dump(command), budget);
             for (;;) {
@@ -264,6 +309,18 @@ public:
                 if (field(reply, "ok", Json::boolean).text == "false") {
                     if (find(reply, "result")) invalid_reply();
                     auto error = field(reply, "error", Json::string).text;
+                    if (text(command, "type") == "capture_screenshot") {
+                        if (error == "capture_screenshot timed out")
+                            throw Failure{GUA_TESTING_TIMEOUT, "screenshot_timeout"};
+                        if (error.starts_with("{")) {
+                            auto detail = gua_value_detail::parser(error).parse();
+                            auto reason = text(detail, "unavailable");
+                            for (const char* known : {"headless", "rendering_disabled", "unsupported", "stale_session"})
+                                if (reason == known) throw Failure{GUA_TESTING_REJECTED, known};
+                        }
+                    }
+                    if (error == "unsupported" || error.ends_with(" is not supported by this bridge"))
+                        throw Failure{GUA_TESTING_UNSUPPORTED, "unsupported"};
                     static constexpr const char* action_errors[] = {"invalid_argument", "node_not_found",
                         "hidden", "disabled", "unsupported", "invalid_value", "stale_guard"};
                     static constexpr const char* input_errors[] = {"invalid_argument", "action_not_found",
@@ -277,10 +334,13 @@ public:
                     throw Failure{GUA_TESTING_REJECTED, "rejected"};
                 }
                 if (find(reply, "error")) invalid_reply();
+                try {
+                    subscriptions.verify(command, reply.at("result"));
+                } catch (const Failure&) { invalid_reply(); }
                 return reply.at("result");
             }
         } catch (const Failure& error) {
-            if (error.code != GUA_TESTING_REJECTED) close();
+            if (error.code != GUA_TESTING_REJECTED && error.code != GUA_TESTING_UNSUPPORTED) close();
             throw;
         } catch (const gua_value_detail::failure&) {
             close();
@@ -293,4 +353,8 @@ public:
 };
 } // namespace
 std::unique_ptr<Loopback> loopback(uint16_t port) { return std::make_unique<Connection>(port); }
+std::unique_ptr<Loopback> network_stream(std::shared_ptr<StreamQueue> stream)
+{
+    return std::make_unique<Connection>(std::move(stream));
+}
 } // namespace gua::test_detail

@@ -303,7 +303,7 @@ await game.getByRole("button", { name: "Start Game" }).click()
 await expect(game.getById("loading")).toBeVisible()
 ```
 
-現在の実装では、安定境界となるC ABIの上にC++とC#のAPIを提供し、InspectorとMCPをプロトコルの利用者として接続しています。Godot 4.7とUnity 6向けのアダプターとサンプルも含まれます。
+現在の実装では、安定境界となるC ABIの上にC++、C#、RustのAPIを提供し、InspectorとMCPをプロトコルの利用者として接続しています。Godot 4.7とUnity 6向けのアダプターとサンプルも含まれます。
 
 ```cpp
 gua::testing::get_by_role(ctx, "button", "Start Game").click();
@@ -361,6 +361,14 @@ C++20 では対象の `gua-testing-<rid>-v<version>.zip` を展開し、
 操作後は host completion と実際の状態をそれぞれ確認します。ゲーム側での要求処理も必要です。
 [導入と互換性](docs/testing-abi.ja.md)、[C ABI の契約](protocol/specs/testing-abi-v1.md)、
 [独立した C++ サンプル](tests/testing-consumer/consumer.cpp)を参照してください。
+
+## Rust でゲームとテストを作る
+
+開発用の `gua-rust-<rid>-v<version>.zip` を展開し、Cargo のパス依存で
+`gua-sdk` を導入します。[導入手順](bindings/rust/README.md)と
+[C# との機能対応表・検証記録](docs/rust-sdk.ja.md)を参照してください。
+[ゲーム](bindings/rust/examples/game.rs)と[テスト](bindings/rust/examples/test.rs)
+を別プロセスで動かすと、操作の完了通知と UI・World の変化をそれぞれ確認できます。
 
 ## .NETテスト
 

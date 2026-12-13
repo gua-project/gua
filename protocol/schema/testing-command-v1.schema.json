@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["op"],
   "properties": {
-    "op": { "enum": ["tree", "world", "diagnostics", "screenshot", "resolve", "hidden", "actionable", "act"] },
+    "op": { "enum": ["tree", "world", "diagnostics", "screenshot", "query", "resolve", "hidden", "actionable", "act", "game_input", "release_inputs"] },
     "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 1000 },
     "pollMs": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 10 },
     "selector": { "$ref": "selector.schema.json" },
@@ -24,18 +24,48 @@
       }
     },
     "currentFocus": { "type": "boolean" },
+    "guard": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sourceId", "sessionEpoch", "revision", "profile"],
+      "properties": {
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionEpoch": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "profile": { "enum": [0, 1] }
+      }
+    },
+    "allowGameInput": { "const": true },
+    "allowRawInput": { "type": "boolean" },
+    "operation": { "enum": ["press_game_input_action", "set_game_input_action", "release_game_input_action",
+      "key_down", "key_up", "press_physical_key", "pointer_move", "pointer_button_down", "pointer_button_up",
+      "pointer_wheel", "gamepad_button_down", "gamepad_button_up", "set_gamepad_axis", "reset_gamepad", "text_input"] },
     "action": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"] },
     "arguments": { "type": "object" }
   },
   "allOf": [
     {
-      "if": { "properties": { "op": { "enum": ["tree", "world", "diagnostics", "screenshot"] } } },
+      "if": { "properties": { "op": { "enum": ["tree", "world", "diagnostics", "screenshot", "game_input", "release_inputs"] } } },
       "then": { "properties": { "selector": false, "filter": false } },
       "else": {
         "if": { "required": ["currentFocus"], "properties": { "currentFocus": { "const": true } } },
         "then": { "properties": { "selector": false, "action": { "const": "press_key" }, "filter": { "maxProperties": 0 } } },
         "else": { "required": ["selector"] }
       }
+    },
+    {
+      "if": { "required": ["guard"] },
+      "then": { "properties": { "op": { "enum": ["act", "game_input"] }, "operation": { "not": { "const": "reset_gamepad" } } } },
+      "else": { "properties": { "arguments": { "properties": { "modifiers": { "maximum": 15 } } } } }
+    },
+    {
+      "if": { "properties": { "op": { "const": "game_input" } } },
+      "then": {
+        "required": ["allowGameInput", "operation", "arguments"],
+        "if": { "properties": { "operation": { "enum": ["press_game_input_action", "set_game_input_action", "release_game_input_action"] } } },
+        "then": { "properties": { "arguments": { "required": ["actionId"] } } },
+        "else": { "required": ["allowRawInput"], "properties": { "allowRawInput": { "const": true } } }
+      },
+      "else": { "properties": { "allowGameInput": false, "allowRawInput": false, "operation": false } }
     },
     {
       "if": { "properties": { "op": { "const": "hidden" } } },
@@ -74,11 +104,15 @@
           { "required": ["arguments"], "properties": {
             "action": { "const": "press_key" },
             "arguments": { "required": ["key"], "additionalProperties": false,
-              "properties": { "key": { "type": "string", "minLength": 1 }, "modifiers": { "type": "integer", "minimum": 0, "maximum": 15 } } }
+              "properties": { "key": { "type": "string", "minLength": 1 }, "modifiers": { "type": "integer", "minimum": 0, "maximum": 4294967295 } } }
           } }
         ]
       },
-      "else": { "properties": { "arguments": false, "currentFocus": false } }
+      "else": {
+        "properties": { "currentFocus": false },
+        "if": { "properties": { "op": { "const": "game_input" } } },
+        "else": { "properties": { "arguments": false } }
+      }
     }
   ]
 }

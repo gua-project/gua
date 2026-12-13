@@ -332,18 +332,45 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pwsh -NoProfile -File scripts/verify-observe-imports.ps1 -AssemblyPath build/observe-static-link/Gua.Core.dll -ExpectedLibrary __Internal
 
+      - uses: ./.github/actions/setup-rust-sdk
+
       - name: Stage native package assets
         shell: pwsh
         run: |
           scripts/stage-remote-build.ps1 -BuildDirectory build/portable -OutputDirectory "artifacts/native/${{ matrix.rid }}" -Flavor development -Remote on
 
           scripts/stage-testing-sdk.ps1 -BuildDirectory build/portable -NativeDirectory "artifacts/native/${{ matrix.rid }}" -Rid '${{ matrix.rid }}' -ArchivePath 'artifacts/gua-testing-${{ matrix.rid }}-v0.0.0-ci.zip'
+          scripts/stage-rust-sdk.ps1 -BuildDirectory build/portable -NativeDirectory "artifacts/native/${{ matrix.rid }}" -ArchivePath 'artifacts/gua-rust-${{ matrix.rid }}-v0.0.0-ci.zip'
+
+      - name: Check Rust APIs and shared contract fixtures
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath 'artifacts/gua-rust-${{ matrix.rid }}-v0.0.0-ci.zip' -DestinationPath build/rust-sdk
+          $env:GUA_RUST_SDK = (Resolve-Path build/rust-sdk).Path
+          foreach ($manifest in 'bindings/rust/Cargo.toml','bindings/rust/codegen/Cargo.toml','tests/rust-consumer/Cargo.toml') {
+            cargo fmt --manifest-path $manifest --check
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            cargo clippy --locked --manifest-path $manifest --all-features --all-targets -- -D warnings
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          cargo test --locked --manifest-path bindings/rust/Cargo.toml --all-features --all-targets
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --manifest-path bindings/rust/Cargo.toml --example game
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $native = Join-Path $env:GUA_RUST_SDK 'native'
+          if ($IsWindows) { $env:PATH = "$native;$env:PATH" }
+          if ($IsLinux) { $env:LD_LIBRARY_PATH = $native }
+          if ($IsMacOS) { $env:DYLD_LIBRARY_PATH = $native }
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          python -B tests/rust-consumer/mcp.py "bindings/rust/target/debug/examples/game$suffix" packages/mcp/dist/cli.js
 
       - name: Upload desktop Testing SDK
         uses: actions/upload-artifact@v4
         with:
           name: gua-testing-sdk-${{ matrix.rid }}
-          path: artifacts/gua-testing-${{ matrix.rid }}-v0.0.0-ci.zip
+          path: |
+            artifacts/gua-testing-${{ matrix.rid }}-v0.0.0-ci.zip
+            artifacts/gua-rust-${{ matrix.rid }}-v0.0.0-ci.zip
           if-no-files-found: error
 
       - name: Upload native package assets
@@ -460,9 +487,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Exercise CMake and NuGet consumers outside the checkout
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Exercise CMake, Cargo and NuGet consumers outside the checkout
         shell: pwsh
-        run: scripts/test-testing-sdk.ps1 -ArchiveDirectory artifacts/sdk-archive -PackageDirectory artifacts/packages -Version '0.0.0-ci' -Rid '${{ matrix.rid }}'
+        run: scripts/test-testing-sdk.ps1 -ArchiveDirectory artifacts/sdk-archive -PackageDirectory artifacts/packages -Version '0.0.0-ci' -Rid '${{ matrix.rid }}' -IncludeRust
 
       - name: Restore package-only smoke
         run: dotnet restore bindings/dotnet/tests/Gua.PackageSmoke/Gua.PackageSmoke.csproj -p:GuaPackageVersion=0.0.0-ci --source "${{ github.workspace }}/artifacts/packages"

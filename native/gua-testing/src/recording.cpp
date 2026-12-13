@@ -3,7 +3,6 @@
 #include "../../gua-core/src/input_value_schema.hpp"
 
 namespace gua::test_detail {
-namespace {
 bool nonblank(std::string_view value)
 {
     require(value.find('\0') == value.npos, "embedded_nul");
@@ -23,6 +22,7 @@ bool nonblank(std::string_view value)
     return false;
 }
 
+namespace {
 std::string required_text(const Json& value, const char* key)
 {
     auto s = field(value, key, Json::string).text;
@@ -96,7 +96,7 @@ void validate_input_value(const Json& value, bool text_only)
         "invalid_input_value");
 }
 
-Input input_for(const Json& step)
+Input input_for(const Json& step, bool live)
 {
     allow(step, {"action", "relativeMilliseconds", "preRevision", "postRevision", "requestId", "eventId",
         "sensitive", "waitCondition", "secretKey", "operation", "arguments"});
@@ -108,7 +108,7 @@ Input input_for(const Json& step)
     if (find(args, "sensitive")) require(flag(args, "sensitive") == sensitive, "inconsistent_sensitivity");
     if (find(args, "confirmed")) (void)flag(args, "confirmed");
     if (sensitive) require((op == "set_game_input_action" || op == "text_input") &&
-        !find(args, "value") && !find(args, "text"), "invalid_secret_action");
+        (live || (!find(args, "value") && !find(args, "text"))), "invalid_secret_action");
     Input input{};
     if (op == "press_game_input_action" || op == "release_game_input_action" || op == "set_game_input_action") {
         input = {GUA_GAME_INPUT_SEMANTIC, GUA_GAME_INPUT_PRESS, required_text(args, "actionId")};
@@ -116,7 +116,7 @@ Input input_for(const Json& step)
         if (op == "set_game_input_action") {
             allow(args, {"actionId", "value", "leaseMs", "sensitive", "confirmed"});
             require(sensitive || find(args, "value"), "missing_value");
-            if (!sensitive) validate_input_value(args.at("value"), false);
+            if (!sensitive || live) validate_input_value(args.at("value"), false);
             input.operation = GUA_GAME_INPUT_SET;
         } else if (op == "press_game_input_action") {
             allow(args, {"actionId", "confirmed"});
@@ -162,8 +162,11 @@ Input input_for(const Json& step)
         allow(args, {"gamepadIndex"});
         input = {GUA_GAME_INPUT_GAMEPAD, GUA_GAME_INPUT_RESET, "all"};
     } else if (op == "text_input") {
-        allow(args, {"text", "sensitive"});
-        if (!sensitive) validate_input_value(field(args, "text", Json::string), true);
+        if (live && find(args, "secretKey")) {
+            allow(args, {"text", "sensitive", "secretKey"});
+            required_text(args, "secretKey");
+        } else allow(args, {"text", "sensitive"});
+        if (!sensitive || live) validate_input_value(field(args, "text", Json::string), true);
         input = {GUA_GAME_INPUT_TEXT_INPUT, GUA_GAME_INPUT_SET, "text"};
     } else if (op == "release_all_game_inputs") {
         allow(args, {});
@@ -250,7 +253,8 @@ extern "C" gua_testing_result_t* gua_testing_record_step_v1(const gua_testing_re
             require(gua_value_detail::unicode(wait_condition));
             step.fields["waitCondition"] = str(wait_condition);
         }
-        validate_recording(obj({{"schemaVersion", num(1)}, {"steps", arr({step})}}));
+        int version = text(step, "action") == "game_input" ? 2 : 1;
+        validate_recording(obj({{"schemaVersion", num(version)}, {"steps", arr({step})}}));
         return ok(step);
     });
 }
