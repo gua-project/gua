@@ -98,41 +98,49 @@ C# の[公開 API](../bindings/dotnet/src)と[既存試験](../bindings/dotnet/t
 | GitBuild、CheckoutSources | `GitBuild::acquire`, `CheckoutSources::resolve` | `execution/local_git_provider` で固定 SHA と承認 ref の到達関係をローカル Git で検証。別ブランチでは build を実行せず、作業用 checkout の削除後も対象ソースを解決 |
 | ExecutionHost、ExecutionContext、IDeviceProvider、IDeviceSession、DeviceReservation | `ExecutionHost::run`, `DeviceSession`, `DeviceReservation`, `Deadline` | `execution/verify_again` と `runtime_registry` で清掃失敗時のロック保持と予約先不一致の拒否。`consumer/execution_probe` で二重予約を拒否 |
 | StartMode、LocalProcessDevice、ILocalProcessSession、ILaunchedProcessSession | `StartMode::Launch/Attach`, `LocalProcess` | `consumer/--launch` で検証した実ファイルから起動。既存 PID への attach 解放後も操作可能。所有プロセスは終了し、元の PID への再接続を拒否 |
-| RuntimeDevice、IRuntimeSession、RuntimeConnection、DeviceRegistry、IRuntimeKeyStore | `StartMode::AttachRuntime`, `RuntimeDevice::connect`, `RuntimeSession`, `DeviceRegistry`, 鍵取得関数 | `execution/runtime_registry` で認証とビルド標識を確認後に記録。誤標識ではファイルを作らず、保存データに鍵を含めない。未承認の平文接続を拒否 |
+| RuntimeDevice、IRuntimeSession、RuntimeConnection、DeviceRegistry、IRuntimeKeyStore | `StartMode::AttachRuntime`, `RuntimeDevice::connect`, `RuntimeSession`, `DeviceRegistry`, 鍵取得関数 | `execution/runtime_registry` で認証とビルド標識を確認後に記録。誤標識ではファイルを作らず、保存データに鍵を含めない。未承認の平文接続を拒否。`registration_lock_ends_even_when_another_handle_survives` で処理中の競合を拒否し、複製ハンドルが残っても登録の終了直後に再取得できることを確認 |
 | IosDevice、MacRuntimeKeyStore | `IosDevice::open`、`MacRuntimeKeyStore::read` | [apple/tests.rs](../bindings/rust/src/testing/execution/device/apple/tests.rs) は Xcode の応答と鍵取得を代用。起動後の待ち受けと認証は実通信で検査。鍵取得は 1 回。取消後は所有 PID だけを終了し、PID が不明なら予約を保持。実機・実 Keychain は未検証 |
 
 ## 検証記録
 
 固定した基準は比較用であり、変更後の実行結果とは区別する。
-実装コミット [`2e92181`](https://github.com/gua-project/gua/commit/2e9218144cdf913bbd4d3de2b7552ddaf5b6dc65)
+実装コミット [`4b250ce`](https://github.com/gua-project/gua/commit/4b250ce86e94d1ae321da376224770cf2c18902f)
 を Windows 11 x64、MSVC 19.51、Rust 1.96.0、.NET SDK 10.0.401 で再ビルドした。
 開発用 Release、remote 有効、PNG 有効、版 `0.0.0-ci`。ローカルログは `build/` 以下で、
 配布物やリポジトリには含めない。
 
 | 検証 | 結果 | 再現手順または記録 |
 | --- | --- | --- |
-| C ABI・実通信 | 30/30 | `ctest --test-dir build/rust-ci -C Release --no-tests=error --output-on-failure`、`ctest-23.log` |
-| Rust | 45/45 | 展開先を `GUA_RUST_SDK` に指定して `cargo test --locked --manifest-path bindings/rust/Cargo.toml --all-features --all-targets`、`rust-23.log` |
+| C ABI・実通信 | 30/30 | `ctest --test-dir build/rust-ci -C Release --no-tests=error --output-on-failure`、`ctest-25.log` |
+| Rust | 46/46 | 展開先を `GUA_RUST_SDK` に指定して `cargo test --locked --manifest-path bindings/rust/Cargo.toml --all-features --all-targets`、`rust-25.log` |
 | Cargo 構成別 | 既定 8/8、`testing` のみ 33/33 | `cargo test --locked` と `--features testing`、`test-default.log`、`test-testing.log`。各 feature 単独と全機能で `cargo clippy --all-targets -- -D warnings`、全機能で `cargo doc --no-deps` の警告なし。件数は構成間で重複 |
-| .NET | Gua.Visual.Tests 384/384 | `dotnet test` を Release で実行。`csharp-23.log` |
+| .NET | Gua.Visual.Tests 384/384 | `dotnet test` を Release で実行。`csharp-25.log` |
 | 既存ゲーム | Godot 4.7 GDScript の実プロセスで要求 1 が完了し start が消えて loading 1 件になった | `examples/godot-gdscript` の作業用コピーで `GUA_BRIDGE_PORT` を指定し `rust-consumer --godot <port>` を実行。`godot-rust-probe.log`。ゲーム側は基準ツリーのアダプター。初回 import は終了時に Windows 例外 0xC0000005、再 import とゲーム本体は正常終了 |
 | Unity 6 | Windows x64 Mono Player（6000.5.3f1、get_version で Core／Unity ともに 0.15.0）で Start、Back、End、Cancel が順に ID 1〜4 で完了。ロード中の Back は無効、終了後に有効 | [Gua UI Lab for Unity](https://github.com/link1345/gua-sample-unity) の既存ビルドを `-batchmode -nographics` と `GUA_BRIDGE_PORT` で起動し、[rust-consumer --unity](../tests/rust-consumer/src/unity_probe.rs) にポートを渡す。`unity-rust-probe.log` と `rust-unity-game.log`。サンプルの現在のパッケージ表示は 1.0.4。ビルド元コミットは未確定 |
-| .NET の追加試験 | Snapshots 32/32。Selector 通常構成 482 成功、1 スキップ。スキップした 1 件は TLS 構成で別途成功 | `snapshot-23.log`、`selector-23.log`、`tls-selector.log`。`GUA_ENABLE_BRIDGE_TLS=ON` と localhost 用 PEM で `VerifiedWssRequiresTrustedIssuerAndMatchingHost` を実行 |
-| Rust の TLS 待ち受け | 通常版は TLS の要求を拒否。TLS 対応版は不一致の名前を拒否し localhost で認証後に画面を取得 | `tests/rust-consumer/network.ps1 -NativeTls enabled`、`real-tls.log`。`gua-ws-native-tls` も 1/1（`tls-ctest-23.log`）。OpenSSL 3.6.3、テスト専用 CA |
-| Cargo の独立導入 | win-x64 合格 | `scripts/test-rust-sdk.ps1`、`sdk23-external.log`。展開した SDK 内の単体試験 5/5、4 個のゲーム起動、認証・TLS クライアント 16 例、17 種の別プロセス試験、双方向交換、3 種の改変検出を実行。ローカルの C# はプロジェクト参照と同一ネイティブ資産を使用。NuGet のみの検証は CI で分ける |
-| Inspector | ブラウザーの UI Tree は Start 1 件から Ready 1 件に変化。World は arena の hero 1 件、記録は 1 ステップ | `gua-value-tools` と `@gua/inspector` を順にビルドして配信。上記ゲームに Connect → Start recording → Click → Stop。`sdk23-inspector-host.log` で COMPLETED 1。Tauri 版は未検証 |
-| MCP | ホストと CLI で ID 1 が一致 | `tests/rust-consumer/mcp.py`、`sdk23-mcp.log` |
+| .NET の追加試験 | Snapshots 32/32。Selector 通常構成 482 成功、1 スキップ。スキップした 1 件は TLS 構成で別途成功 | `snapshot-25.log`、`selector-25.log`、`tls-selector.log`。`GUA_ENABLE_BRIDGE_TLS=ON` と localhost 用 PEM で `VerifiedWssRequiresTrustedIssuerAndMatchingHost` を実行 |
+| Rust の TLS 待ち受け | 通常版は TLS の要求を拒否。TLS 対応版は不一致の名前を拒否し localhost で認証後に画面を取得 | `tests/rust-consumer/network.ps1 -NativeTls enabled`、`real-tls.log`。`gua-ws-native-tls` も 1/1（`tls-ctest-25.log`）。OpenSSL 3.6.3、テスト専用 CA |
+| Cargo の独立導入 | win-x64 合格 | `scripts/test-rust-sdk.ps1`、`sdk25-external.log`。展開した SDK 内の単体試験 6/6、4 個のゲーム起動、認証・TLS クライアント 16 例、17 種の別プロセス試験、双方向交換、3 種の改変検出を実行。ローカルの C# はプロジェクト参照と同一ネイティブ資産を使用。NuGet のみの検証は CI で分ける |
+| Inspector | ブラウザーの UI Tree は Start 1 件から Ready 1 件に変化。World は arena の hero 1 件、記録は 1 ステップ | `gua-value-tools` と `@gua/inspector` を順にビルドして配信。`2e92181` のゲームに Connect → Start recording → Click → Stop。`sdk23-inspector-host.log` で COMPLETED 1。Tauri 版は未検証 |
+| MCP | ホストと CLI で ID 1 が一致 | `tests/rust-consumer/mcp.py`、`sdk25-mcp.log` |
 
 `5e2eaf4` での修正前に、別接続が長押しを解除する例（`owner-prefx.log`）、
 ネイティブ側で不成立のフレームを成功と返す例（`frame-prefx.log`）、
 診断失敗を保存しない例（`capture-prefx.log`）と空の購読結果を受理する例（`peer-prefx.log`）で、
-該当するアサーションの失敗を確認した。修正後の同じ条件は `rust-23.log` と `sdk23-external.log` で成功した。
+該当するアサーションの失敗を確認した。修正後の同じ条件は `rust-25.log` と `sdk25-external.log` で成功した。
 
 さらに `0e94bc5` で空の名前、sequence が 1 から 4 に進んだ空の変更、gap 直後の不正な成功、
 入力受付時と異なる世代の成功を誤って受理することを確認した（`sdk21-before-tls-*.log`）。
 SDK の ZIP だけを使うと、外部の fixture がなく単体試験のコンパイルに失敗した（`sdk21-crate-test.log`）。
 `2e92181` では前者をすべて拒否し、展開後の `cargo test --release --locked --all-features --lib`
 も同じ導入試験内で完走した。
+
+[`be42397` の Apple Silicon ジョブ](https://github.com/gua-project/gua/actions/runs/49120290921/job/151099842152) と
+[Intel Mac ジョブ](https://github.com/gua-project/gua/actions/runs/49120290921/job/151099842127) は、
+ビルドの不一致を拒否した直後の再登録で `profile locked` を返した。
+Windows で複製ハンドルが残った場合の試験を追加した。明示的な解錠を外した検証用コピーでは、
+ロックの再取得時に `-4` で失敗することを確認した（`registry-mutation.log`）。
+修正後は同時登録と登録済みのエラーを区別でき、実行管理の並列試験は 5 回連続で成功した。
+Mac の失敗時にハンドルが複製されたかどうかは未確定。
 
 ### 配布版の再現と未検証範囲
 
