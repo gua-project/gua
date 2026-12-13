@@ -21,6 +21,11 @@ int main()
     auto client = Client::local(context);
     auto locator = client.by_role("button", "Start");
     publish(context, true, true);
+    auto all = client.execute(R"({"op":"query","selector":{"role":{"value":"button"}}})");
+    assert(all.ok() && all.json().find(R"("id":"start\"one")") != std::string::npos &&
+        all.json().find(R"("id":"other")") != std::string::npos && all.json().find(R"("revision":1)") != std::string::npos);
+    auto none = client.execute(R"({"op":"query","selector":{"visible":false}})");
+    assert(none.ok() && none.json().find(R"("nodes":[])") != std::string::npos);
     auto ambiguous = locator.click();
     assert(ambiguous.status() == GUA_TESTING_AMBIGUOUS && !ambiguous.request_id());
     publish(context, false);

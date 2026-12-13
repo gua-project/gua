@@ -19,11 +19,14 @@ if(gua_build_testing)
         src/testing.cpp
         src/locator.cpp
         src/client.cpp
+        src/stream.cpp
         src/snapshot.cpp
         src/visual.cpp
         src/redaction.cpp
         src/trace.cpp
         src/recording.cpp
+        src/diagnostics.cpp
+        src/timed.cpp
         src/replay.cpp
     )
     option(GUA_TESTING_PNG "Include PNG decoding and diff encoding in the Testing SDK." OFF)

@@ -1,4 +1,5 @@
 #include "redaction.hpp"
+#include "recording.hpp"
 #include "trace_hash.hpp"
 #include "trace_sink.hpp"
 #include <ctime>
@@ -245,7 +246,10 @@ struct gua_testing_trace {
         }
         std::string path, content;
         if (auto* payload = find(command, "content")) {
-            content = dump(redaction.apply(*payload, flag(command, "sensitive")));
+            auto masked = redaction.apply(*payload, flag(command, "sensitive"));
+            if (!observation && text(command, "schema") == "gua.timed-segment-result.v1")
+                validate_timed_result(masked);
+            content = dump(masked);
             if (content.size() > attachment_limit) stop(observation ? "snapshot-limit" : "attachment-limit");
             path = (observation ? "snapshots/" : "attachments/") + trace_hash(content) + ".json";
         }

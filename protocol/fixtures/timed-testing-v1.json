@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "durationMilliseconds": 20,
+  "maxLatenessMilliseconds": 250,
+  "executionTimeoutMilliseconds": 1500,
+  "cleanupTimeoutMilliseconds": 800,
+  "inputs": [
+    { "offsetMilliseconds": 0, "kind": 2, "operation": 4, "target": "Space", "leaseMilliseconds": 5000 },
+    { "offsetMilliseconds": 0, "kind": 5, "operation": 2, "target": "", "sensitive": true, "secretKey": "phrase" },
+    { "offsetMilliseconds": 20, "kind": 2, "operation": 5, "target": "Space" }
+  ]
+}

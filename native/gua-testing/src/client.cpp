@@ -88,7 +88,7 @@ const char* verb(int action)
     return action_name(action);
 }
 
-void validate_arguments(const Json& arguments, int action)
+void validate_arguments(const Json& arguments, int action, bool guarded)
 {
     switch (action) {
     case GUA_ACTION_SET_VALUE:
@@ -111,7 +111,7 @@ void validate_arguments(const Json& arguments, int action)
         break;
     case GUA_ACTION_PRESS_KEY:
         allow(arguments, {"key", "modifiers"});
-        require(!text(arguments, "key").empty() && get<unsigned>(arguments, "modifiers") <= 15, "invalid_key");
+        require(!text(arguments, "key").empty() && (get<uint32_t>(arguments, "modifiers") <= 15 || guarded), "invalid_key");
         break;
     default: allow(arguments, {}); break;
     }
@@ -128,6 +128,7 @@ struct Operation {
     int action = 0, host_error = 0;
     std::string node, screen;
     bool sent = false, confirmed = false;
+    std::optional<DispatchGuard> guard;
 
     Operation(gua_testing_client& target, const Json& command, const gua_testing_cancel* token)
         : client(target), budget(command, token) {}
@@ -144,11 +145,13 @@ struct Operation {
         if (!current || (epoch && current != epoch)) throw Failure{GUA_TESTING_UNCONFIRMED, "stale_session"};
         epoch = current;
         revision = numeric<uint64_t>(tree.at("revision"));
+        if (guard && (epoch != guard->epoch || revision != guard->revision))
+            throw Failure{GUA_TESTING_REJECTED, "stale_guard", GUA_ACTION_ERROR_STALE_GUARD};
         frame = numeric<uint64_t>(tree.at("frameSequence"));
         screen = field(tree, "screen", Json::string).text;
     }
 
-    void resolve_one(const Json& selector, const Json& filter, bool hidden)
+    Json resolve_nodes(const Json& selector, const Json& filter, std::string_view op)
     {
         for (;;) {
             auto before = read(client, "get_ui_tree", budget);
@@ -158,13 +161,28 @@ struct Operation {
             observe(after);
             auto decision = resolve(before, query, after, filter);
             budget.check();
-            if (decision.status == GUA_TESTING_AMBIGUOUS)
+            if (op != "query" && decision.status == GUA_TESTING_AMBIGUOUS)
                 throw Failure{decision.status, "ambiguous_selector"};
             auto payload = parse(decision.json.c_str());
             const auto& ids = payload.at("ids").items;
             if (flag(payload, "stable")) {
-                node = ids.empty() ? "" : ids.front().text;
-                if (hidden ? !flag(payload, "visible") : decision.status == GUA_TESTING_OK) return;
+                node = ids.size() == 1 ? ids.front().text : "";
+                if (op == "query" || (op == "hidden" ? !flag(payload, "visible") : decision.status == GUA_TESTING_OK)) {
+                    if (op == "act") return {};
+                    auto result = summary();
+                    if (op == "query" || op == "resolve") {
+                        // Return this same completed frame. A fourth read could associate
+                        // a match with a different generation of the same node ID.
+                        std::map<std::string, const Json*> by_id;
+                        for (const auto& item : after.at("nodes").items)
+                            by_id.emplace(item.at("id").text, &item);
+                        auto selected = arr();
+                        for (const auto& id : ids) selected.items.push_back(*by_id.at(id.text));
+                        result.fields["nodes"] = std::move(selected);
+                    }
+                    budget.check();
+                    return result;
+                }
             }
             budget.delay(budget.interval);
         }
@@ -183,6 +201,7 @@ struct Operation {
             Json command = args;
             command.fields["type"] = str(verb(action));
             if (!focused) command.fields["nodeId"] = str(node);
+            if (guard) guard->apply(command);
             auto receipt = client.remote->request(std::move(command), budget);
             request = numeric<uint64_t>(receipt.at("requestId"));
         } else {
@@ -199,8 +218,11 @@ struct Operation {
 
     Json poll()
     {
-        if (client.remote)
-            return client.remote->request(obj({{"type", str("poll_events")}, {"requestId", num(request)}}), budget);
+        if (client.remote) {
+            auto command = obj({{"type", str(guard ? "poll_action" : "poll_events")}, {"requestId", num(request)}});
+            if (guard) guard->apply(command);
+            return client.remote->request(std::move(command), budget);
+        }
         gua_event_v3_t event{};
         event.struct_size = sizeof(event);
         event.base.struct_size = sizeof(event.base);
@@ -231,7 +253,8 @@ struct Operation {
                 const int code = gua_testing_completion_v1(request, action, focused ? nullptr : node.c_str(), epoch,
                     numeric<uint64_t>(event.at("requestId")), numeric<int>(event.at("action")), cstring(event, "nodeId"),
                     event_epoch, succeeded, error);
-                if (code == GUA_TESTING_UNCONFIRMED) throw Failure{code, "invalid_completion"};
+                if (code == GUA_TESTING_UNCONFIRMED || (guard && event_epoch != guard->epoch))
+                    throw Failure{GUA_TESTING_UNCONFIRMED, "invalid_completion"};
                 confirmed = true;
                 frame = event_frame;
                 revision = event_revision;
@@ -259,7 +282,7 @@ struct Operation {
 
     Result run(const Json& command)
     {
-        allow(command, {"op", "selector", "filter", "action", "arguments", "timeoutMs", "pollMs", "currentFocus"});
+        allow(command, {"op", "selector", "filter", "action", "arguments", "timeoutMs", "pollMs", "currentFocus", "guard"});
         const auto op = text(command, "op");
         if (op == "tree" || op == "world" || op == "diagnostics" || op == "screenshot") {
             allow(command, {"op", "timeoutMs", "pollMs"});
@@ -272,8 +295,8 @@ struct Operation {
         }
         const bool dispatch = op == "act";
         const bool focused = flag(command, "currentFocus");
-        require(dispatch || op == "resolve" || op == "actionable" || op == "hidden", "unknown_operation");
-        if (!dispatch) require(!find(command, "currentFocus") && !find(command, "arguments"), "invalid_query");
+        require(dispatch || op == "query" || op == "resolve" || op == "actionable" || op == "hidden", "unknown_operation");
+        if (!dispatch) require(!find(command, "currentFocus") && !find(command, "arguments") && !find(command, "guard"), "invalid_query");
         if (!dispatch && op != "actionable") require(!find(command, "action"), "invalid_query");
         Json filter = find(command, "filter") ? field(command, "filter", Json::object) : obj();
         require(!find(filter, "action"));
@@ -283,7 +306,10 @@ struct Operation {
             if (!focused) filter.fields["action"] = num(action);
         }
         const Json args = find(command, "arguments") ? field(command, "arguments", Json::object) : obj();
-        if (dispatch) validate_arguments(args, action);
+        if (dispatch) {
+            validate_arguments(args, action, find(command, "guard") != nullptr);
+            if (auto* expected = find(command, "guard")) guard = verify_guard(client, *expected, budget);
+        }
         if (focused) {
             require(dispatch && action == GUA_ACTION_PRESS_KEY && !find(command, "selector") &&
                 filter.fields.empty(), "invalid_focus");
@@ -291,9 +317,9 @@ struct Operation {
         } else {
             auto selector = compile_selector(field(command, "selector", Json::object));
             require(op != "hidden" || filter.fields.empty(), "invalid_hidden_filter");
-            resolve_one(selector, filter, op == "hidden");
-            if (!dispatch) return ok(summary());
-            resolve_one(selector, filter, false);
+            auto resolved = resolve_nodes(selector, filter, op);
+            if (!dispatch) return ok(resolved);
+            resolve_nodes(selector, filter, op);
         }
         const auto before = revision;
         enqueue(args, focused);
@@ -323,10 +349,34 @@ struct Operation {
         auto payload = summary();
         payload.fields["error"] = str(reason);
         payload.fields["sideEffectsUnknown"] = boolean(sent && !confirmed && code != GUA_TESTING_REJECTED);
+        if (guard && sent && !confirmed && (request || code != GUA_TESTING_REJECTED))
+            client.remote->close();
         return Result(code, dump(payload));
     }
 };
 } // namespace
+
+DispatchGuard verify_guard(gua_testing_client& client, const Json& expected, const Budget& budget)
+{
+    if (!client.remote) throw Failure{GUA_TESTING_UNSUPPORTED, "remote_client_required"};
+    allow(expected, {"sourceId", "sessionEpoch", "profile", "revision"});
+    const auto source = field(expected, "sourceId", Json::string).text;
+    DispatchGuard guard{numeric<uint64_t>(expected.at("sessionEpoch")),
+        numeric<uint64_t>(expected.at("revision")), numeric<unsigned>(expected.at("profile"))};
+    constexpr auto max_safe = 9007199254740991ULL;
+    require(!source.empty() && source.size() <= 128 && guard.epoch && guard.epoch <= max_safe &&
+        guard.revision <= max_safe && guard.profile <= 1, "invalid_guard");
+    const auto version = read(client, "get_version", budget);
+    const auto& capabilities = field(version, "capabilities", Json::array).items;
+    for (auto required : {"guarded_dispatch_v1", "observe_v1"})
+        if (std::none_of(capabilities.begin(), capabilities.end(), [&](auto& c) {
+            return of(c, Json::string).text == required;
+        })) throw Failure{GUA_TESTING_UNSUPPORTED, "guarded_dispatch_unavailable"};
+    const auto snapshot = read(client, "get_observe_snapshot", budget);
+    if (field(snapshot.at("document"), "sourceId", Json::string).text != source)
+        throw Failure{GUA_TESTING_REJECTED, "source_mismatch"};
+    return guard;
+}
 
 Result execute_one(gua_testing_client& client, const Json& command, const gua_testing_cancel* cancel, uint64_t& epoch)
 {
@@ -371,7 +421,60 @@ gua_testing_result_t* gua_testing_execute_v1(gua_testing_client_t* client, const
     return protect([&] {
         require(client != nullptr);
         uint64_t epoch = 0;
-        return execute_one(*client, parse(command_json), cancel, epoch);
+        auto command = parse(command_json);
+        if (text(command, "op") == "game_input" || text(command, "op") == "release_inputs")
+            return live_input(*client, command, Budget(command, cancel));
+        return execute_one(*client, command, cancel, epoch);
+    });
+}
+
+gua_testing_result_t* gua_testing_bridge_v1(gua_testing_client_t* client, const char* command_json,
+    const char* options_json, const gua_testing_cancel_t* cancel)
+{
+    return protect([&] {
+        require(client != nullptr);
+        if (!client->remote) return failure(GUA_TESTING_UNSUPPORTED, "remote_client_required");
+        const auto options = options_json ? parse(options_json) : obj();
+        allow(options, {"timeoutMs", "pollMs"});
+        Budget budget(options, cancel);
+        auto command = parse(command_json);
+        const auto type = field(command, "type", Json::string).text;
+        // The host still owns authorization and wire validation. In particular,
+        // this API cannot be used to bypass the shared dispatch/completion path.
+        static const std::set<std::string> allowed{
+            "get_version", "get_logs", "get_context_status", "reset_context", "capture_screenshot",
+            "query_world_objects", "semantic_lint", "get_observe_snapshot", "subscribe_observations",
+            "poll_observations", "unsubscribe_observations", "get_spatial_info", "query_spatial_batch",
+            "poll_spatial_batch", "cancel_spatial_batch", "get_clock", "clock_install", "clock_pause",
+            "clock_resume", "clock_run_for", "get_game_input_actions", "find_game_input_actions",
+            "get_game_input_actions_v2", "find_game_input_actions_v2", "get_game_input_state"};
+        require(!find(command, "id") && !find(command, "profile") && !find(command, "observationProfile"),
+            "reserved_field");
+        if (!allowed.contains(type)) return failure(GUA_TESTING_UNSUPPORTED, "unsupported_command");
+        auto& remote = *client->remote;
+        auto result = remote.request(std::move(command), budget);
+        budget.check();
+        if (type == "clock_run_for") {
+            const auto operation = numeric<uint64_t>(result.at("operationSequence"));
+            const auto epoch = numeric<uint64_t>(result.at("completionSessionEpoch"));
+            const auto frame = numeric<uint64_t>(result.at("completionAfterFrameSequence"));
+            require(operation && epoch, "invalid_clock_receipt");
+            auto status = result;
+            for (;;) {
+                auto context = remote.request(obj({{"type", str("get_context_status")}}), budget);
+                budget.check();
+                if (numeric<uint64_t>(context.at("sessionEpoch")) != epoch)
+                    return failure(GUA_TESTING_UNCONFIRMED, "stale_session");
+                auto completed = numeric<uint64_t>(status.at("completedOperationSequence"));
+                if (completed >= operation && numeric<uint64_t>(context.at("frameSequence")) > frame) {
+                    result.fields["completedOperationSequence"] = num(completed);
+                    break;
+                }
+                budget.delay(budget.interval);
+                status = remote.request(obj({{"type", str("get_clock")}}), budget);
+            }
+        }
+        return ok(result);
     });
 }
 }

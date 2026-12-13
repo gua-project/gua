@@ -144,11 +144,12 @@ struct InputSession {
     bool attempted = false;
     bool unconfirmed = false;
     bool released = false;
+    bool live = false;
 
     ~InputSession()
     {
         if (owner) gua_release_game_input_owner(client.context, owner);
-        if (client.remote && attempted && (!released || unconfirmed)) client.remote->close();
+        if (client.remote && attempted && ((!live && !released) || unconfirmed)) client.remote->close();
     }
 
     void check_session(const Budget& budget, bool cleanup)
@@ -188,15 +189,15 @@ struct InputSession {
     }
 
     Result send(const Json& step, const Json& secrets, const std::set<std::string>& confirmations,
-        const Budget& budget, bool cleanup)
+        const Budget& budget, bool cleanup, const DispatchGuard* guard = nullptr)
     {
-        auto input = input_for(step);
+        auto input = input_for(step, live);
         auto verb = text(step, "operation");
         auto args = step.at("arguments");
         args.fields.erase("confirmed");
         args.fields.erase("sensitive");
         bool sensitive = flag(step, "sensitive");
-        if (sensitive) args.fields[verb == "text_input" ? "text" : "value"] = resolve_secret(step, secrets);
+        if (sensitive && !live) args.fields[verb == "text_input" ? "text" : "value"] = resolve_secret(step, secrets);
         bool confirmed = input.kind == GUA_GAME_INPUT_SEMANTIC &&
             input.operation != GUA_GAME_INPUT_RELEASE && confirmations.contains(input.target);
         uint64_t receipt = 0;
@@ -214,6 +215,19 @@ struct InputSession {
             if (cleanup && observed && code == GUA_TESTING_OK) released = true;
             Result result(code, dump(payload));
             result.request_id = receipt;
+            if (observed && code == GUA_TESTING_OK) {
+                auto recorded = step;
+                auto& fields = recorded.fields.at("arguments").fields;
+                for (auto key : {"confirmed", "secretKey", "sensitive"}) fields.erase(key);
+                if (sensitive) {
+                    fields.erase("text");
+                    fields.erase("value");
+                }
+                // The input receipt has no associated UI revision.
+                recorded.fields["preRevision"] = recorded.fields["postRevision"] = num(0);
+                recorded.fields["requestId"] = num(receipt);
+                result.recording_step = dump(recorded);
+            }
             return result;
         };
         try {
@@ -224,6 +238,7 @@ struct InputSession {
             attempted = sent = true;
             if (client.remote) {
                 args.fields["type"] = str(verb);
+                if (guard) guard->apply(args);
                 if (sensitive) args.fields["sensitive"] = boolean(true);
                 if (confirmed) args.fields["confirmed"] = boolean(true);
                 auto result = client.remote->request(std::move(args), budget);
@@ -247,12 +262,15 @@ struct InputSession {
             phase = cleanup ? "cleanup-completion" : "input-completion";
             for (;;) {
                 check_session(budget, cleanup);
-                auto result = client.remote ? client.remote->request(obj({{"type", str("poll_game_input")},
-                    {"requestId", num(receipt)}}), budget) :
+                auto poll = obj({{"type", str("poll_game_input")}, {"requestId", num(receipt)}});
+                if (guard) guard->apply(poll);
+                auto result = client.remote ? client.remote->request(std::move(poll), budget) :
                     capture([&](char* dst, int size) {
                         return gua_copy_game_input_result_json(client.context, owner, receipt, dst, size);
                     }, budget);
                 budget.check();
+                if (guard && numeric<uint64_t>(result.at("sessionEpoch")) != guard->epoch)
+                    return finish(GUA_TESTING_UNCONFIRMED, "stale_session", false, 0);
                 if (field(result, "completed", Json::boolean).text == "true") {
                     auto id = numeric<uint64_t>(result.at("requestId"));
                     auto succeeded = field(result, "succeeded", Json::boolean).text == "true";
@@ -371,6 +389,39 @@ Result replay(gua_testing_client& client, const Json& recording, const Json& opt
     return result;
 }
 } // namespace
+
+Result live_input(gua_testing_client& client, const Json& command, const Budget& budget)
+{
+    if (!client.remote) return failure(GUA_TESTING_UNSUPPORTED, "remote_client_required");
+    uint64_t epoch = 0;
+    InputSession session{client, epoch};
+    if (text(command, "op") == "release_inputs") {
+        allow(command, {"op", "timeoutMs", "pollMs"});
+        auto release = obj({{"action", str("game_input")}, {"operation", str("release_all_game_inputs")},
+            {"arguments", obj()}, {"sensitive", boolean(false)}});
+        return session.send(release, obj(), {}, budget, true);
+    }
+    session.live = true;
+    allow(command, {"op", "operation", "arguments", "allowGameInput", "allowRawInput", "guard", "timeoutMs", "pollMs"});
+    (void)flag(command, "allowRawInput");
+    if (!flag(command, "allowGameInput")) return failure(GUA_TESTING_UNSUPPORTED, "game_input_not_enabled");
+    const auto& args = field(command, "arguments", Json::object);
+    auto step = obj({{"action", str("game_input")}, {"operation", field(command, "operation", Json::string)},
+        {"arguments", args}, {"sensitive", boolean(flag(args, "sensitive"))}});
+    auto input = input_for(step, true);
+    if (input.kind == GUA_GAME_INPUT_CLEANUP || (input.operation == GUA_GAME_INPUT_RESET && find(command, "guard")))
+        return failure(GUA_TESTING_UNSUPPORTED, "unsupported_operation");
+    if (input.kind != GUA_GAME_INPUT_SEMANTIC && !flag(command, "allowRawInput"))
+        return failure(GUA_TESTING_UNSUPPORTED, "raw_input_not_enabled");
+    std::set<std::string> confirmations;
+    if (flag(args, "confirmed")) confirmations.insert(input.target);
+    std::optional<DispatchGuard> guard;
+    if (auto* expected = find(command, "guard")) {
+        guard = verify_guard(client, *expected, budget);
+        epoch = guard->epoch;
+    }
+    return session.send(step, obj(), confirmations, budget, false, guard ? &*guard : nullptr);
+}
 } // namespace gua::test_detail
 
 extern "C" gua_testing_result_t* gua_testing_replay_v1(gua_testing_client_t* client, const char* recording_json,

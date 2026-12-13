@@ -96,6 +96,27 @@ It opens a single WebSocket to 127.0.0.1 on first use. A local-only build
 returns null for loopback. Use a new client after connection loss. Existing
 managed transports keep their own connection and authentication policies.
 
+For a binding with its own TCP/TLS stack, `gua_testing_stream_v1(&stream)`
+creates two independently owned handles on remote-enabled builds only.
+One I/O thread serves the stream, while the serialized client calls
+`gua_testing_authenticate_v1` with the HTTP authority and a separate
+64-character lowercase hex key before using the normal client APIs.
+The binding must connect directly to that endpoint and verify the certificate
+chain and server identity for WSS. Plain WS is for trusted isolated networks.
+The client drives a single WebSocket upgrade, sends the key as its first text
+message and requires the sole field `type: authenticated` in a text response
+of at most 256 bytes. Never follow redirects, reconnect or downgrade.
+
+`gua_testing_stream_take_v1` blocks until a positive byte count to write
+(copied into the caller buffer), a negative count indicating the maximum
+bytes to read, or zero for closed. Complete each nonzero transfer once with
+`gua_testing_stream_complete_v1`, the buffer and a positive actual count
+within that bound, or zero on EOF/error. No pointers are retained after
+either call. Destroying either endpoint wakes the other endpoint's ABI wait.
+The binding must interrupt blocking socket I/O when the client is closed
+(`gua_testing_stream_closed_v1`) or destroyed, and join its pump. Each
+handle must outlive its own calls. No callback crosses the ABI.
+
 `gua_testing_execute_v1` takes a command object as defined by the SDK's
 `schema/testing-command-v1.schema.json`. The monotonic `timeoutMs`
 (default 1000, nonnegative) covers resolution, dispatch and completion as one
@@ -105,10 +126,13 @@ The following operations use `op` to select the command.
 | op | Required fields | Successful output |
 | --- | --- | --- |
 | tree, world, diagnostics, screenshot | none | corresponding host JSON |
-| resolve | selector | one matching node |
+| query | selector | zero or more matching nodes in `nodes`, with the observed frame metadata |
+| resolve | selector | one matching node ID, plus the matching `nodes` array in SDKs with query support |
 | hidden | selector | absent or hidden |
 | actionable | selector, action | one visible, enabled node publishing the action |
 | act | selector, action, action-specific arguments | correlated successful completion |
+| game_input | operation, arguments, allowGameInput, explicit allowRawInput for Raw | correlated input completion owned by this connection |
+| release_inputs | none | correlated completion of this connection's release-all |
 
 Use a protocol selector object. Optional `filter` fields are boolean `focused`,
 `selected`, `checked`, a published action name `byAction`, string `value`
@@ -126,7 +150,46 @@ must agree on session epoch, revision and nodes. A changed frame with identical
 semantics is acceptable. An unstable read is pending. IDs must be unique.
 Return `stable` and `ids`, and on a stable read include `visible`, `enabled`
 and `actionPublished`. Multiple matches are ambiguous. The client resolves
-again immediately before dispatch.
+again immediately before dispatch. The additive `query` operation uses the same
+stability and filter decisions, accepts multiple matches, and returns the nodes
+from the same verified frame. A stable empty array is not a successful strict
+resolution. Older SDKs without this operation reject the command.
+
+The additive remote-only `game_input` operation uses the same verb names,
+argument shapes, completion and receipt checks as mixed Replay. Provide live
+arguments, including the actual authorized value and any boolean `sensitive`
+or `confirmed` flags, separately from stored recordings. The Testing client
+requires `allowGameInput:true` and also `allowRawInput:true` for physical
+keys, pointer, gamepad or text. Guarded calls support only the player verbs
+in [guarded dispatch](guarded-dispatch-v1.md). Unguarded sessions also
+support `reset_gamepad` with a gamepad index. Diagnostic results
+omit the arguments. A live hold survives a successful call. Use
+`release_inputs` to obtain confirmed cleanup. A lost connection requests
+host cleanup but cannot confirm it. Use a dedicated client per input owner.
+The host must continue to drain cleanup and advance leases in unscaled time.
+
+Remote `act` and `game_input` optionally accept a `guard` object with the
+observed `sourceId`, `sessionEpoch`, `profile` (0 Debug or 1 Player) and
+`revision` from the UI tree or semantic Action Map. With this option the
+client checks the capability and Observe identity on the pinned connection,
+then uses the guarded wire verbs and the original guard for every poll.
+Never downgrade to an unguarded operation. The host checks the authoritative
+profile and epoch and, where applicable, the revision. An uncertain guarded
+dispatch closes the connection. Guarded key modifiers use the full unsigned
+32-bit wire range. Recording v1 and ordinary act keep their 0–15 limit.
+
+The additive `gua_testing_bridge_v1` accepts an existing bridge command object
+on a remote client. Omit the transport ID and profile. Pass `timeoutMs` and
+`pollMs` separately in options. It uses the same connection, cancellation and
+budget as the client and retains no second copy of host state. It supports
+version, logs, context status/reset, on-demand screenshot, World query,
+semantic lint, Observe, Spatial, clock and input map/search/state commands
+from the [protocol](protocol.md). Other commands, including ordinary input
+and UI dispatch, are unsupported. The host still owns every permission.
+Results follow the wire command, including pending and unavailable responses.
+For `clock_run_for`, wait for the acknowledged operation sequence and a
+published frame past the receipt's boundary in the same epoch. A failed
+control call cannot prove absence of side effects. Never retry automatically.
 
 A successful enqueue is a receipt only. Never retry after dispatch. Poll the
 same host session for that nonzero request ID. Within a client connection,
@@ -275,7 +338,10 @@ must be at least its pre-revision. Sensitive values must use a `secretKey`
 without the literal. The result contains `schemaVersion` and `stepCount`.
 Result bytes hold the validated document as UTF-8 JSON.
 
-`gua_testing_record_step_v1` accepts a confirmed successful act result.
+`gua_testing_record_step_v1` accepts a confirmed successful act, game input
+or release-all result. Append game input only to a v2 document. Its
+preRevision and postRevision use 0 for unknown UI revision. Discard the
+live confirmation and require a secret reference for sensitive values.
 Supply its offset in milliseconds measured at dispatch, optional secret key
 and optional portable wait condition. Read the validated step from result
 JSON. C++ `Recording::append` accumulates such steps into a v1 document.
@@ -283,6 +349,24 @@ The existing typed .NET `GuaRecordingFile` retains its v1 format. Use
 `GuaNativeReplay.ReplayLoopbackAsync` for a dedicated connection with a v1
 or v2 document. Existing managed Replay retains host-specific execution and
 async integration.
+
+`gua_testing_import_diagnostics_v1` produces a validated UI v1 recording
+in the result bytes. Pair the first enqueued operation with the last observed
+event for its nonzero request ID. Include independent events with ID zero.
+Use relative elapsed milliseconds or, for legacy records, the sequence.
+The result JSON reports `stepCount`, `paired`, `unpaired` and
+`legacyTiming`. An imported history is not proof of successful execution.
+
+`gua_testing_timed_segment_v1(document, NULL)` checks and returns a
+[Timed Segment v1](timed-segment-v1.md) plan as result JSON. Pass a non-null
+conversion object to explicitly convert an input-only Recording v2. Supply
+the plan's four millisecond fields and optionally `semanticValueTypes`
+mapping action IDs to numeric value types. Never infer application times.
+The caller owns the host clock, guarded input pump, cancellation and
+cleanup. `gua_testing_timed_result_v1` validates a values-free result
+envelope, including timing, unique correlation and outcome consistency,
+and returns it as JSON. Trace enforces this after redaction for attachments
+with schema `gua.timed-segment-result.v1`.
 
 `gua_testing_replay_v1` accepts a client, the document, options and an
 independent JSON object mapping secret keys to strings. Validation, input

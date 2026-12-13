@@ -61,7 +61,7 @@ class TraceSink {
         if (batch.discard) {
             if (created_) {
                 // Only remove files the session itself created.
-                for (auto& path : written_) fs::remove(directory_ / path);
+                for (auto& path : written_) fs::remove((directory_ / path).make_preferred());
                 for (auto name : {"snapshots", "attachments", "events.jsonl", "manifest.json"})
                     fs::remove(directory_ / name);
                 fs::remove(directory_);
@@ -81,7 +81,10 @@ class TraceSink {
         std::set<std::string> keep;
         for (auto& entry : batch.entries) {
             if (!entry.blob_path.empty()) {
-                if (written_.insert(entry.blob_path).second) save(directory_ / entry.blob_path, entry.blob);
+                // Trace references always use '/'. Extended-length Windows
+                // paths require native separators even in the relative suffix.
+                if (written_.insert(entry.blob_path).second)
+                    save((directory_ / entry.blob_path).make_preferred(), entry.blob);
                 if (batch.replace) keep.insert(entry.blob_path);
             }
             lines += entry.line;
@@ -89,7 +92,7 @@ class TraceSink {
         if (batch.replace) {
             replace_file("events.jsonl", lines);
             for (auto& path : written_)
-                if (!keep.contains(path)) fs::remove(directory_ / path);
+                if (!keep.contains(path)) fs::remove((directory_ / path).make_preferred());
             written_ = std::move(keep);
         } else if (!lines.empty()) save(directory_ / "events.jsonl", lines, true);
         if (!batch.manifest.empty()) replace_file("manifest.json", batch.manifest);
