@@ -154,6 +154,76 @@ fn abandoned_or_cancelled_receipts_never_consume_another_result() -> Result<()> 
 }
 
 #[test]
+fn input_receipt_preserves_redaction_and_abandonment_disconnects_the_owner() -> Result<()> {
+    use gua_sdk::{Input, InputKind, Inputs, Operation};
+    let mut rt = Runtime::new()?;
+    let permissions = Inputs {
+        keyboard: true,
+        text: true,
+        ..Inputs::default()
+    };
+    rt.enable_inputs(permissions, || {})?;
+    rt.publish("live", &[])?;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port();
+    rt.start_bridge(port)?;
+    let client = Client::loopback(port)?;
+    let wait = Wait::new(Duration::from_secs(3));
+    let mut text = Input::new(InputKind::Text, Operation::Set, "");
+    text.value = json!("receipt-secret");
+    text.sensitive = true;
+    let mut receipt = client.enqueue_input(&text, permissions, None, &wait)?;
+    assert_eq!((receipt.request_id(), receipt.session_epoch()), (1, 1));
+    assert!(receipt.poll(&wait)?.is_none());
+    assert_eq!(
+        client.input_state(&wait).unwrap_err().operation,
+        "busy client"
+    );
+    let received = rt.consume_input()?.unwrap();
+    let owner = received.owner;
+    assert_eq!(received.id(), 1);
+    assert_eq!(received.value, json!("receipt-secret"));
+    received.succeed()?;
+    let completed = receipt.poll(&wait)?.unwrap();
+    assert_eq!(receipt.poll(&wait).unwrap_err().code, status::INVALID);
+    assert_eq!(completed.request_id(), 1);
+    assert_eq!(completed.details()["hostConfirmed"], true);
+    assert!(!completed.details().to_string().contains("receipt-secret"));
+    let mut recording = Recording::default();
+    recording.append(&completed, Duration::ZERO, Some("text-secret"), None)?;
+    assert_eq!(recording.document()["schemaVersion"], 2);
+    assert_eq!(recording.document()["steps"][0]["secretKey"], "text-secret");
+    assert!(!recording.document().to_string().contains("receipt-secret"));
+    let key = Input::new(InputKind::Keyboard, Operation::Down, "Space");
+    let hold = client.enqueue_input(&key, permissions, None, &wait)?;
+    assert_eq!(hold.request_id(), 2);
+    let pressed = rt.consume_input()?.unwrap();
+    assert_eq!(pressed.owner, owner);
+    pressed.succeed()?;
+    drop(hold);
+    let start = Instant::now();
+    let cleanup = loop {
+        if let Some(request) = rt.consume_input()? {
+            break request;
+        }
+        assert!(
+            start.elapsed() < wait.timeout,
+            "host did not receive cleanup"
+        );
+        thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(
+        (cleanup.owner, cleanup.operation),
+        (owner, Operation::ReleaseAll)
+    );
+    cleanup.succeed()?;
+    assert!(rt.consume_input()?.is_none());
+    assert_eq!(client.tree(&wait).unwrap_err().code, status::DISCONNECTED);
+    Ok(())
+}
+
+#[test]
 fn captures_a_new_frame_and_the_exact_host_png_over_loopback() -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use gua_sdk::Screenshot;

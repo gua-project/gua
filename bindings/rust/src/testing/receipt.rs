@@ -1,5 +1,6 @@
 use super::*;
-use crate::{Action, ActionEvent, Gesture};
+use crate::{Action, ActionEvent, Gesture, Input, Inputs};
+use std::sync::MutexGuard;
 
 struct Receipt(NonNull<gua_testing_ui_receipt_t>);
 impl Drop for Receipt {
@@ -145,32 +146,149 @@ impl UiReceipt<'_> {
                 )
             }
         })?;
-        let data = &result.details;
-        if result.request_id == self.id
-            && data["requestId"] == self.id
-            && data["sessionEpoch"] == self.epoch
-            && data["stage"] == "completion"
+        let outcome = completion(result, self.id, self.epoch, "completion", block)?;
+        self.finished = outcome.is_some();
+        Ok(outcome)
+    }
+}
+
+fn completion(
+    result: Report,
+    id: u64,
+    epoch: u64,
+    stage: &'static str,
+    block: bool,
+) -> Result<Option<Report>> {
+    let data = &result.details;
+    if result.request_id == id
+        && data["requestId"] == id
+        && data["sessionEpoch"] == epoch
+        && data["stage"] == stage
+    {
+        if !block
+            && data["pending"] == true
+            && data["hostConfirmed"] == false
+            && data.get("succeeded").is_none()
         {
-            if !block
-                && data["pending"] == true
-                && data["hostConfirmed"] == false
-                && data.get("succeeded").is_none()
-            {
-                self.finished = false;
-                return Ok(None);
-            }
-            if data["hostConfirmed"] == true
-                && data["succeeded"] == true
-                && data.get("pending").is_none()
-            {
-                return Ok(Some(result));
-            }
+            return Ok(None);
         }
-        Err(Error {
-            operation: "UI completion",
-            code: status::UNCONFIRMED,
-            request_id: self.id,
-            details: result.details,
+        if data["hostConfirmed"] == true
+            && data["succeeded"] == true
+            && data.get("pending").is_none()
+        {
+            return Ok(Some(result));
+        }
+    }
+    Err(Error {
+        operation: stage,
+        code: status::UNCONFIRMED,
+        request_id: id,
+        details: result.details,
+    })
+}
+
+struct InputSlot<'a> {
+    raw: NonNull<gua_testing_input_receipt_t>,
+    owner: MutexGuard<'a, Handle>,
+}
+impl Drop for InputSlot<'_> {
+    fn drop(&mut self) {
+        // Keep the connection exclusive until any pending input has been
+        // invalidated and the native receipt has stopped borrowing the client.
+        unsafe { gua_testing_input_receipt_destroy(self.raw.as_ptr()) };
+        self.owner.interrupt_if_closed();
+    }
+}
+
+/// A single live input on its owning connection. Dropping it while pending
+/// disconnects the session. A confirmed hold still needs explicit release.
+#[must_use = "an input receipt is not confirmation of execution"]
+pub struct InputReceipt<'a> {
+    slot: Option<InputSlot<'a>>,
+    id: u64,
+    epoch: u64,
+}
+impl Client {
+    /// Accept a live game input and reserve the client until the result is
+    /// known. For an unrelated worker use a separate connection.
+    pub fn enqueue_input(
+        &self,
+        input: &Input<'_>,
+        allowed: Inputs,
+        guard: Option<&DispatchGuard>,
+        wait: &Wait,
+    ) -> Result<InputReceipt<'_>> {
+        let command = cstr(
+            &wait
+                .apply(input_command(input, allowed, guard)?)?
+                .to_string(),
+        )?;
+        let owner = self
+            .0
+            .try_lock()
+            .map_err(|_| Error::new("busy client", status::REJECTED))?;
+        let mut raw = ptr::null_mut();
+        let result = Report::take("enqueue input", unsafe {
+            gua_testing_input_begin_v1(owner.raw.as_ptr(), command.as_ptr(), wait.token(), &mut raw)
+        });
+        owner.interrupt_if_closed();
+        let slot = NonNull::new(raw).map(|raw| InputSlot { raw, owner });
+        let report = result?;
+        let epoch = report.details["sessionEpoch"].as_u64().unwrap_or(0);
+        if slot.is_none()
+            || epoch == 0
+            || report.request_id == 0
+            || report.details["requestId"] != report.request_id
+            || report.details["stage"] != "input-enqueue"
+            || report.details["pending"] != true
+            || report.details["hostConfirmed"] != false
+        {
+            return Err(Error {
+                operation: "input receipt",
+                code: status::UNCONFIRMED,
+                request_id: report.request_id,
+                details: report.details,
+            });
+        }
+        Ok(InputReceipt {
+            slot,
+            id: report.request_id,
+            epoch,
         })
+    }
+}
+impl InputReceipt<'_> {
+    pub fn request_id(&self) -> u64 {
+        self.id
+    }
+    pub fn session_epoch(&self) -> u64 {
+        self.epoch
+    }
+    pub fn poll(&mut self, wait: &Wait) -> Result<Option<Report>> {
+        self.read(wait, false)
+    }
+    pub fn wait(mut self, wait: &Wait) -> Result<Report> {
+        self.read(wait, true)?
+            .ok_or(Error::new("input completion", status::UNCONFIRMED))
+    }
+    fn read(&mut self, wait: &Wait, block: bool) -> Result<Option<Report>> {
+        let options = cstr(&wait.options()?.to_string())?;
+        let slot = self
+            .slot
+            .take()
+            .ok_or(Error::invalid("finished input receipt"))?;
+        let result = Report::take("poll input", unsafe {
+            gua_testing_input_poll_v1(
+                slot.raw.as_ptr(),
+                i32::from(block),
+                options.as_ptr(),
+                wait.token(),
+            )
+        })?;
+        let outcome = completion(result, self.id, self.epoch, "input-completion", block)?;
+        if outcome.is_none() {
+            self.slot = Some(slot);
+        }
+        Ok(outcome)
     }
 }

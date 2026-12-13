@@ -84,7 +84,8 @@ struct DispatchGuard {
     }
 };
 DispatchGuard verify_guard(gua_testing_client& client, const Json& guard, const Budget& budget);
-Result live_input(gua_testing_client& client, const Json& command, const Budget& budget);
+Result live_input(gua_testing_client& client, const Json& command, const Budget& budget,
+    gua_testing_input_receipt_t* pending = nullptr);
 } // namespace gua::test_detail
 
 struct gua_testing_client {

@@ -526,7 +526,9 @@ fn probe(client: Client, wait: &Wait, other_port: Option<u16>) -> Result<()> {
     assert_eq!((denied.code, denied.request_id), (status::REJECTED, 0));
     assert_eq!(denied.details["error"], "confirmation_required");
     jump.confirmed = true;
-    let jump = client.send_input(&jump, permissions, Some(&input_guard), wait)?;
+    let accepted = client.enqueue_input(&jump, permissions, Some(&input_guard), wait)?;
+    assert_eq!((accepted.request_id(), accepted.session_epoch()), (1, 1));
+    let jump = accepted.wait(wait)?;
     assert_eq!(jump.request_id(), 1);
     assert_eq!(jump.details()["hostConfirmed"], true);
     let key = Input::new(InputKind::Keyboard, Operation::Down, "Space");

@@ -30,7 +30,7 @@ pub use locator::*;
 #[cfg(feature = "network")]
 pub use network::NetworkSecurity;
 pub use pending::*;
-pub use receipt::UiReceipt;
+pub use receipt::{InputReceipt, UiReceipt};
 pub use session::*;
 pub use timed::*;
 pub use trace::*;
@@ -247,6 +247,16 @@ struct Handle {
 // SAFETY: the native client has no thread affinity. A mutex prevents all
 // concurrent access and keeps the native handle alive through cancellation.
 unsafe impl Send for Handle {}
+impl Handle {
+    fn interrupt_if_closed(&self) {
+        #[cfg(feature = "network")]
+        if let Some(transport) = &self.transport
+            && unsafe { gua_testing_stream_closed_v1(self.raw.as_ptr()) } != 0
+        {
+            transport.interrupt();
+        }
+    }
+}
 impl Drop for Handle {
     fn drop(&mut self) {
         unsafe { gua_testing_client_destroy(self.raw.as_ptr()) }
@@ -295,12 +305,7 @@ impl Client {
             .try_lock()
             .map_err(|_| Error::new("busy client", status::REJECTED))?;
         let result = Report::take(op, f(owner.raw.as_ptr()));
-        #[cfg(feature = "network")]
-        if let Some(transport) = &owner.transport
-            && unsafe { gua_testing_stream_closed_v1(owner.raw.as_ptr()) } != 0
-        {
-            transport.interrupt();
-        }
+        owner.interrupt_if_closed();
         result
     }
     /// Use the Testing command schema. Supply timeout and poll interval in Wait.

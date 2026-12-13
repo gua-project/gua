@@ -99,6 +99,10 @@ screenshot request with the explicit `headless` result.
   Use `poll` for one attempt (`None` means pending) or `wait` for a bounded
   wait. Only confirmed success can be appended to a recording. Use
   `Client::next_event` only when you own the whole event queue.
+* `Client::enqueue_input` returns an exclusive `InputReceipt`. Pending
+  input keeps the client busy. Dropping a pending receipt disconnects
+  the owner and leaves cleanup unconfirmed. After a successful hold, use
+  `release_inputs` and inspect the host result before dropping the client.
 * A successful comparison call can report a mismatch. Check `require_match`
   or inspect `matched` and the diff. Baseline updates require explicit
   `BaselineMode::Update`. Keep screenshots and traces in a private artifact

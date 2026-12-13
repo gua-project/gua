@@ -169,6 +169,16 @@ same correlation, redaction and recording rules as synchronous execution.
 Destroying a receipt discards local state without consuming a result or
 cancelling an already accepted action.
 
+`gua_testing_input_begin_v1` applies the same opt-ins, confirmation and guard
+as live `game_input`. It returns an exclusive receipt at `input-enqueue`.
+Use `gua_testing_input_poll_v1` with the same one-poll or bounded-wait flag
+as UI. The stage is `input-completion` and a pending receipt always has
+`pending:true` and `hostConfirmed:false`. Keep the client alive and reserved
+until `gua_testing_input_receipt_destroy`. Abandoning a pending receipt
+disconnects the owner to trigger host cleanup. Disconnection does not
+confirm release. After a successful hold, explicitly call `release_inputs`
+on that connection and check the cleanup completion.
+
 `gua_testing_next_event_v1` explicitly consumes the next event, including
 observed host events with request ID zero, or returns JSON null when empty.
 It takes the same budget and returns an event with a masked sensitive value.
