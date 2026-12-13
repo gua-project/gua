@@ -6,8 +6,17 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
   release-visible-version:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: Release visible version metadata
     runs-on: windows-latest
     steps:
@@ -184,6 +193,8 @@ jobs:
           if-no-files-found: ignore
 
   godot-web-addon-contract:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: Godot Web Debug / Release
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -243,6 +254,8 @@ jobs:
           retention-days: 3
 
   portable-native:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: Native bridge / ${{ matrix.rid }}
     strategy:
       fail-fast: false
@@ -487,6 +500,8 @@ jobs:
           GUA_RUNTIME_NATIVE_DIR: ""
 
   cpp:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: C++ / CMake
     runs-on: ubuntu-latest
     steps:
@@ -502,6 +517,8 @@ jobs:
           ctest --test-dir build/cpp --output-on-failure
 
   csharp:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: C# / dotnet
     runs-on: ubuntu-latest
     steps:
@@ -529,9 +546,6 @@ jobs:
       - name: Restore
         run: |
           dotnet restore bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj
-          dotnet restore bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj
-          dotnet restore bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj
-          dotnet restore bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj
           dotnet restore bindings/dotnet/tests/Gua.Unity.Integration.Tests/Gua.Unity.Integration.Tests.csproj
           dotnet restore bindings/dotnet/tests/Gua.Visual.Tests/Gua.Visual.Tests.csproj
           dotnet restore bindings/dotnet/tests/Gua.Snapshots.Tests/Gua.Snapshots.Tests.csproj
@@ -582,6 +596,8 @@ jobs:
           GUA_RUNTIME_NATIVE_DIR: ${{ github.workspace }}/build/dotnet-native/native/gua-runtime
 
   typescript:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: TypeScript / tsc
     runs-on: ubuntu-latest
     steps:
@@ -604,8 +620,9 @@ jobs:
           bun run --filter gua-value-tools build
           bun run --filter @gua/inspector build
 
-      - name: Check
-        run: bun run check
+      # Value emits declarations and Inspector runs tsc during the builds above.
+      - name: Type-check remaining workspaces
+        run: bun run --filter '*' --filter '!@gua/inspector' --filter '!gua-value-tools' check
 
       - name: Test TypeScript packages
         run: |
