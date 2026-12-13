@@ -6,8 +6,18 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
   ios-development:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: iOS device builds and simulator policy checks
     runs-on: macos-15
     timeout-minutes: 30
@@ -42,6 +52,8 @@ jobs:
       - name: Verify static off, testing and player bundles
         run: bash scripts/test-ios-game-policy.sh "$IOS_TEST_DEVICE" build/ios-policy
   windows-variants:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: Remote variant / ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -262,6 +274,8 @@ jobs:
             build/native-game-policy-*/results.json
           if-no-files-found: error
   godot-linux-game:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     name: Linux game-owned Godot loader
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -304,6 +318,8 @@ jobs:
             artifacts/linux-game-provider/environment.json
           if-no-files-found: error
   godot-web-game:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -346,6 +362,8 @@ jobs:
             artifacts/godot-web-provider/*.log
           if-no-files-found: error
   web-variants:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -369,6 +387,8 @@ jobs:
           path: build/web-release/stage/unity-web
           if-no-files-found: error
   portable-distribution:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

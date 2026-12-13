@@ -1,0 +1,39 @@
+name: CI scope
+
+on:
+  workflow_call:
+    outputs:
+      docs_only:
+        value: ${{ jobs.scope.outputs.docs_only }}
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Compare the entire PR merge result to its base. Keep package READMEs,
+          # protocol specs and unknown paths in scope. Main builds supply artifacts.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet --no-renames "$BASE_SHA" HEAD -- . \
+               ':(exclude)README.md' ':(exclude)README.ja.md' \
+               ':(exclude)CONTRIBUTING.md' ':(exclude)AGENTS.md' \
+               ':(exclude,glob)docs/**/*.md' ':(exclude).codex/**' \
+               ':(exclude).github/FUNDING.yml'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
