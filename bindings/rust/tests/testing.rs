@@ -25,6 +25,135 @@ fn accept<'a>(host: &'a Context, kind: Action, node: &str) -> Result<ActionReque
 }
 
 #[test]
+fn accepted_receipts_wait_for_their_own_host_completion_and_epoch() -> Result<()> {
+    use gua_sdk::Profile;
+    let rt = Runtime::new()?;
+    rt.publish("two", &[Node::button("a", "A"), Node::button("b", "B")])?;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port();
+    rt.start_bridge(port)?;
+    let mut client = Client::loopback(port)?;
+    let wait = Wait::new(Duration::from_secs(3));
+    let a = Locator::id("a");
+    let b = Locator::id("b");
+    rt.emit_observed(Action::Click, "a", "", false)?;
+    rt.emit_observed(Action::SetValue, "b", "private-queue", true)?;
+    let mut first = a.enqueue(&client, Gesture::Click, &wait)?;
+    let second = b.enqueue(&client, Gesture::Click, &wait)?;
+    assert_eq!(
+        (
+            first.request_id(),
+            second.request_id(),
+            first.session_epoch()
+        ),
+        (1, 2, 1)
+    );
+    assert!(first.poll(&wait)?.is_none());
+    let pending = rt.consume(Action::Click, Some("a"))?.unwrap();
+    let next = rt.consume(Action::Click, Some("b"))?.unwrap();
+    assert_eq!((pending.id(), next.id()), (1, 2));
+    next.fail(-4)?;
+    assert!(first.poll(&wait)?.is_none());
+    let failed = second.wait(&wait).unwrap_err();
+    assert_eq!((failed.code, failed.request_id), (status::FAILED, 2));
+    assert_eq!(failed.details["hostConfirmed"], true);
+    assert_eq!(failed.details["succeeded"], false);
+    assert_eq!(failed.details["hostError"], -4);
+    pending.succeed("")?;
+    let completed = first.poll(&wait)?.unwrap();
+    assert_eq!(completed.request_id(), 1);
+    assert_eq!(completed.details()["hostConfirmed"], true);
+    let mut recording = Recording::default();
+    recording.append(&completed, Duration::ZERO, None, None)?;
+    assert_eq!(recording.document()["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(recording.document()["steps"][0]["target"]["id"], "a");
+    assert_eq!(first.poll(&wait).unwrap_err().code, status::INVALID);
+    drop(first);
+    let seen = client.next_event(&wait)?.unwrap();
+    assert_eq!(
+        (
+            seen.action,
+            seen.node.as_str(),
+            seen.request_id,
+            seen.session_epoch
+        ),
+        (Action::Click, "a", 0, 1)
+    );
+    let private = client.next_event(&wait)?.unwrap();
+    assert!(private.sensitive && private.value.is_empty());
+    assert!(!format!("{private:?}").contains("private-queue"));
+    assert!(client.next_event(&wait)?.is_none());
+    let guard = DispatchGuard::ui(&client.observe(&wait)?, Profile::Debug)?;
+    let mut guarded = b.enqueue_guarded(&client, Gesture::Click, &guard, &wait)?;
+    assert_eq!(guarded.request_id(), 3);
+    assert!(guarded.poll(&wait)?.is_none());
+    rt.consume(Action::Click, Some("b"))?.unwrap().succeed("")?;
+    assert_eq!(guarded.wait(&wait)?.request_id(), 3);
+    let mut stale = a.enqueue(&client, Gesture::Click, &wait)?;
+    rt.reset(Reset {
+        strict: false,
+        ..Reset::default()
+    })?;
+    let error = stale.poll(&wait).unwrap_err();
+    assert_eq!((error.request_id, error.code), (4, status::UNCONFIRMED));
+    assert_eq!(error.details["stage"], "completion");
+    assert_eq!(error.details["hostConfirmed"], false);
+    assert_eq!(error.details["sideEffectsUnknown"], true);
+    Ok(())
+}
+
+#[test]
+fn abandoned_or_cancelled_receipts_never_consume_another_result() -> Result<()> {
+    let host = TestHost::new()?;
+    host.frame("login", &[Node::new("login", "textbox", "Login")])?;
+    let wait = Wait::default();
+    let input = Locator::id("login");
+    let gesture = Gesture::SetValue {
+        value: "private-receipt",
+        sensitive: true,
+    };
+    let first = input.enqueue(&host.client, gesture, &wait)?;
+    let id = first.request_id();
+    drop(first);
+    let second = input.enqueue(&host.client, gesture, &wait)?;
+    let token = CancelToken::new()?;
+    token.cancel();
+    let error = second.wait(&wait.clone().cancelling(&token)).unwrap_err();
+    assert_eq!((error.code, error.request_id), (status::CANCELLED, 2));
+    assert_eq!(error.details["sideEffectsUnknown"], true);
+    assert!(!error.details.to_string().contains("private-receipt"));
+    let third = input.enqueue(&host.client, gesture, &wait)?;
+    for expected in [id, 2, 3] {
+        let op = host
+            .context
+            .consume(Action::SetValue, Some("login"))?
+            .unwrap();
+        assert_eq!(op.id(), expected);
+        op.succeed("private-receipt")?;
+    }
+    let completed = third.wait(&wait)?;
+    assert_eq!(completed.request_id(), 3);
+    assert_eq!(completed.details()["value"], "");
+    assert_eq!(completed.details()["sensitive"], true);
+    let mut recording = Recording::default();
+    recording.append(&completed, Duration::ZERO, Some("login-secret"), None)?;
+    assert_eq!(
+        recording.document()["steps"][0]["secretKey"],
+        "login-secret"
+    );
+    assert!(!recording.document().to_string().contains("private-receipt"));
+    for expected in [id, 2] {
+        assert_eq!(
+            host.context.poll(Some(expected))?.unwrap().request_id,
+            expected
+        );
+    }
+    assert!(host.context.poll(None)?.is_none());
+    Ok(())
+}
+
+#[test]
 fn captures_a_new_frame_and_the_exact_host_png_over_loopback() -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use gua_sdk::Screenshot;

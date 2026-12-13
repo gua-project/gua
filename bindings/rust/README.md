@@ -94,6 +94,11 @@ screenshot request with the explicit `headless` result.
   Use a worker for local actions while the host thread pumps completions.
   Dropping a pending operation cancels and joins it. It does not undo a
   host action. A custom `Client::background` closure must honor its `Wait`.
+* To drive the host between dispatch and completion, call `Locator::enqueue`
+  or `enqueue_guarded`. A `UiReceipt` provides the request ID and epoch.
+  Use `poll` for one attempt (`None` means pending) or `wait` for a bounded
+  wait. Only confirmed success can be appended to a recording. Use
+  `Client::next_event` only when you own the whole event queue.
 * A successful comparison call can report a mismatch. Check `require_match`
   or inspect `matched` and the diff. Baseline updates require explicit
   `BaselineMode::Update`. Keep screenshots and traces in a private artifact

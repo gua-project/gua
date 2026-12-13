@@ -155,6 +155,26 @@ stability and filter decisions, accepts multiple matches, and returns the nodes
 from the same verified frame. A stable empty array is not a successful strict
 resolution. Older SDKs without this operation reject the command.
 
+`gua_testing_ui_begin_v1` accepts the same `act` document and returns
+after enqueue. Status 0 here means acceptance only. The returned opaque
+receipt borrows its client until `gua_testing_ui_receipt_destroy`. It
+retains the specific request, guard and original session, without retaining
+the cancellation token or a sensitive value. Serialize calls on the client
+and all its receipts. `gua_testing_ui_poll_v1` takes a fresh `timeoutMs`,
+`pollMs` budget and cancellation token per call. Pass 0 to poll once or
+1 to wait for completion. Only a successful `pending:true` poll can be
+repeated. An acceptance or pending result has `hostConfirmed:false` and
+cannot be recorded as a completed action. The final response follows the
+same correlation, redaction and recording rules as synchronous execution.
+Destroying a receipt discards local state without consuming a result or
+cancelling an already accepted action.
+
+`gua_testing_next_event_v1` explicitly consumes the next event, including
+observed host events with request ID zero, or returns JSON null when empty.
+It takes the same budget and returns an event with a masked sensitive value.
+A queue reader needs exclusive access. Do not drain a queue while other
+clients or receipts are waiting for completions from it.
+
 The additive remote-only `game_input` operation uses the same verb names,
 argument shapes, completion and receipt checks as mixed Replay. Provide live
 arguments, including the actual authorized value and any boolean `sensitive`

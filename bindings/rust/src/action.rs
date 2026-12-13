@@ -23,7 +23,7 @@ impl Action {
             Self::PressKey => "press_key",
         }
     }
-    fn from_code(n: i32) -> Result<Self> {
+    pub(crate) fn from_code(n: i32) -> Result<Self> {
         match n {
             1 => Ok(Self::Click),
             2 => Ok(Self::Focus),

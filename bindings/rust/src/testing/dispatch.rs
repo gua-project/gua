@@ -59,6 +59,16 @@ impl DispatchGuard {
 }
 
 impl Locator {
+    pub fn enqueue_guarded<'a>(
+        &self,
+        client: &'a Client,
+        gesture: Gesture<'_>,
+        guard: &DispatchGuard,
+        wait: &Wait,
+    ) -> Result<UiReceipt<'a>> {
+        client.enqueue_ui(self.guarded_command(gesture, guard)?, wait)
+    }
+
     pub fn guarded(
         &self,
         client: &Client,
@@ -66,12 +76,16 @@ impl Locator {
         guard: &DispatchGuard,
         wait: &Wait,
     ) -> Result<Report> {
+        client.execute(self.guarded_command(gesture, guard)?, wait)
+    }
+
+    fn guarded_command(&self, gesture: Gesture<'_>, guard: &DispatchGuard) -> Result<Json> {
         if guard.action_map {
             return Err(Error::invalid("expected UI guard"));
         }
         let mut command = self.action_command(gesture);
         command["guard"] = guard.json();
-        client.execute(command, wait)
+        Ok(command)
     }
 }
 

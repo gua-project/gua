@@ -219,14 +219,17 @@ struct Operation {
     Json poll()
     {
         if (client.remote) {
-            auto command = obj({{"type", str(guard ? "poll_action" : "poll_events")}, {"requestId", num(request)}});
+            auto command = obj({{"type", str(guard ? "poll_action" : "poll_events")}});
+            if (request) command.fields["requestId"] = num(request);
             if (guard) guard->apply(command);
             return client.remote->request(std::move(command), budget);
         }
         gua_event_v3_t event{};
         event.struct_size = sizeof(event);
         event.base.struct_size = sizeof(event.base);
-        if (!gua_poll_event_v3_for_request(client.context, request, &event)) return {};
+        int found = request ? gua_poll_event_v3_for_request(client.context, request, &event)
+                            : gua_poll_event_v3(client.context, &event);
+        if (!found) return {};
         auto& e = event.base;
         require(e.status == GUA_ACTION_STATUS_SUCCEEDED || e.status == GUA_ACTION_STATUS_FAILED, "invalid_status");
         return obj({{"requestId", num(e.request_id)}, {"action", num(e.action)}, {"nodeId", str(e.node_id)},
@@ -235,7 +238,7 @@ struct Operation {
             {"frameSequence", num(event.frame_sequence)}, {"revision", num(event.revision)}});
     }
 
-    Result complete(bool focused, bool sensitive)
+    Result complete(bool focused, bool sensitive, bool single)
     {
         stage = "completion";
         for (;;) {
@@ -276,11 +279,26 @@ struct Operation {
                 if (!gua_get_context_status(client.context, &status) || status.session_epoch != epoch)
                     throw Failure{GUA_TESTING_UNCONFIRMED, "stale_session"};
             }
+            if (single) {
+                budget.check();
+                auto data = summary();
+                data.fields["pending"] = boolean(true);
+                return ok(data);
+            }
             budget.delay(budget.interval);
         }
     }
 
-    Result run(const Json& command)
+    Result finish(const Json& args, bool focused, bool single)
+    {
+        const auto before = revision;
+        auto result = complete(focused, flag(args, "sensitive"), single);
+        if (confirmed && result.status == GUA_TESTING_OK)
+            result.recording_step = dump(recorded_action(parse(result.json.c_str()), args, before, focused));
+        return result;
+    }
+
+    Result run(const Json& command, bool begin_only = false)
     {
         allow(command, {"op", "selector", "filter", "action", "arguments", "timeoutMs", "pollMs", "currentFocus", "guard"});
         const auto op = text(command, "op");
@@ -321,17 +339,18 @@ struct Operation {
             if (!dispatch) return ok(resolved);
             resolve_nodes(selector, filter, op);
         }
-        const auto before = revision;
         enqueue(args, focused);
-        auto result = complete(focused, flag(args, "sensitive"));
-        if (result.status == GUA_TESTING_OK)
-            result.recording_step = dump(recorded_action(parse(result.json.c_str()), args, before, focused));
-        return result;
+        return begin_only ? ok(summary()) : finish(args, focused, false);
     }
 
     Result execute(const Json& command)
     {
-        try { return run(command); }
+        return attempt([&] { return run(command); });
+    }
+
+    template<class F> Result attempt(F body)
+    {
+        try { return body(); }
         catch (const gua_value_detail::failure&) {
             return error(sent ? GUA_TESTING_UNCONFIRMED : GUA_TESTING_INVALID, "invalid_response");
         }
@@ -396,6 +415,35 @@ Json current_tree(gua_testing_client& client, const Budget& budget)
 
 using namespace gua::test_detail;
 
+struct gua_testing_ui_receipt {
+    Operation operation;
+    Json arguments;
+    const bool focused;
+    bool finished = false;
+
+    gua_testing_ui_receipt(gua_testing_client& client, const Json& command)
+        : operation(client, command, nullptr),
+          arguments(find(command, "arguments") ? field(command, "arguments", Json::object) : obj()),
+          focused(flag(command, "currentFocus"))
+    {
+        // The recorder needs only the sensitive marker after dispatch.
+        if (flag(arguments, "sensitive")) arguments = obj({{"sensitive", boolean(true)}});
+    }
+
+    template<class F> Result invoke(const gua_testing_cancel* token, F body)
+    {
+        // Never retain a borrowed cancellation token between calls.
+        operation.budget.cancel = token;
+        struct Reset {
+            Budget& budget;
+            ~Reset() { budget.cancel = nullptr; }
+        } reset{operation.budget};
+        auto result = operation.attempt(body);
+        result.request_id = operation.request;
+        return result;
+    }
+};
+
 extern "C" {
 gua_testing_client_t* gua_testing_local_v1(gua_context_t* context)
 {
@@ -414,6 +462,69 @@ gua_testing_client_t* gua_testing_loopback_v1(uint16_t port)
 #endif
 }
 void gua_testing_client_destroy(gua_testing_client_t* client) { delete client; }
+
+gua_testing_result_t* gua_testing_ui_begin_v1(gua_testing_client_t* client, const char* command_json,
+    const gua_testing_cancel_t* cancel, gua_testing_ui_receipt_t** receipt)
+{
+    if (receipt) *receipt = nullptr;
+    std::unique_ptr<gua_testing_ui_receipt> created;
+    auto* result = protect([&] {
+        require(client && receipt);
+        auto command = parse(command_json);
+        require(text(command, "op") == "act", "expected_ui_action");
+        created = std::make_unique<gua_testing_ui_receipt>(*client, command);
+        return created->invoke(cancel, [&] { return created->operation.run(command, true); });
+    });
+    if (result && result->status == GUA_TESTING_OK) *receipt = created.release();
+    return result;
+}
+
+gua_testing_result_t* gua_testing_ui_poll_v1(gua_testing_ui_receipt_t* receipt,
+    int wait_for_completion, const char* options_json, const gua_testing_cancel_t* cancel)
+{
+    return protect([&] {
+        require(receipt && !receipt->finished, "invalid_receipt");
+        receipt->finished = true;
+        require(wait_for_completion == 0 || wait_for_completion == 1);
+        auto options = options_json ? parse(options_json) : obj();
+        allow(options, {"timeoutMs", "pollMs"});
+        auto& op = receipt->operation;
+        op.budget = Budget(options, nullptr);
+        auto result = receipt->invoke(cancel, [&] {
+            return op.finish(receipt->arguments, receipt->focused, !wait_for_completion);
+        });
+        receipt->finished = result.status != GUA_TESTING_OK || op.confirmed;
+        return result;
+    });
+}
+
+void gua_testing_ui_receipt_destroy(gua_testing_ui_receipt_t* receipt) { delete receipt; }
+
+gua_testing_result_t* gua_testing_next_event_v1(gua_testing_client_t* client, const char* options_json,
+    const gua_testing_cancel_t* cancel)
+{
+    return protect([&] {
+        require(client != nullptr);
+        auto options = options_json ? parse(options_json) : obj();
+        allow(options, {"timeoutMs", "pollMs"});
+        Operation operation(*client, options, cancel);
+        operation.budget.check();
+        auto event = operation.poll();
+        operation.budget.check();
+        if (event.type == Json::null) return ok(event);
+        allow(event, {"requestId", "action", "nodeId", "succeeded", "error", "value", "sensitive",
+                      "sessionEpoch", "frameSequence", "revision"});
+        auto action = numeric<int>(event.at("action"));
+        const bool success = field(event, "succeeded", Json::boolean).text == "true";
+        require(action >= GUA_ACTION_CLICK && action <= GUA_ACTION_PRESS_KEY &&
+            success == (numeric<int>(event.at("error")) == 0), "invalid_event");
+        for (auto key : {"requestId", "sessionEpoch", "frameSequence", "revision"}) numeric<uint64_t>(event.at(key));
+        field(event, "nodeId", Json::string);
+        field(event, "value", Json::string);
+        if (field(event, "sensitive", Json::boolean).text == "true") event.fields["value"] = str("");
+        return ok(event);
+    });
+}
 
 gua_testing_result_t* gua_testing_execute_v1(gua_testing_client_t* client, const char* command_json,
     const gua_testing_cancel_t* cancel)

@@ -23,6 +23,7 @@ extern "C" {
 #define GUA_TESTING_ABI_V1 1u
 typedef struct gua_testing_result gua_testing_result_t;
 typedef struct gua_testing_client gua_testing_client_t;
+typedef struct gua_testing_ui_receipt gua_testing_ui_receipt_t;
 typedef struct gua_testing_cancel gua_testing_cancel_t;
 typedef struct gua_testing_trace gua_testing_trace_t;
 typedef struct gua_testing_stream gua_testing_stream_t;
@@ -92,6 +93,22 @@ GUA_TESTING_API int gua_testing_stream_closed_v1(const gua_testing_client_t* cli
 GUA_TESTING_API void gua_testing_client_destroy(gua_testing_client_t* client);
 GUA_TESTING_API gua_testing_result_t* gua_testing_execute_v1(
     gua_testing_client_t* client, const char* command_json, const gua_testing_cancel_t* cancel);
+/* Split an act command at acceptance. A receipt borrows its serialized client
+ * until destroyed. Begin and a pending poll are NOT completion results.
+ * wait_for_completion: 0 = poll once, 1 = wait within options_json budget.
+ * Only an OK pending:true result allows another poll. Destroy abandons the
+ * local receipt without sending a second command or rolling back host work. */
+GUA_TESTING_API gua_testing_result_t* gua_testing_ui_begin_v1(
+    gua_testing_client_t* client, const char* command_json, const gua_testing_cancel_t* cancel,
+    gua_testing_ui_receipt_t** receipt);
+GUA_TESTING_API gua_testing_result_t* gua_testing_ui_poll_v1(
+    gua_testing_ui_receipt_t* receipt, int wait_for_completion, const char* options_json,
+    const gua_testing_cancel_t* cancel);
+GUA_TESTING_API void gua_testing_ui_receipt_destroy(gua_testing_ui_receipt_t* receipt);
+/* Explicitly consume the next queue event, including observations with
+ * requestId 0. Do not mix a queue reader and outstanding receipt polling. */
+GUA_TESTING_API gua_testing_result_t* gua_testing_next_event_v1(
+    gua_testing_client_t* client, const char* options_json, const gua_testing_cancel_t* cancel);
 /* Additional connection-scoped observations and controls on the same remote
  * client. Never accepts ordinary UI or game input dispatch. The transport
  * assigns the wire id. See testing-abi-v1.md for supported commands. */

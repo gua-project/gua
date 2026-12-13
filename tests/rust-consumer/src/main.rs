@@ -210,12 +210,20 @@ fn main() -> Result<()> {
         }
         _ => panic!("unknown case"),
     };
-    let task = start.act_async(&client, Gesture::Click, &wait)?;
-    if mode == "cancel" {
-        thread::sleep(Duration::from_millis(350));
-        task.cancel();
-    }
-    let (code, id, details) = outcome(task.join());
+    let result = if matches!(mode, "wrong" | "missing" | "failure") {
+        let receipt = start.enqueue(&client, Gesture::Click, &wait)?;
+        assert_eq!(receipt.request_id(), if mode == "wrong" { 72 } else { 1 });
+        assert_eq!(receipt.session_epoch(), 1);
+        receipt.wait(&wait)
+    } else {
+        let task = start.act_async(&client, Gesture::Click, &wait)?;
+        if mode == "cancel" {
+            thread::sleep(Duration::from_millis(350));
+            task.cancel();
+        }
+        task.join()
+    };
+    let (code, id, details) = outcome(result);
     assert_eq!(code, expected, "{details}");
     assert_eq!(
         id,

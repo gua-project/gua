@@ -19,6 +19,7 @@ mod locator;
 #[cfg(feature = "network")]
 mod network;
 mod pending;
+mod receipt;
 mod session;
 mod timed;
 mod trace;
@@ -29,6 +30,7 @@ pub use locator::*;
 #[cfg(feature = "network")]
 pub use network::NetworkSecurity;
 pub use pending::*;
+pub use receipt::UiReceipt;
 pub use session::*;
 pub use timed::*;
 pub use trace::*;
