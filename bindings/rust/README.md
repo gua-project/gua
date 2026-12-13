@@ -102,6 +102,23 @@ screenshot request with the explicit `headless` result.
   `Recording::save` file for replay. Check the primary result, storage status
   and reader issues independently.
 
+## Observing an operation
+
+Use `Trace::watch_observations` on a context or `watch_remote` on a
+dedicated client. Call `poll` at the desired operation boundaries. A
+separate `snapshot` reads current published values without moving the
+cursor. Check the error on a gap or session reset. `resubscribe` starts
+a new interval. A lost connection needs a new client.
+
+For Debug diagnostics, scope `Trace::watch` or `watch_client` around the
+operation. The watcher skips history that predates it. Call `capture`
+during longer runs to stay within the 256-fact journal. `act` on the
+watched client binds the locator request to its observed host phases.
+For explicit steps, `correlate` needs the actual receipt, epoch and input
+owner. Call `finish` after cleanup and before `Trace::complete`. Drop
+attempts a last capture. There is no background reader of game-thread
+state. `Trace::assertion` preserves the original result or panic.
+
 ## Device execution
 
 With `execution`, pass a `Product` source and a device-session factory to

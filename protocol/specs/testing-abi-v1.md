@@ -313,6 +313,7 @@ decimal strings for `sessionEpoch` and `requestId`. Use the four outcomes
 | correlate | Associate a `stepId` and a `request`. Reject conflicting associations. |
 | action | Supply `stepId`, `sourceId`, numeric `status` and the act JSON `result`. Record the receipt if present and the confirmed host result or caller outcome. |
 | phase | Supply a retained `request`, `phase` and `result`. Late facts may follow step end. |
+| lifecycle | Collect a bounded Debug diagnostics journal at the caller's polling boundary. |
 | record | Supply `stepId`, an event `type` and JSON `data`. |
 | observe | Supply `stepId`, `channel`, `reason`, `availability`, `host` and optional `content` and `continuity` (default unverified). Host identifies `sourceId` and decimal string `sessionEpoch` with optional decimal string `frame` and `revision`. Returns `observationId`. |
 | observeInterval | Supply an authorized Observe transport envelope at a collection boundary, as described below. |
@@ -322,6 +323,26 @@ decimal strings for `sessionEpoch` and `requestId`. Use the four outcomes
 | flush | Request a bounded checkpoint. |
 | complete | Finalize using `outcome` unless primary was set. |
 | status | Inspect the manifest including outcome, sequence and quality, also after completion. |
+
+For `lifecycle`, pass the authorized [native lifecycle journal](../schema/trace-lifecycle.schema.json)
+as `journal`. The initial call establishes a baseline and omits earlier
+facts. Supply the returned `sourceId` and decimal `lastSequence` (as `after`)
+on the next call. The reply includes `accepted`, the number of new phases
+recorded. Sequences are deduplicated per trace and source, up to 64
+sources. A changed source, missing history or uncorrelated late phase is
+reported in the quality issues. Use a null journal for a host without the
+extension, and `failed: true` for an acquisition error. Player traces reject
+this operation. Do not request Debug diagnostics on their behalf.
+
+The request source is `native:<sourceId>:ui:0` or
+`native:<sourceId>:input:<ownerId>`. Bind a caller step before capture
+using `action` or `correlate` with the observed request ID and epoch.
+Unknown requests can start lifecycle steps only at enqueue,
+release-requested or owner-disconnected. Host facts never consume a
+completion or change a caller's result. A host completion after an
+unknown/interrupted caller outcome without a confirmed result is stored
+as `late-completion`. Keep polling through the desired cleanup boundary
+before completing the trace.
 
 `observeInterval` implements the [Trace v1 Observe rules](trace-v1.md).
 The caller owns the subscription. `kind: "start"` accepts a `stepId`,

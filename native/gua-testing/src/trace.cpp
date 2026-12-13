@@ -1,6 +1,7 @@
 #include "redaction.hpp"
 #include "recording.hpp"
 #include "trace_hash.hpp"
+#include "trace_lifecycle.hpp"
 #include "trace_observe.hpp"
 #include "trace_sink.hpp"
 #include <ctime>
@@ -66,7 +67,7 @@ struct Step {
     std::set<std::string> requests;
     std::vector<TraceEntry> entries;
     size_t bytes = 0;
-    bool ended = false;
+    bool ended = false, lifecycle = false, uncertain = false, client_completed = false;
 };
 } // namespace
 } // namespace gua::test_detail
@@ -83,6 +84,7 @@ struct gua_testing_trace {
     std::deque<Step> steps;
     std::map<std::string, std::string> requests;
     std::map<std::string, trace_observe::Interval> intervals;
+    std::map<std::string, uint64_t> native_sequences;
     std::set<std::string> issues;
     size_t bytes = 0;
     uint64_t sequence = 0, evicted = 0, dropped = 0, unfinished = 0;
@@ -217,6 +219,7 @@ struct gua_testing_trace {
             ++evicted;
         }
         auto& step = steps.emplace_back();
+        step.lifecycle = kind == "lifecycle";
         append(step, "step.begin", data);
         if (!key.empty()) {
             step.requests.insert(key);
@@ -292,6 +295,7 @@ struct gua_testing_trace {
     }
 
     Result observations(const Json& command);
+    Result lifecycle(const Json& command);
 
     Result write(const Json& command)
     {
@@ -314,6 +318,7 @@ struct gua_testing_trace {
         if (op == "captureFailure") return capture_failure(command);
         if (op == "observeInterval") return observations(command);
         if (stopped) stop("detail-stopped");
+        if (op == "lifecycle") return lifecycle(command);
         if (op == "begin") return begin(command);
         if (op == "phase") {
             allow(command, {"op", "request", "phase", "result", "sensitive"});
@@ -332,7 +337,8 @@ struct gua_testing_trace {
             auto result = text(command, "outcome");
             require(is_outcome(result) && !step.ended, "invalid_end");
             append(step, "step.end", obj({{"outcome", str(result)}}));
-            if (result == "interrupted" || result == "unknown") issue("uncertain-step-outcome");
+            step.uncertain = result == "interrupted" || result == "unknown";
+            if (step.uncertain) issue("uncertain-step-outcome");
             step.ended = true;
             --unfinished;
         } else if (op == "correlate") {
@@ -375,6 +381,7 @@ struct gua_testing_trace {
             for (auto name : {"error", "succeeded", "sideEffectsUnknown"})
                 if (auto* value = find(action, name)) data.fields[name] = *value;
             append(step, confirmed ? "request.completion" : "caller.result", data);
+            if (confirmed) step.client_completed = true;
         } else if (op == "record") {
             allow(command, {"op", "stepId", "type", "data", "sensitive"});
             auto type = text(command, "type");
@@ -383,11 +390,90 @@ struct gua_testing_trace {
                 type != "step.begin" && type != "step.end" && type != "request.correlated" &&
                 type != "attachment" && type != "observation", "invalid_type");
             append(step, type, command.at("data"), flag(command, "sensitive"));
+            if (type == "request.completion") step.client_completed = true;
         } else if (op == "attach" || op == "observe") return blob(step, command, op == "observe");
         else invalid("unknown_trace_command");
         return ok(obj());
     }
 };
+
+Result gua_testing_trace::lifecycle(const Json& command)
+{
+    allow(command, {"op", "journal", "sourceId", "after", "failed"});
+    if (profile != "debug") {
+        issue("profile-mismatch");
+        throw Failure{GUA_TESTING_REJECTED, "debug_required"};
+    }
+    if (flag(command, "failed")) {
+        issue("native-capture-failed");
+        throw Failure{GUA_TESTING_UNCONFIRMED, "native_capture_failed"};
+    }
+    auto* journal = find(command, "journal");
+    if (!journal || journal->type == Json::null) {
+        issue("native-lifecycle-not-provided");
+        throw Failure{GUA_TESTING_UNSUPPORTED, "native_lifecycle_not_provided"};
+    }
+    const trace_lifecycle::Journal batch = [&] {
+        try { return trace_lifecycle::Journal(*journal); }
+        catch (...) { issue("native-capture-failed"); throw; }
+    }();
+    auto summary = [&](size_t accepted) {
+        return ok(obj({{"sourceId", str(batch.source)}, {"lastSequence", str(std::to_string(batch.last))},
+                       {"accepted", num(accepted)}}));
+    };
+    if (native_sequences.size() >= 64 && !native_sequences.contains(batch.source)) {
+        issue("native-source-limit");
+        invalid("native_source_limit");
+    }
+    auto& watermark = native_sequences[batch.source];
+    if (!find(command, "after")) {
+        require(!find(command, "sourceId"), "invalid_lifecycle_cursor");
+        return summary(0);
+    }
+    auto cursor = trace_lifecycle::number(command, "after");
+    auto host = field(command, "sourceId", Json::string).text;
+    if (host != batch.source) {
+        issue("native-source-changed");
+        cursor = 0;
+    }
+    size_t accepted = 0;
+    for (auto& event : batch.events) {
+        auto next = trace_lifecycle::number(event, "sequence");
+        if (next <= cursor) continue;
+        if (next != cursor + 1) issue("native-lifecycle-gap");
+        cursor = next;
+        if (next <= watermark) continue;
+        watermark = next;
+        auto request = batch.request(event);
+        auto key = request_key(request);
+        auto phase = text(event, "phase");
+        if (!requests.contains(key)) {
+            if (phase != "enqueue" && phase != "release-requested" && phase != "owner-disconnected") {
+                issue("native-request-outside-correlation-window");
+                continue;
+            }
+            begin(obj({{"kind", str("lifecycle")}, {"label", str("native " + text(event, "domain"))},
+                       {"request", request}}));
+        }
+        auto& step = lookup(requests.at(key));
+        bool late = phase == "completion" && step.ended && step.uncertain && !step.client_completed;
+        append(step, "request.phase", obj({{"request", request},
+            {"phase", str(late ? "late-completion" : phase)}, {"result", event}}));
+        ++accepted;
+        // Only native-only steps end on host facts. A timeout, cancellation
+        // or failure already reported by a caller stays the caller's result.
+        if (step.lifecycle && !step.ended &&
+            (phase == "completion" || phase == "cancelled" || phase == "owner-disconnected")) {
+            auto* succeeded = find(event.at("result"), "succeeded");
+            const bool passed = phase == "owner-disconnected" ||
+                (succeeded && succeeded->type == Json::boolean && succeeded->text == "true");
+            write(obj({{"op", str("end")}, {"stepId", str(step.id)},
+                       {"outcome", str(passed ? "passed" : "failed")}}));
+        }
+    }
+    if (batch.last != cursor) issue("native-lifecycle-gap");
+    return summary(accepted);
+}
 
 Result gua_testing_trace::observations(const Json& command)
 {

@@ -310,6 +310,251 @@ fn capture_failure_is_correlated_with_full_or_stopped_trace() -> Result<()> {
 }
 
 #[test]
+fn lifecycle_skips_old_requests_deduplicates_and_preserves_late_completion() -> Result<()> {
+    use gua_sdk::{Action, Gesture, Node};
+    let tmp = Temp::new("lifecycle");
+    let host = TestHost::new()?;
+    let ctx = &host.context;
+    host.frame("menu", &[Node::button("start", "Start")])?;
+    let old = ctx.enqueue(Some("start"), Gesture::Click)?;
+    ctx.consume(Action::Click, Some("start"))?
+        .unwrap()
+        .succeed("")?;
+    assert!(ctx.poll(Some(old))?.unwrap().succeeded);
+    let mut trace = Trace::new(&tmp.0, &json!({}))?;
+    let mut watcher = trace.watch(ctx)?;
+    watcher.add_client(&host.client, &Wait::default())?;
+    assert_eq!(watcher.capture()?, 0);
+    let step = watcher.trace().begin("action", "Start")?;
+    let epoch = ctx.status()?["sessionEpoch"].as_u64().unwrap();
+    let request = ctx.enqueue(Some("start"), Gesture::Click)?;
+    assert_eq!(request, 2);
+    let pending = ctx.consume(Action::Click, Some("start"))?.unwrap();
+    watcher.correlate(&step, epoch, request, None)?;
+    assert_eq!(watcher.capture()?, 2);
+    watcher.trace().end(&step, "unknown")?;
+    pending.succeed("")?;
+    assert_eq!(watcher.capture()?, 1);
+    assert_eq!(watcher.capture()?, 0);
+    let outcome = ctx.poll(Some(request))?.unwrap();
+    assert!(outcome.succeeded);
+    assert_eq!(outcome.request_id, request);
+    let raw = ctx.enqueue(Some("start"), Gesture::Click)?;
+    ctx.consume(Action::Click, Some("start"))?
+        .unwrap()
+        .fail(-1)?;
+    assert_eq!(watcher.finish()?, 3);
+    assert!(!ctx.poll(Some(raw))?.unwrap().succeeded);
+    let primary = trace
+        .assertion("verify", || {
+            Deadline::new(&Wait::new(std::time::Duration::ZERO)).map(drop)
+        })
+        .unwrap_err();
+    assert_eq!(
+        (primary.operation, primary.code),
+        ("deadline", status::TIMEOUT)
+    );
+    assert_eq!(trace.complete("failed")?["saved"], true);
+    let data = TraceData::read(&tmp.0.join(trace.id()))?;
+    assert_eq!(data.manifest["primaryOutcome"], "failed");
+    let phases: Vec<_> = data
+        .events
+        .iter()
+        .filter(|event| event["type"] == "request.phase")
+        .collect();
+    assert_eq!(phases.len(), 6);
+    for (i, phase) in [
+        "enqueue",
+        "consume",
+        "late-completion",
+        "enqueue",
+        "consume",
+        "completion",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(phases[i]["data"]["phase"], phase);
+        assert_eq!(
+            phases[i]["data"]["request"]["requestId"],
+            if i < 3 { "2" } else { "3" }
+        );
+        assert_eq!(phases[i]["data"]["request"]["sessionEpoch"], "1");
+        assert_eq!(phases[i]["stepId"] == step, i < 3);
+    }
+    assert_eq!(phases[2]["data"]["result"]["result"]["succeeded"], true);
+    let endings: Vec<_> = data
+        .events
+        .iter()
+        .filter(|event| event["type"] == "step.end")
+        .collect();
+    assert_eq!(endings.len(), 3);
+    assert_eq!(endings[0]["data"]["outcome"], "unknown");
+    assert_eq!(endings[1]["data"]["outcome"], "failed");
+    assert_eq!(endings[2]["data"]["outcome"], "unknown");
+    let mut player = Trace::new(&tmp.0, &json!({"profile":"player"}))?;
+    assert_eq!(player.watch(ctx).err().unwrap().code, status::REJECTED);
+    assert!(
+        player.complete("passed")?["quality"]["issues"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("profile-mismatch"))
+    );
+    Ok(())
+}
+
+#[test]
+fn lifecycle_records_only_host_confirmed_releases_and_tracks_input_owners() -> Result<()> {
+    use gua_sdk::{Input, InputKind, Inputs, Operation, Profile, Runtime};
+    let tmp = Temp::new("trace-input");
+    let mut trace = Trace::new(&tmp.0, &json!({"savePolicy":"always"}))?;
+    let mut rt = Runtime::new()?;
+    rt.enable_inputs(
+        Inputs {
+            keyboard: true,
+            ..Inputs::default()
+        },
+        || {},
+    )?;
+    let session = rt.input_session(Profile::Debug)?;
+    let epoch = rt.status()?["sessionEpoch"].as_u64().unwrap();
+    let owner = session.owner();
+    let mut watch = trace.watch(&rt)?;
+    let mut key = Input::new(InputKind::Keyboard, Operation::Down, "Space");
+    key.value = json!(true);
+    key.lease_ms = 100;
+    let id = session.send(&key, None)?;
+    let step = watch.trace().begin("action", "hold")?;
+    watch.correlate(&step, epoch, id, Some(owner))?;
+    rt.consume_input()?.unwrap().succeed()?;
+    assert_eq!(watch.capture()?, 5);
+    let receipt = session.poll(id)?.unwrap();
+    assert_eq!(receipt["succeeded"], true);
+    watch.trace().end(&step, "passed")?;
+    assert_eq!(rt.tick_leases(100.)?, 1);
+    let cleanup = rt.consume_input()?.unwrap();
+    assert_eq!(cleanup.owner, owner);
+    assert_eq!(cleanup.operation, Operation::Release);
+    cleanup.succeed()?;
+    assert_eq!(watch.capture()?, 5);
+    let next = session.send(&key, None)?;
+    rt.consume_input()?.unwrap().succeed()?;
+    assert_eq!(session.poll(next)?.unwrap()["succeeded"], true);
+    assert_eq!(watch.capture()?, 5);
+    drop(session);
+    let cleanup = rt.consume_input()?.unwrap();
+    assert_eq!(cleanup.operation, Operation::ReleaseAll);
+    cleanup.fail(-1)?;
+    assert_eq!(watch.finish()?, 4);
+    trace.complete("failed")?;
+    let data = TraceData::read(&tmp.0.join(trace.id()))?;
+    let phases: Vec<_> = data
+        .events
+        .iter()
+        .filter(|e| e["type"] == "request.phase")
+        .map(|e| &e["data"])
+        .collect();
+    assert_eq!(
+        phases
+            .iter()
+            .map(|p| p["phase"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "enqueue",
+            "consume",
+            "hold-pending",
+            "completion",
+            "hold-started",
+            "lease-expired",
+            "release-requested",
+            "consume",
+            "completion",
+            "release-confirmed",
+            "enqueue",
+            "consume",
+            "hold-pending",
+            "completion",
+            "hold-started",
+            "owner-disconnected",
+            "release-requested",
+            "consume",
+            "completion"
+        ]
+    );
+    assert_eq!(phases[18]["result"]["result"]["succeeded"], false);
+    for phase in phases {
+        assert_eq!(phase["result"]["ownerId"], owner.to_string());
+        assert!(
+            phase["request"]["sourceId"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!(":input:{owner}"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn lifecycle_remote_action_binds_one_receipt_to_one_caller_step() -> Result<()> {
+    use gua_sdk::{Action, Gesture, Node, Runtime};
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    let tmp = Temp::new("remote-journal");
+    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let (stop, done) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || -> Result<()> {
+        let rt = Runtime::new()?;
+        rt.publish("menu", &[Node::button("start", "Start")])?;
+        rt.start_bridge(port)?;
+        let now = Instant::now();
+        loop {
+            if let Some(action) = rt.consume(Action::Click, Some("start"))? {
+                assert_eq!(action.id(), 1);
+                rt.publish("game", &[])?;
+                action.succeed("")?;
+                break;
+            }
+            assert!(now.elapsed() < Duration::from_secs(8));
+            thread::sleep(Duration::from_millis(1));
+        }
+        let _ = done.recv_timeout(Duration::from_secs(8));
+        Ok(())
+    });
+    let wait = Wait::new(Duration::from_secs(4));
+    let client = Deadline::new(&wait)?.connect_loopback(port, &[])?;
+    let mut trace = Trace::new(&tmp.0, &json!({"savePolicy":"always"}))?;
+    {
+        let mut watcher = trace.watch_client(&client, &wait)?;
+        let result = watcher.act("start", &Locator::id("start"), Gesture::Click, &wait)?;
+        assert_eq!(result.details()["requestId"], 1);
+        assert_eq!(result.details()["hostConfirmed"], true);
+        assert_eq!(watcher.capture()?, 0);
+        assert_eq!(client.tree(&wait)?["screen"], "game");
+    }
+    drop(client);
+    let _ = stop.send(());
+    server.join().unwrap()?;
+    let manifest = trace.complete("passed")?;
+    assert_eq!(manifest["quality"]["issues"], json!([]));
+    let data = TraceData::read(&tmp.0.join(trace.id()))?;
+    let events = data.events;
+    assert_eq!(events.len(), 8);
+    assert!(events.iter().all(|e| e["stepId"] == events[0]["stepId"]));
+    assert_eq!(events[2]["type"], "request.correlated");
+    assert_eq!(events[3]["type"], "request.completion");
+    assert_eq!(events[4]["data"]["outcome"], "passed");
+    for (event, phase) in events[5..].iter().zip(["enqueue", "consume", "completion"]) {
+        assert_eq!(event["type"], "request.phase");
+        assert_eq!(event["data"]["request"], events[2]["data"]);
+        assert_eq!(event["data"]["phase"], phase);
+    }
+    Ok(())
+}
+
+#[test]
 fn trace_observe_interval_keeps_numbers_and_sticky_gap_and_stale() -> Result<()> {
     use gua_sdk::{Profile, Reset, Runtime, Source, Value};
     let root = Temp::new("intervals");

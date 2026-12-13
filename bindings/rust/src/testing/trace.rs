@@ -1,5 +1,7 @@
 use super::*;
 use crate::Profile;
+mod lifecycle;
+pub use lifecycle::TraceLifecycle;
 mod observations;
 pub use observations::TraceObservations;
 #[cfg(feature = "schemas")]
