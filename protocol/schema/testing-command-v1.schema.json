@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gua.dev/schema/testing-command-v1.schema.json",
+  "title": "Gua Testing ABI v1 client command",
+  "description": "Client-side input to gua_testing_execute_v1. The runtime wire protocol is unchanged.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["op"],
+  "properties": {
+    "op": { "enum": ["tree", "world", "diagnostics", "screenshot", "resolve", "hidden", "actionable", "act"] },
+    "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 1000 },
+    "pollMs": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 10 },
+    "selector": { "$ref": "selector.schema.json" },
+    "filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "focused": { "type": "boolean" },
+        "selected": { "type": "boolean" },
+        "checked": { "type": "boolean" },
+        "byAction": { "type": "string" },
+        "value": { "type": "string" },
+        "contains": { "type": "boolean" }
+      }
+    },
+    "currentFocus": { "type": "boolean" },
+    "action": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"] },
+    "arguments": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "op": { "enum": ["tree", "world", "diagnostics", "screenshot"] } } },
+      "then": { "properties": { "selector": false, "filter": false } },
+      "else": {
+        "if": { "required": ["currentFocus"], "properties": { "currentFocus": { "const": true } } },
+        "then": { "properties": { "selector": false, "action": { "const": "press_key" }, "filter": { "maxProperties": 0 } } },
+        "else": { "required": ["selector"] }
+      }
+    },
+    {
+      "if": { "properties": { "op": { "const": "hidden" } } },
+      "then": { "properties": { "filter": { "maxProperties": 0 } } }
+    },
+    {
+      "if": { "properties": { "op": { "enum": ["actionable", "act"] } } },
+      "then": { "required": ["action"] },
+      "else": { "properties": { "action": false } }
+    },
+    {
+      "if": { "properties": { "op": { "const": "act" } } },
+      "then": {
+        "oneOf": [
+          { "properties": { "action": { "enum": ["click", "focus"] }, "arguments": { "maxProperties": 0 } } },
+          { "required": ["arguments"], "properties": {
+            "action": { "const": "set_value" },
+            "arguments": { "required": ["value"], "additionalProperties": false,
+              "properties": { "value": { "type": "string" }, "sensitive": { "type": "boolean" } } }
+          } },
+          { "required": ["arguments"], "properties": {
+            "action": { "const": "select" },
+            "arguments": { "required": ["value"], "additionalProperties": false,
+              "properties": { "value": { "type": "string", "minLength": 1 } } }
+          } },
+          { "required": ["arguments"], "properties": {
+            "action": { "const": "set_checked" },
+            "arguments": { "required": ["checked"], "additionalProperties": false,
+              "properties": { "checked": { "type": "boolean" } } }
+          } },
+          { "required": ["arguments"], "properties": {
+            "action": { "const": "scroll" },
+            "arguments": { "required": ["deltaX", "deltaY"], "additionalProperties": false,
+              "properties": { "deltaX": { "type": "number" }, "deltaY": { "type": "number" }, "scrollUnit": { "enum": [0, 1] } } }
+          } },
+          { "required": ["arguments"], "properties": {
+            "action": { "const": "press_key" },
+            "arguments": { "required": ["key"], "additionalProperties": false,
+              "properties": { "key": { "type": "string", "minLength": 1 }, "modifiers": { "type": "integer", "minimum": 0, "maximum": 15 } } }
+          } }
+        ]
+      },
+      "else": { "properties": { "arguments": false, "currentFocus": false } }
+    }
+  ]
+}

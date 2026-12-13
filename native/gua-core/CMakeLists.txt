@@ -23,7 +23,8 @@ target_include_directories(gua-core
 
 target_include_directories(gua
     PUBLIC
-        include
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
 )
 
 target_compile_features(gua-core PUBLIC cxx_std_20)

@@ -1,5 +1,5 @@
 #include "gua/gua.h"
-#include "gua/build_config.h"
+#include "build_info.hpp"
 #include "gua/semantic_lint.h"
 #include "input_value_schema.hpp"
 
@@ -40,9 +40,6 @@ std::atomic<unsigned long long> next_trace_source { 1 };
 
 #ifndef GUA_VERSION
 #define GUA_VERSION "0.0.0-development"
-#endif
-#ifndef GUA_BUILD_ID
-#define GUA_BUILD_ID "development"
 #endif
 
 std::string build_version_json(const char* godot_plugin_version = nullptr)
@@ -2451,12 +2448,7 @@ extern "C" int gua_copy_diagnostics_json_for_profile(gua_context_t* ctx, int obs
 
 extern "C" int gua_copy_build_info_json(char* out_json, int out_json_size)
 {
-    const std::string json = "{\"schemaVersion\":1,\"flavor\":\"" GUA_DISTRIBUTION_FLAVOR
-        "\",\"configuration\":\"" GUA_BUILD_CONFIGURATION "\",\"remoteEnabled\":" +
-        std::string(GUA_COMPILED_REMOTE ? "true" : "false") +
-        ",\"remotePermissionCeiling\":\"" GUA_REMOTE_CEILING "\",\"buildId\":\"" GUA_BUILD_ID
-        "\",\"sourceCommit\":\"" GUA_SOURCE_COMMIT "\",\"transports\":" GUA_BUILD_TRANSPORTS_JSON "}";
-    return copy_json_string(json, out_json, out_json_size);
+    return gua::build_detail::copy_build_info(out_json, out_json_size);
 }
 
 extern "C" int gua_copy_version_json(char* out_json, int out_json_size)
