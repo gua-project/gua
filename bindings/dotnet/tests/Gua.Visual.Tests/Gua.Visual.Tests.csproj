@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
+    <None Include="../../../../protocol/fixtures/testing-v1.json" Link="testing-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\src\Gua.Testing.Visual\Gua.Testing.Visual.csproj" />
     <ProjectReference Include="..\..\src\Gua.Testing.Recording\Gua.Testing.Recording.csproj" />
     <ProjectReference Include="..\..\src\Gua.Testing.Snapshots\Gua.Testing.Snapshots.csproj" />

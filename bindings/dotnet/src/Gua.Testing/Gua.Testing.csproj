@@ -53,6 +53,24 @@
     <None Include="../../../../artifacts/trace-viewer/viewer.js;../../../../artifacts/trace-viewer/version.json" Pack="true" PackagePath="trace/"
           Condition="Exists('../../../../artifacts/trace-viewer/viewer.js')" />
   </ItemGroup>
+  <ItemGroup Condition="'$(GuaTestingSdkRoot)' != ''">
+    <None Include="$(GuaTestingSdkRoot)/**/gua-testing-build-manifest.json" Pack="true"
+          PackagePath="runtimes/%(RecursiveDir)native/gua-testing-build-manifest.json" Visible="false" />
+    <None Include="$(GuaTestingSdkRoot)/win-x64/bin/gua_testing.dll" Pack="true" PackagePath="runtimes/win-x64/native/gua_testing.dll"
+          Condition="Exists('$(GuaTestingSdkRoot)/win-x64/bin/gua_testing.dll')" Visible="false" />
+    <None Include="$(GuaTestingSdkRoot)/linux-x64/lib/libgua_testing.so" Pack="true" PackagePath="runtimes/linux-x64/native/libgua_testing.so"
+          Condition="Exists('$(GuaTestingSdkRoot)/linux-x64/lib/libgua_testing.so')" Visible="false" />
+    <None Include="$(GuaTestingSdkRoot)/osx-x64/lib/libgua_testing.dylib" Pack="true" PackagePath="runtimes/osx-x64/native/libgua_testing.dylib"
+          Condition="Exists('$(GuaTestingSdkRoot)/osx-x64/lib/libgua_testing.dylib')" Visible="false" />
+    <None Include="$(GuaTestingSdkRoot)/osx-arm64/lib/libgua_testing.dylib" Pack="true" PackagePath="runtimes/osx-arm64/native/libgua_testing.dylib"
+          Condition="Exists('$(GuaTestingSdkRoot)/osx-arm64/lib/libgua_testing.dylib')" Visible="false" />
+    <None Include="$(GuaTestingSdkRoot)/$(NETCoreSdkRuntimeIdentifier)/licenses/LodePNG.txt" Pack="true" PackagePath="THIRD-PARTY-NOTICES.txt" Visible="false" />
+  </ItemGroup>
+  <Target Name="RequireTestingSdkForPack" BeforeTargets="GenerateNuspec">
+    <Error Condition="'$(GuaTestingSdkRoot)' == '' Or '$(GuaNativeAssetsRoot)' == ''"
+           Text="Gua.Testing requires matching GuaTestingSdkRoot and GuaNativeAssetsRoot assets." />
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildThisFileDirectory)../../../../scripts/verify-testing-sdk.ps1&quot; -SdkRoot &quot;$(GuaTestingSdkRoot)&quot; -NativeAssetsRoot &quot;$(GuaNativeAssetsRoot)&quot;" />
+  </Target>
   <Target Name="RequireTraceViewerForPack" BeforeTargets="GenerateNuspec">
     <Error Condition="!Exists('../../../../artifacts/trace-viewer/viewer.js')"
            Text="Build the version-pinned Trace Viewer before packaging: bun run --filter @gua/inspector build:trace" />

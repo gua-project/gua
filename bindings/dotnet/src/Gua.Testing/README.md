@@ -1,5 +1,16 @@
 # Gua.Testing
 
+デスクトップ版では同じバージョンの `Gua.Core` と、パッケージに含まれる
+`gua_testing`（ABI 1）を使います。通常の NuGet 利用では RID に応じて選択されます。
+ソースから .NET 10 で実行する場合は `gua-testing-native` をビルドして
+`GUA_NATIVE_DIR` を Core と Testing の出力先に設定します。
+別のディレクトリを使う場合は `GUA_TESTING_NATIVE_DIR` で指定できます。
+
+See the [desktop Testing ABI](https://github.com/gua-project/gua/blob/main/protocol/specs/testing-abi-v1.md)
+for the C++ SDK, native ownership and failure semantics. Keep the native
+Testing library with the test runner. A host must process the request and
+report a matching completion before a synchronous or async action can pass.
+
 ## まず通常のテストで何をするか
 
 NUnit等のテストから、実行中のゲームのUIをID/role/nameで探し、操作と結果を確認するpackageです。

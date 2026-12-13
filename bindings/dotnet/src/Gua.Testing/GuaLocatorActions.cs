@@ -82,7 +82,7 @@ public sealed partial record GuaLocatorQuery
             CheckBudget(budget, request.Action, "enqueue", cancellationToken);
             trace?.Resolved(node.Id, Describe(true));
             return await GuaActionCompletion.EnqueueWithBudgetAsync(_context, request with { NodeId = node.Id },
-                budget.Limit, budget.Interval, budget.Clock, Describe(true), budget.LastState, cancellationToken, trace).ConfigureAwait(false);
+                budget.Limit, budget.Interval, budget.Clock, Describe(true), budget.LastState, cancellationToken, trace, node.SessionEpoch, budget.Channel).ConfigureAwait(false);
         }
         catch (GuaActionException error) when (error.RequestId == 0)
         {
@@ -98,6 +98,20 @@ public sealed partial record GuaLocatorQuery
     private async Task<GuaNodeSnapshot> WaitForMatchAsync(GuaActionType? action, LocatorBudget budget, CancellationToken cancellationToken)
     {
         var phase = action.HasValue ? "actionability" : "resolve";
+        GuaTestingNative.RequireV1();
+        if (_context is GuaWebSocketContext bridge) budget.Channel ??= new(bridge);
+        var filter = new Dictionary<string, object>();
+        if (action.HasValue) filter["action"] = (int)action.Value;
+        if (_action != null) filter["byAction"] = _action;
+        if (_checked.HasValue) filter["checked"] = _checked.Value;
+        if (_selected.HasValue) filter["selected"] = _selected.Value;
+        if (_focused.HasValue) filter["focused"] = _focused.Value;
+        if (_value is not null && _valueMatch != GuaMatchMode.Regex)
+        {
+            filter["value"] = _value;
+            filter["contains"] = _valueMatch == GuaMatchMode.Contains;
+        }
+        var options = JsonSerializer.Serialize(filter);
         if (_value is not null && _valueMatch == GuaMatchMode.Regex)
         {
             try { _ = new Regex(_value, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(1)); }
@@ -111,40 +125,63 @@ public sealed partial record GuaLocatorQuery
             CheckBudget(budget, action, phase, cancellationToken);
             GuaQueryResult result;
             GuaNodeSnapshot? node = null;
+            bool ready;
             try
             {
                 // Require strict query support. Never fall back to a legacy first-match lookup.
-                var before = _context.GetUiTreeJson();
-                budget.Metadata = DescribeMetadataJson(before);
+                var before = budget.Channel is null ? _context.GetUiTreeJson() :
+                    await budget.Channel.Tree(budget.Remaining, cancellationToken).ConfigureAwait(false);
+                ObserveMetadata(before, budget, action, phase);
                 CheckBudget(budget, action, phase, cancellationToken);
-                result = _context.Query(_selector);
+                result = budget.Channel is null ? _context.Query(_selector) :
+                    await budget.Channel.Query(_selector, budget.Remaining, cancellationToken).ConfigureAwait(false);
                 CheckBudget(budget, action, phase, cancellationToken);
                 if (!result.Valid)
                     GuaAssertions.Fail(_context, $"Invalid Gua selector {Describe(true)}; phase={phase}.");
                 // Filter every candidate and inspect actionability from one published snapshot.
-                var tree = _context.GetUiTreeJson();
-                budget.Metadata = DescribeMetadataJson(tree);
+                var tree = budget.Channel is null ? _context.GetUiTreeJson() :
+                    await budget.Channel.Tree(budget.Remaining, cancellationToken).ConfigureAwait(false);
+                ObserveMetadata(tree, budget, action, phase);
                 CheckBudget(budget, action, phase, cancellationToken);
-                if (!SameSelectorSnapshot(before, tree))
+                // .NET value regexes retain their bounded runtime and syntax.
+                var matches = result.Matches;
+                if (_value is not null && _valueMatch == GuaMatchMode.Regex)
+                {
+                    var filtered = new List<GuaNodeQueryMatch>();
+                    foreach (var match in matches)
+                    {
+                        CheckBudget(budget, action, phase, cancellationToken);
+                        var candidate = GuaAssertions.TryGetSnapshot(_context, match.Id, tree);
+                        var limit = TimeSpan.FromMilliseconds(Math.Max(1, Math.Min(int.MaxValue - 1, budget.Remaining.TotalMilliseconds)));
+                        if (candidate is not null && Matches(candidate.Value, _value, _valueMatch, limit))
+                            filtered.Add(match);
+                    }
+                    matches = filtered;
+                }
+                var query = JsonSerializer.Serialize(new { valid = true, matches = matches.Select(m => new { id = m.Id }) });
+                using var decision = GuaTestingNative.gua_testing_resolve_v1(before, query, tree, options);
+                if (decision.Status is not (GuaTestingNative.Ok or GuaTestingNative.Pending or GuaTestingNative.Ambiguous))
+                    throw new InvalidDataException("Invalid Gua locator observation.");
+                using var document = JsonDocument.Parse(decision.Json());
+                CheckBudget(budget, action, phase, cancellationToken);
+                var root = document.RootElement;
+                if (!root.GetProperty("stable").GetBoolean())
                 {
                     budget.LastState = "snapshot changed during selector query";
-                    var snapshotRemaining = budget.Limit - budget.Clock.Elapsed;
-                    await DelayAsync(snapshotRemaining < budget.Interval ? snapshotRemaining : budget.Interval,
+                    await DelayAsync(budget.Remaining < budget.Interval ? budget.Remaining : budget.Interval,
                         budget, action, phase, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
-                var snapshots = new List<GuaNodeSnapshot>();
-                foreach (var match in result.Matches)
-                {
-                    CheckBudget(budget, action, phase, cancellationToken);
-                    var candidate = GuaAssertions.TryGetSnapshot(_context, match.Id, tree);
-                    var regexLimit = budget.Limit - budget.Clock.Elapsed;
-                    regexLimit = TimeSpan.FromMilliseconds(Math.Max(1, Math.Min(int.MaxValue - 1, regexLimit.TotalMilliseconds)));
-                    if (candidate is not null && MatchesV2(candidate, regexLimit)) snapshots.Add(candidate);
-                }
-                result = result with { Matches = snapshots.Select(candidate =>
-                    new GuaNodeQueryMatch(candidate!.Id, candidate.Role, candidate.Label, candidate.ParentId)).ToArray() };
-                node = snapshots.Count == 1 ? snapshots[0] : null;
+                var ids = new HashSet<string>(root.GetProperty("ids").EnumerateArray().Select(id => id.GetString()!), StringComparer.Ordinal);
+                result = result with { Matches = matches.Where(m => ids.Contains(m.Id)).ToArray() };
+                ready = decision.Status == GuaTestingNative.Ok;
+                if (result.Matches.Count == 1)
+                    node = GuaAssertions.TryGetSnapshot(_context, result.Matches[0].Id, tree);
+            }
+            catch (OperationCanceledException) when (budget.Channel is not null)
+            {
+                CheckBudget(budget, action, phase, cancellationToken, expired: true);
+                throw;
             }
             catch (RegexMatchTimeoutException)
             {
@@ -172,9 +209,7 @@ public sealed partial record GuaLocatorQuery
                 budget.LastState = node is null ? "node disappeared or locator predicates changed" :
                     $"nodeId='{node.Id}', visible={node.Visible}, enabled={node.Enabled}, actionPublished={(!action.HasValue || node.Actions.Contains(ActionName(action.Value), StringComparer.Ordinal))}, sessionEpoch={node.SessionEpoch}, frameSequence={node.FrameSequence}, revision={node.Revision}";
                 CheckBudget(budget, action, phase, cancellationToken);
-                if (node is not null && (!action.HasValue ||
-                    (node.Visible && node.Enabled && node.Actions.Contains(ActionName(action.Value), StringComparer.Ordinal))))
-                    return node;
+                if (node is not null && ready) return node;
             }
             CheckBudget(budget, action, phase, cancellationToken);
             var remaining = budget.Limit - budget.Clock.Elapsed;
@@ -188,9 +223,9 @@ public sealed partial record GuaLocatorQuery
         catch (OperationCanceledException) when (token.IsCancellationRequested) { CheckBudget(budget, action, phase, token); throw; }
     }
 
-    private void CheckBudget(LocatorBudget budget, GuaActionType? action, string phase, CancellationToken token)
+    private void CheckBudget(LocatorBudget budget, GuaActionType? action, string phase, CancellationToken token, bool expired = false)
     {
-        if (!token.IsCancellationRequested && budget.Clock.Elapsed < budget.Limit) return;
+        if (!expired && !token.IsCancellationRequested && budget.Clock.Elapsed < budget.Limit) return;
         var message = $"Gua locator {(token.IsCancellationRequested ? "cancelled" : "timed out")}: selector={Describe(true)}, phase={phase}, last state: {budget.LastState}. {budget.Metadata}";
         if (action.HasValue)
             throw GuaActionCompletion.Create(_context, token.IsCancellationRequested ? GuaActionFailureKind.Cancelled : GuaActionFailureKind.TimedOut,
@@ -199,33 +234,25 @@ public sealed partial record GuaLocatorQuery
         GuaAssertions.Fail(_context, message);
     }
 
-    private static bool SameSelectorSnapshot(string before, string after)
+    private void ObserveMetadata(string tree, LocatorBudget budget, GuaActionType? action, string phase)
     {
-        using var first = JsonDocument.Parse(before);
-        using var second = JsonDocument.Parse(after);
-        var a = first.RootElement;
-        var b = second.RootElement;
-        // Revision includes every selector-relevant field; epoch prevents reset/ABA reuse.
-        // Compare nodes as well for legacy/custom contexts without revision metadata.
-        foreach (var field in new[] { "sessionEpoch", "revision", "nodes" })
+        using var document = JsonDocument.Parse(tree);
+        var root = document.RootElement;
+        ulong? Number(string name) => root.TryGetProperty(name, out var value) && value.TryGetUInt64(out var number)
+            ? number : null;
+        string Display(string name) => Number(name)?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "<unknown>";
+        var epoch = Number("sessionEpoch");
+        if ((budget.Channel is not null && epoch is null) || epoch == 0 ||
+            (budget.Epoch.HasValue && epoch != budget.Epoch))
         {
-            var hasA = a.TryGetProperty(field, out var av);
-            var hasB = b.TryGetProperty(field, out var bv);
-            if (hasA != hasB || (hasA && av.GetRawText() != bv.GetRawText())) return false;
+            var message = $"Gua session changed or is invalid during phase={phase}. No action was enqueued.";
+            if (action.HasValue)
+                throw GuaActionCompletion.Create(_context, GuaActionFailureKind.Unconfirmed, 0, action.Value,
+                    null, GuaActionError.None, message, snapshotMetadata: budget.Metadata);
+            throw new InvalidDataException(message);
         }
-        return true;
-    }
-
-    private static string DescribeMetadataJson(string tree)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(tree);
-            string Number(string name) => document.RootElement.TryGetProperty(name, out var value) && value.TryGetUInt64(out var number)
-                ? number.ToString(System.Globalization.CultureInfo.InvariantCulture) : "<unknown>";
-            return $"sessionEpoch={Number("sessionEpoch")}, frameSequence={Number("frameSequence")}, revision={Number("revision")}.";
-        }
-        catch { return "Snapshot metadata unavailable."; }
+        budget.Epoch ??= epoch;
+        budget.Metadata = $"sessionEpoch={Display("sessionEpoch")}, frameSequence={Display("frameSequence")}, revision={Display("revision")}.";
     }
 
     private static string ActionName(GuaActionType action) => action switch
@@ -249,6 +276,9 @@ public sealed partial record GuaLocatorQuery
             if (Limit < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
             if (Interval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(pollInterval));
         }
+        internal GuaWebSocketContext.ActionChannel? Channel { get; set; }
+        internal ulong? Epoch { get; set; }
+        internal TimeSpan Remaining => Limit - Clock.Elapsed;
         internal TimeSpan Limit { get; }
         internal TimeSpan Interval { get; }
         internal Stopwatch Clock { get; } = Stopwatch.StartNew();

@@ -57,14 +57,27 @@ public sealed class TraceExternalRunnerTests
             using (trace.UseStep(step))
             {
                 var pending = GuaAssertions.Query(context).ByRole("button", "Go").ClickAsync(timeout: TimeSpan.FromSeconds(3));
+                GuaActionRequest request;
                 if (local is not null) {
-                    Assert.That(local.TryConsumeAction(GuaActionType.Click, "button", out var request), Is.True);
+                    Assert.That(local.TryConsumeAction(GuaActionType.Click, "button", out request), Is.True);
                     Assert.That(local.EmitActionResult(new(request.RequestId, GuaActionType.Click, true, GuaActionError.None, "button", "", false)), Is.True);
                 } else {
-                    Assert.That(runtime!.TryConsumeAction(GuaActionType.Click, "button", out var request), Is.True);
+                    // The socket exchange is asynchronous. Wait for actual receipt
+                    // while verifying that enqueue alone cannot complete the action.
+                    var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                    while (!runtime!.TryConsumeAction(GuaActionType.Click, "button", out request))
+                    {
+                        Assert.That(pending.IsCompleted, Is.False);
+                        Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)));
+                        await Task.Delay(1);
+                    }
+                    Assert.That(request.RequestId, Is.Positive);
+                    Assert.That(pending.IsCompleted, Is.False);
                     runtime.EmitActionResult(request, true);
                 }
-                await pending;
+                var result = await pending;
+                Assert.That(result.RequestId, Is.EqualTo(request.RequestId));
+                Assert.That(result.Succeeded, Is.True);
             }
             Assert.That(lifecycle.Capture(), Is.True);
             phase = 2; registration.Notify(); phase = 3; registration.Notify();

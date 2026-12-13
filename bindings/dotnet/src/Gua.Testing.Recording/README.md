@@ -19,8 +19,31 @@ Recordingは再生する入力、Traceは実行時の事実を調べる証拠と
 
 `Gua.Testing.Recording` records semantic Gua actions and replays them through the
 normal request-ID-correlated action lifecycle. The package targets both `net10.0`
-and `netstandard2.1`. It depends on `Gua.Testing` but has
-no PNG codec dependency.
+and `netstandard2.1`. It uses the native Testing library in `Gua.Testing`.
+
+### Sequential loopback replay
+
+The typed `GuaRecordingFile` API keeps its UI v1 format. For v1 JSON and
+mixed v2 files the desktop API can run the shared native implementation
+on its own loopback connection.
+
+```csharp
+var replay = await GuaNativeReplay.ReplayLoopbackAsync(17890,
+    File.ReadAllText("flow.json"), new GuaNativeReplayOptions
+    {
+        SecretResolver = key => key == "login-password"
+            ? Environment.GetEnvironmentVariable("TEST_LOGIN_PASSWORD") : null
+    });
+if (replay.Status != GuaReplayStatus.Succeeded)
+    throw new InvalidOperationException($"Replay failed ({replay.Status})");
+```
+
+Only resolve keys the test is authorized to read. Game input defaults to
+disabled. Set `AllowGameInput` and supply `ConfirmedActionIds` only when the
+test and the host permit that input. Inspect `Details` for the first incomplete
+step, live request IDs and the separate cleanup result. A cancelled or
+disconnected replay can have already dispatched an input. Coordinate
+fallbacks require an external executor. Timed segments retain their own API.
 
 ## Record actions
 

@@ -11,11 +11,12 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     private readonly Uri uri;
     private readonly TimeSpan requestTimeout;
     private readonly SemaphoreSlim requestGate = new(1, 1);
+    private readonly object lifetime = new();
     private ClientWebSocket? socket;
     private long connectionGeneration;
     private readonly List<GuaActionEvent> bufferedActionEvents = new();
     private int nextId = 1;
-    private bool disposed;
+    private volatile bool disposed;
     public GuaWebSocketContext(string bridgeUrl, TimeSpan? requestTimeout = null) { uri = new Uri(bridgeUrl); this.requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(5); }
 
 #if NET10_0_OR_GREATER
@@ -112,18 +113,24 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     public GuaQueryResult Query(GuaSelector selector)
     {
         if (selector == null) throw new ArgumentNullException(nameof(selector));
-        return Request<GuaQueryResult>(new { type = "query_nodes", selectorId = selector.Id, idMatch = (int)selector.IdMatch, role = selector.Role, roleMatch = (int)selector.RoleMatch,
-            name = selector.Name, nameMatch = (int)selector.NameMatch, text = selector.Text, textMatch = (int)selector.TextMatch, parentId = selector.ParentId,
-            directChild = selector.DirectChild ? 1 : 0, visible = (int)selector.Visible, enabled = (int)selector.Enabled });
+        return Request<GuaQueryResult>(SelectorCommand(selector));
     }
+    private static object SelectorCommand(GuaSelector selector) =>
+        new { type = "query_nodes", selectorId = selector.Id, idMatch = (int)selector.IdMatch, role = selector.Role, roleMatch = (int)selector.RoleMatch,
+            name = selector.Name, nameMatch = (int)selector.NameMatch, text = selector.Text, textMatch = (int)selector.TextMatch, parentId = selector.ParentId,
+            directChild = selector.DirectChild ? 1 : 0, visible = (int)selector.Visible, enabled = (int)selector.Enabled };
     public bool EnqueueClick(string id) { Request<object?>(new { type = "click_node", nodeId = id }, true); return true; }
-    public GuaActionError EnqueueAction(GuaActionRequest request, out ulong requestId)
+    private static object ActionCommand(GuaActionRequest request)
     {
         var type = request.Action switch { GuaActionType.Click => "click_node", GuaActionType.Focus => "focus_node", GuaActionType.SetValue => "set_value", GuaActionType.SetChecked => "set_checked", GuaActionType.Select => "select", GuaActionType.Scroll => "scroll", GuaActionType.PressKey => "press_key", _ => throw new ArgumentOutOfRangeException(nameof(request)) };
+        return new { type, nodeId = request.NodeId, value = request.Value, deltaX = request.DeltaX, deltaY = request.DeltaY,
+            @checked = request.BoolValue, key = request.Key, modifiers = request.Modifiers, sensitive = request.Sensitive, scrollUnit = request.ScrollUnit };
+    }
+    public GuaActionError EnqueueAction(GuaActionRequest request, out ulong requestId)
+    {
         try
         {
-            var result = Request<ActionResult>(new { type, nodeId = request.NodeId, value = request.Value, deltaX = request.DeltaX, deltaY = request.DeltaY,
-                @checked = request.BoolValue, key = request.Key, modifiers = request.Modifiers, sensitive = request.Sensitive, scrollUnit = request.ScrollUnit });
+            var result = Request<ActionResult>(ActionCommand(request));
             requestId = result.RequestId; return GuaActionError.None;
         }
         catch (InvalidOperationException error)
@@ -206,7 +213,7 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
         finally { requestGate.Release(); }
     }
     // Caller holds requestGate and has established the connection.
-    private async Task<T> RequestConnectedAsync<T>(object command, CancellationToken cancellationToken, bool allowNull = false, TimeSpan? responseTimeout = null)
+    private async Task<T> RequestConnectedAsync<T>(object command, CancellationToken cancellationToken, bool allowNull = false, TimeSpan? responseTimeout = null, bool strictEnvelope = false)
     {
         var id = nextId++; var bytes = Envelope(id, command);
         using (var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -217,8 +224,28 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
         while (true)
         {
             using var document = JsonDocument.Parse(await ReceiveAsync(cancellationToken, responseTimeout).ConfigureAwait(false)); var root = document.RootElement;
-            if (!root.TryGetProperty("id", out var responseId) || responseId.GetInt32() != id) continue;
-            if (!root.GetProperty("ok").GetBoolean()) throw new InvalidOperationException(root.GetProperty("error").GetString());
+            if (strictEnvelope) RequireDistinctFields(root);
+            if (!root.TryGetProperty("id", out var responseId))
+            {
+                if (strictEnvelope && (!root.TryGetProperty("type", out var type) || type.GetString() != "snapshot"))
+                    throw new InvalidDataException("Missing Gua response ID.");
+                continue;
+            }
+            if (responseId.GetInt32() != id)
+            {
+                if (strictEnvelope) throw new InvalidDataException("Gua response ID mismatch.");
+                continue;
+            }
+            if (!root.GetProperty("ok").GetBoolean())
+            {
+                if (strictEnvelope && root.TryGetProperty("result", out _))
+                    throw new InvalidDataException("Contradictory Gua failure response.");
+                var error = root.GetProperty("error").GetString();
+                if (strictEnvelope) throw new RemoteCommandRejectedException(error);
+                throw new InvalidOperationException(error);
+            }
+            if (strictEnvelope && root.TryGetProperty("error", out _))
+                throw new InvalidDataException("Contradictory Gua success response.");
             var result = root.GetProperty("result").Deserialize<T>(JsonOptions); if (result == null && !allowNull) throw new InvalidOperationException("Gua bridge returned an empty result."); return result!;
         }
     }
@@ -270,10 +297,14 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
 
     private async Task EnsureConnectedAsync(CancellationToken cancellationToken)
     {
-        if (disposed) throw new ObjectDisposedException(nameof(GuaWebSocketContext));
-        if (socket?.State == WebSocketState.Open) return;
-        socket?.Dispose();
-        var candidate = socket = new ClientWebSocket();
+        ClientWebSocket candidate;
+        lock (lifetime)
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(GuaWebSocketContext));
+            if (socket?.State == WebSocketState.Open) return;
+            socket?.Dispose();
+            candidate = socket = new ClientWebSocket();
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(requestTimeout);
         try {
@@ -282,6 +313,7 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
             else
 #endif
                 await candidate.ConnectAsync(uri, timeout.Token).ConfigureAwait(false);
+            if (disposed) throw new ObjectDisposedException(nameof(GuaWebSocketContext));
             connectionGeneration++;
         } catch { candidate.Dispose(); socket = null; throw; }
     }
@@ -296,7 +328,18 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); timeout.CancelAfter(responseTimeout ?? requestTimeout); var buffer = new byte[65536]; using var stream = new MemoryStream();
         while (true) { var result = await socket!.ReceiveAsync(new ArraySegment<byte>(buffer), timeout.Token).ConfigureAwait(false); if (result.MessageType == WebSocketMessageType.Close) throw new InvalidOperationException("Gua bridge WebSocket closed."); stream.Write(buffer, 0, result.Count); if (result.EndOfMessage) return Encoding.UTF8.GetString(stream.ToArray()); }
     }
-    public void Dispose() { if (disposed) return; disposed = true; socket?.Dispose(); socket = null; }
+    public void Dispose()
+    {
+        // Never wait on requestGate here. A pending receive must be interrupted.
+        ClientWebSocket? active;
+        lock (lifetime)
+        {
+            if (disposed) return;
+            disposed = true;
+            active = socket;
+        }
+        active?.Dispose();
+    }
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     private sealed record ActionResult(ulong RequestId);

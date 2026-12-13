@@ -210,8 +210,9 @@ public sealed class LocatorAutoWaitTests
         Assert.That((await operation).RequestId, Is.EqualTo(request.RequestId));
     }
 
-    [Test]
-    public async Task WebSocketWaitsForCorrelatedHostCompletion()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task WebSocketWaitsForCorrelatedHostCompletion(bool disposeBeforeCompletion)
     {
         using var runtime = new GuaRuntime();
         runtime.BeginFrame("fixture");
@@ -236,6 +237,19 @@ public sealed class LocatorAutoWaitTests
             await Task.Delay(Poll);
         }
         Assert.That(operation.IsCompleted, Is.False, "Enqueue acceptance must not complete the locator action.");
+        if (disposeBeforeCompletion)
+        {
+            // Use the same request gate to make sure the receipt has arrived.
+            Assert.That(context.GetRemoteTree().Screen, Is.EqualTo("fixture"));
+            context.Dispose();
+            var error = Assert.ThrowsAsync<GuaActionException>(async () => await operation);
+            Assert.That(error!.Kind, Is.EqualTo(GuaActionFailureKind.Unconfirmed));
+            Assert.That(error.RequestId, Is.EqualTo(request.RequestId).And.Not.Zero);
+            Assert.That(error.Message, Does.Contain("phase=completion").And.Contain("unknown"));
+            runtime.EmitActionResult(request, true);
+            Assert.That(runtime.TryConsumeAction(GuaActionType.Click, "live", out _), Is.False);
+            return;
+        }
         runtime.EmitActionResult(request, true);
         var result = await operation;
         Assert.That(result.RequestId, Is.EqualTo(request.RequestId));
@@ -392,6 +406,39 @@ public sealed class LocatorAutoWaitTests
         Assert.That(context.Sent, Has.Count.EqualTo(1));
     }
 
+    [TestCase(2)]
+    [TestCase(3)]
+    public void SessionChangeDuringResolutionCannotRetargetAnAction(int changedAt)
+    {
+        var context = new Fixture();
+        context.OnSnapshot = n => { if (n == changedAt) context.Epoch++; };
+        var error = Assert.ThrowsAsync<GuaActionException>(() =>
+            GuaAssertions.Query(context).ByRole("button").ClickAsync(Limit, Poll));
+        Assert.That(error!.Kind, Is.EqualTo(GuaActionFailureKind.Unconfirmed));
+        Assert.That(error.RequestId, Is.Zero);
+        Assert.That(error.Message, Does.Contain("phase=actionability").And.Contain("session"));
+        Assert.That(context.Sent, Is.Empty);
+        Assert.That(context.Polled, Is.Empty);
+    }
+
+    [TestCase("receipt")]
+    [TestCase("request")]
+    [TestCase("action")]
+    [TestCase("node")]
+    [TestCase("epoch")]
+    [TestCase("error")]
+    public void MalformedSuccessNeverCompletesOrRetries(string fault)
+    {
+        var context = new Fixture { Fault = fault };
+        var error = Assert.ThrowsAsync<GuaActionException>(() =>
+            GuaAssertions.Query(context).ById("one").ClickAsync(Limit, Poll))!;
+        Assert.That(error.Kind.ToString(), Is.EqualTo("Unconfirmed"));
+        Assert.That(error.RequestId, Is.EqualTo(fault == "receipt" ? 0 : 42));
+        Assert.That(error.Message, Does.Contain(fault == "receipt" ? "phase=enqueue" : "phase=completion"));
+        Assert.That(context.Sent, Has.Count.EqualTo(1));
+        Assert.That(context.Polled, Is.EqualTo(fault == "receipt" ? Array.Empty<ulong>() : new ulong[] { 42 }));
+    }
+
     [Test]
     public async Task AllActionsReturnObservedCompletionWithoutGuessingPostconditions()
     {
@@ -439,11 +486,13 @@ public sealed class LocatorAutoWaitTests
         internal string Value = "test";
         internal bool Visible = true, Enabled = true, Success = true, HasCompletion = true;
         internal int QueryCount;
+        internal ulong Epoch = 1;
         internal Action<int>? OnQuery;
         internal Action<int>? OnSnapshot;
         private int _snapshots;
         internal Action? OnEnqueue;
         internal GuaActionError Rejection;
+        internal string? Fault;
         internal List<GuaActionRequest> Sent = [];
         internal List<ulong> Polled = [];
         public GuaQueryResult Query(GuaSelector selector)
@@ -456,7 +505,7 @@ public sealed class LocatorAutoWaitTests
             OnSnapshot?.Invoke(++_snapshots);
             return JsonSerializer.Serialize(new
         {
-            schemaVersion = 2, sessionEpoch = 1, frameSequence = QueryCount, revision = 1, screen = "fixture",
+            schemaVersion = 2, sessionEpoch = Epoch, frameSequence = QueryCount, revision = 1, screen = "fixture",
             nodes = Ids.Select(id => new { id, role = "button", label = "Test", value = Value, visible = Visible, enabled = Enabled,
                 bounds = new { x = 0, y = 0, w = 1, h = 1 }, actions = Actions }),
             });
@@ -465,7 +514,7 @@ public sealed class LocatorAutoWaitTests
         {
             Sent.Add(request);
             OnEnqueue?.Invoke();
-            requestId = 42;
+            requestId = Fault == "receipt" ? 0UL : 42UL;
             return Rejection;
         }
         public bool TryPollActionEvent(ulong requestId, out GuaActionEvent e)
@@ -473,6 +522,15 @@ public sealed class LocatorAutoWaitTests
             Polled.Add(requestId);
             var request = Sent.Last();
             e = new(requestId, request.Action, Success, Success ? GuaActionError.None : GuaActionError.Disabled, request.NodeId!, "", request.Sensitive);
+            e = Fault switch
+            {
+                "request" => e with { RequestId = 43 },
+                "action" => e with { Action = GuaActionType.Focus },
+                "node" => e with { NodeId = "someone-else" },
+                "epoch" => e with { SessionEpoch = 2 },
+                "error" => e with { Error = GuaActionError.Disabled },
+                _ => e
+            };
             return HasCompletion;
         }
         public bool TryPollActionEvent(out GuaActionEvent e) => throw new AssertionException("Must poll the correlated request only.");
