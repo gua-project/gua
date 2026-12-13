@@ -315,12 +315,27 @@ decimal strings for `sessionEpoch` and `requestId`. Use the four outcomes
 | phase | Supply a retained `request`, `phase` and `result`. Late facts may follow step end. |
 | record | Supply `stepId`, an event `type` and JSON `data`. |
 | observe | Supply `stepId`, `channel`, `reason`, `availability`, `host` and optional `content` and `continuity` (default unverified). Host identifies `sourceId` and decimal string `sessionEpoch` with optional decimal string `frame` and `revision`. Returns `observationId`. |
+| observeInterval | Supply an authorized Observe transport envelope at a collection boundary, as described below. |
 | attach | Supply `stepId`, a `schema` identifier and JSON `content`. |
 | captureFailure | Record failure to capture authorized data with `stepId`, `channel` and `reason`. This keeps an otherwise passing onFailure trace. |
 | primary | Fix the caller's `outcome` once. |
 | flush | Request a bounded checkpoint. |
 | complete | Finalize using `outcome` unless primary was set. |
 | status | Inspect the manifest including outcome, sequence and quality, also after completion. |
+
+`observeInterval` implements the [Trace v1 Observe rules](trace-v1.md).
+The caller owns the subscription. `kind: "start"` accepts a `stepId`,
+nonempty `reason` and the subscription snapshot in `data`. A successful
+start reserves one of 64 live intervals. Pass its `intervalId` with
+`kind: "poll"` and the entire changes envelope, or `kind: "snapshot"` and
+a new independent snapshot. A null `data` records a failed acquisition.
+These commands report `availability`, `intervalId` and the number of stored
+`changes`. Only `available` indicates a successful capture. A storage
+failure is a separate ABI error. Poll continuity is checked for the whole
+batch before storing any change. After a gap, stale session or failed poll,
+repeat the missing reason without reading the host until a new subscription
+starts. A read cannot repair missing history. `kind: "release"` accepts
+only `op`, `kind` and `intervalId`, and releases the collector state.
 
 `captureFailure` accepts only the channels `attachment`, `screenshot`, `tree`,
 `diagnostics`, `gua.spatial.batch.r1` and the fixed reasons `attachment-failed`,

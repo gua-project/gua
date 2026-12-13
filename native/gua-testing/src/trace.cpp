@@ -1,6 +1,7 @@
 #include "redaction.hpp"
 #include "recording.hpp"
 #include "trace_hash.hpp"
+#include "trace_observe.hpp"
 #include "trace_sink.hpp"
 #include <ctime>
 #include <random>
@@ -81,6 +82,7 @@ struct gua_testing_trace {
     const Milliseconds timeout;
     std::deque<Step> steps;
     std::map<std::string, std::string> requests;
+    std::map<std::string, trace_observe::Interval> intervals;
     std::set<std::string> issues;
     size_t bytes = 0;
     uint64_t sequence = 0, evicted = 0, dropped = 0, unfinished = 0;
@@ -224,7 +226,7 @@ struct gua_testing_trace {
         return identified(ok(obj({{"stepId", str(step.id)}})), step.id);
     }
 
-    Result blob(Step& step, const Json& command, bool observation)
+    Result blob(Step& step, const Json& command, bool observation, const Json* metadata = nullptr)
     {
         auto data = obj();
         std::string observation_id;
@@ -244,6 +246,7 @@ struct gua_testing_trace {
             data = obj({{"observationId", str(observation_id)}, {"channel", field(command, "channel", Json::string)},
                 {"reason", field(command, "reason", Json::string)}, {"availability", str(availability)},
                 {"host", host}, {"continuity", str(text(command, "continuity", "unverified"))}});
+            if (metadata) data.fields["metadata"] = *metadata;
         } else {
             allow(command, {"op", "stepId", "schema", "content", "sensitive"});
             data.fields["schema"] = field(command, "schema", Json::string);
@@ -288,6 +291,8 @@ struct gua_testing_trace {
         return ok(obj());
     }
 
+    Result observations(const Json& command);
+
     Result write(const Json& command)
     {
         auto op = text(command, "op");
@@ -307,6 +312,7 @@ struct gua_testing_trace {
         }
         if (op == "flush") return checkpoint(false);
         if (op == "captureFailure") return capture_failure(command);
+        if (op == "observeInterval") return observations(command);
         if (stopped) stop("detail-stopped");
         if (op == "begin") return begin(command);
         if (op == "phase") {
@@ -382,6 +388,82 @@ struct gua_testing_trace {
         return ok(obj());
     }
 };
+
+Result gua_testing_trace::observations(const Json& command)
+{
+    auto kind = text(command, "kind");
+    bool first = kind == "start", poll = kind == "poll";
+    auto interval_id = first ? new_id() : text(command, "intervalId");
+    if (kind == "release") {
+        allow(command, {"op", "kind", "intervalId"});
+        require(intervals.erase(interval_id) == 1, "invalid_interval");
+        return ok(obj());
+    }
+    allow(command, {"op", "kind", "intervalId", "stepId", "reason", "data"});
+    require(first || poll || kind == "snapshot", "invalid_interval_operation");
+    require(first ? !find(command, "intervalId") && intervals.size() < 64 : intervals.contains(interval_id),
+        "invalid_interval");
+    trace_observe::Interval initial;
+    auto& interval = first ? initial : intervals.at(interval_id);
+    const auto& reason = field(command, "reason", Json::string);
+    require(!reason.text.empty(), "invalid_observation");
+    trace_observe::Projection projection;
+    auto& availability = projection.availability;
+    auto& publication = projection.publication;
+    if (poll && !interval.broken.empty()) availability = interval.broken;
+    else if (auto* data = find(command, "data"); data && data->type != Json::null) {
+        try {
+            projection.prepare(*data, redaction, profile, interval, first, poll);
+        } catch (const Failure&) { projection = {}; }
+          catch (const gua_value_detail::failure&) { projection = {}; }
+    }
+
+    const bool available = availability == "available";
+    if (!available) {
+        issue("observe-" + availability);
+        if (poll) interval.broken = availability;
+    }
+    size_t changes = 0;
+    try {
+        if (stopped) stop("detail-stopped");
+        auto& step = lookup(text(command, "stepId"));
+        if (poll && available) {
+            const auto& catalogs = command.at("data").at("catalogs").items;
+            for (const auto& change : projection.rows.items) {
+                append(step, "observation.change", obj({{"channel", str("observe")}, {"reason", reason},
+                    {"intervalId", str(interval_id)}, {"continuity", str("continuous")},
+                    {"change", change.at("kind")}, {"host", trace_observe::host(change)},
+                    {"received", change}, {"catalogs", catalogs[changes]}}));
+                ++changes;
+            }
+            interval.sequence = projection.sequence;
+        } else {
+            auto host = publication.type == Json::null
+                ? obj({{"sourceId", str(interval.source)}, {"sessionEpoch", str(std::to_string(interval.epoch))}})
+                : trace_observe::host(publication);
+            auto metadata = obj({{"intervalId", str(interval_id)}, {"publication", publication}});
+            auto observation = obj({{"channel", str("observe")}, {"reason", reason}, {"host", host},
+                {"availability", str(availability)},
+                {"continuity", str(first && available ? "subscription-start" : "unverified")}});
+            if (available) {
+                observation.fields["content"] = obj({{"entries", std::move(projection.rows)},
+                    {"catalogs", command.at("data").at("catalogs")}});
+            }
+            blob(step, observation, true, &metadata);
+            if (available && first) {
+                initial.source = text(publication, "sourceId");
+                initial.epoch = numeric<uint64_t>(command.at("data").at("document").at("sessionEpoch"));
+                initial.sequence = projection.sequence;
+                intervals.emplace(interval_id, std::move(initial));
+            }
+        }
+    } catch (...) {
+        issue("observe-storage-gap");
+        if (interval.broken.empty()) interval.broken = "gap";
+        throw;
+    }
+    return ok(obj({{"availability", str(availability)}, {"intervalId", str(interval_id)}, {"changes", num(changes)}}));
+}
 
 extern "C" gua_testing_result_t* gua_testing_trace_create_v1(
     const char* directory, const char* options_json, gua_testing_trace_t** trace)

@@ -1,4 +1,6 @@
-use gua_sdk::{Action, Gesture, Inputs, Node, Profile, Result, Runtime, json, testing::*};
+use gua_sdk::{
+    Action, Gesture, Inputs, Node, Profile, Result, Runtime, Source, Value, json, testing::*,
+};
 use std::{
     fs,
     path::Path,
@@ -79,11 +81,11 @@ pub fn exchange(dir: &Path, managed: bool) -> Result<()> {
         assert!(data.issues.is_empty(), "{:?}", data.issues);
         assert_eq!(data.manifest["quality"]["issues"], json!([]));
         assert_eq!(data.manifest["primaryOutcome"], "passed");
-        assert_eq!(data.events.len(), 9);
+        assert_eq!(data.events.len(), 11);
         assert_eq!(data.events[2]["type"], "request.completion");
         assert_eq!(data.events[2]["data"]["request"]["requestId"], "1");
         assert_eq!(data.events[2]["data"]["hostConfirmed"], true);
-        assert_eq!(data.blobs.len(), 5);
+        assert_eq!(data.blobs.len(), 6);
         let projection =
             |index: usize| &data.blobs[data.events[index]["data"]["blob"].as_str().unwrap()];
         assert_eq!(data.events[5]["type"], "observation");
@@ -100,6 +102,28 @@ pub fn exchange(dir: &Path, managed: bool) -> Result<()> {
         );
         assert_eq!(projection(7)["steps"].as_array().unwrap().len(), 1);
         assert_eq!(projection(7)["steps"][0]["requestId"], "1");
+        assert_eq!(data.events[8]["type"], "observation");
+        assert_eq!(data.events[8]["data"]["channel"], "observe");
+        let before = projection(8);
+        assert_eq!(before["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(before["entries"][0]["value"]["value"], 5);
+        assert_eq!(before["catalogs"], json!([{}]));
+        assert_eq!(data.events[9]["type"], "observation.change");
+        assert!(validate_json(
+            "trace.schema.json",
+            &data.events[9].to_string()
+        )?);
+        let delta = &data.events[9]["data"];
+        assert_eq!(delta["change"], "changed");
+        assert_eq!(delta["continuity"], "continuous");
+        assert!(delta["intervalId"].is_string());
+        assert_eq!(
+            delta["intervalId"],
+            data.events[8]["data"]["metadata"]["intervalId"]
+        );
+        assert_eq!(delta["received"]["before"]["value"], 5);
+        assert_eq!(delta["received"]["after"]["value"], 6);
+        assert!(delta["received"]["registrationId"].is_string());
         assert!(
             data.blobs
                 .values()
@@ -136,6 +160,15 @@ pub fn exchange(dir: &Path, managed: bool) -> Result<()> {
     let mut recording = Recording::default();
     recording.append(&result, Duration::ZERO, None, None)?;
     recording.save(&dir.join("native.json"))?;
+    let fixture: gua_sdk::Json = fs::read_to_string(dir.join("testing-v1.json"))?.parse()?;
+    for (name, count) in [("mixed", 2), ("mcpRecording", 3)] {
+        let v2 = Recording::parse(&fixture[name].to_string())?;
+        assert_eq!(v2.document()["schemaVersion"], 2);
+        assert_eq!(v2.document()["steps"].as_array().unwrap().len(), count);
+        let path = dir.join(format!("{name}.json"));
+        v2.save(&path)?;
+        assert_eq!(Recording::load(&path)?.document(), &fixture[name]);
+    }
     let mut trace = Trace::new(
         dir,
         &json!({"captureMode":"streaming","savePolicy":"always","secrets":["fixture-secret"]}),
@@ -175,6 +208,13 @@ pub fn exchange(dir: &Path, managed: bool) -> Result<()> {
         || host.context.world(),
     )?;
     observations.recording(&step, Profile::Debug, &recording)?;
+    let owner = host.context.observe_owner(Source::World)?;
+    let score = owner.property("score", true, false)?;
+    score.notify(&Value::parse(r#"{"type":"integer","value":5}"#, None)?)?;
+    let mut cursor = observations.watch_observations(&step, "before", &host.context)?;
+    score.notify(&Value::parse(r#"{"type":"integer","value":6}"#, None)?)?;
+    assert_eq!(cursor.poll(&step, "input-complete", &wait)?, 1);
+    drop(cursor);
     observations.end(&step, "passed")?;
     assert_eq!(observations.complete("passed")?["saved"], true);
     fs::write(dir.join("observation-trace-id"), observations.id())?;

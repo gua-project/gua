@@ -103,7 +103,7 @@ static async Task Artifacts(string dir, bool rust)
     {
         var observed = GuaTraceReader.Read(FileAt(File.ReadAllText(FileAt("observation-trace-id"))));
         Check(observed.Issues.Count == 0 && observed.Manifest.Quality.Issues.Count == 0
-            && observed.Events.Count == 6 && observed.Blobs.Count == 4, "Rust observation trace");
+            && observed.Events.Count == 8 && observed.Blobs.Count == 5, "Rust observation trace");
         JsonElement Blob(int i) => observed.Blobs[observed.Events[i].Data.GetProperty("blob").GetString()!];
         Check(observed.Events[1].Data.GetProperty("availability").GetString() == "available"
             && observed.Events[1].Data.GetProperty("host").GetProperty("sessionEpoch").GetString() == "1"
@@ -114,6 +114,21 @@ static async Task Artifacts(string dir, bool rust)
             && observed.Events[4].Data.GetProperty("schema").GetString() == "gua.recording.references.v1"
             && Blob(4).GetProperty("steps").GetArrayLength() == 1
             && Blob(4).GetProperty("steps")[0].GetProperty("requestId").GetString() == "1", "Rust recording projection");
+        var before = observed.Events[5].Data;
+        var delta = observed.Events[6].Data;
+        var received = delta.GetProperty("received");
+        Check(before.GetProperty("channel").GetString() == "observe"
+            && before.GetProperty("continuity").GetString() == "subscription-start"
+            && Blob(5).GetProperty("entries").GetArrayLength() == 1
+            && Blob(5).GetProperty("entries")[0].GetProperty("value").GetProperty("value").GetInt32() == 5
+            && Blob(5).GetProperty("catalogs").GetArrayLength() == 1
+            && observed.Events[6].Type == "observation.change"
+            && delta.GetProperty("intervalId").GetString() == before.GetProperty("metadata").GetProperty("intervalId").GetString()
+            && delta.GetProperty("continuity").GetString() == "continuous"
+            && delta.GetProperty("change").GetString() == "changed"
+            && received.GetProperty("registrationId").ValueKind == JsonValueKind.String
+            && received.GetProperty("before").GetProperty("value").GetInt32() == 5
+            && received.GetProperty("after").GetProperty("value").GetInt32() == 6, "Rust Observe interval");
         var plan = GuaTimedSegmentFile.Load(FileAt("native-timed.json"));
         Check(plan.Inputs.Count == 3 && plan.Inputs[1] is { Sensitive: true, SecretKey: "phrase", Value: null }
             && plan.Inputs[2].OffsetMilliseconds == 20, "Rust timed plan");
@@ -170,6 +185,16 @@ static async Task Artifacts(string dir, bool rust)
             }), "managed timed result");
         Check(!string.IsNullOrEmpty(GuaTraceCapture.Ui(sender, step, local, "game", "after")), "managed UI observation");
         Check(GuaRecordingTrace.Attach(sender, step, recording), "managed recording projection");
+        using var owner = local.CreateObserveOwner(GuaObserveSource.World);
+        var score = 5;
+        using var property = owner.Property("score", () => GuaValue.Integer(score));
+        property.Notify();
+        using (var cursor = GuaTraceObservations.Subscribe(sender, step, local))
+        {
+            score = 6;
+            property.Notify();
+            Check(cursor.Poll(step, "input-complete"), "managed Observe change");
+        }
         sender.EndStep(step, GuaTraceOutcome.Passed);
         Check(await sender.CompleteAsync(GuaTraceOutcome.Passed), "C# trace storage");
         File.WriteAllText(FileAt("managed-trace-id"), sender.TraceId);

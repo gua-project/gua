@@ -309,6 +309,155 @@ fn capture_failure_is_correlated_with_full_or_stopped_trace() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn trace_observe_interval_keeps_numbers_and_sticky_gap_and_stale() -> Result<()> {
+    use gua_sdk::{Profile, Reset, Runtime, Source, Value};
+    let root = Temp::new("intervals");
+    let mut t = Trace::new(&root.0, &json!({}))?;
+    let step = t.begin("assertion", "Score")?;
+    let rt = Runtime::new()?;
+    rt.publish("game", &[])?;
+    let owner = rt.observe_owner(Source::World)?;
+    let score = owner.property("score", true, false)?;
+    let set = |n: i64| {
+        score.notify(&Value::parse(
+            &json!({"type":"integer","value":n}).to_string(),
+            None,
+        )?)
+    };
+    set(1)?;
+    let wait = Wait::default();
+    let mut independent = rt.subscribe(Profile::Debug, true)?;
+    let mut sub = t.watch_observations(&step, "before", &rt)?;
+    let first = sub.interval_id().to_string();
+    set(2)?;
+    sub.snapshot(&step, "during", &wait)?;
+    assert_eq!(sub.poll(&step, "after", &wait)?, 1);
+    assert_eq!(sub.poll(&step, "empty", &wait)?, 0);
+    assert_eq!(
+        independent.poll()?["document"]["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    rt.observe_limits(1, 1024 * 1024)?;
+    set(3)?;
+    set(4)?;
+    for _ in 0..2 {
+        let err = sub.poll(&step, "overrun", &wait).unwrap_err();
+        assert_eq!(err.code, status::UNCONFIRMED);
+        assert_eq!(err.details["availability"], "gap");
+    }
+    let mut sub = sub.resubscribe(&step, "resynchronized", &wait)?;
+    assert_ne!(sub.interval_id(), first);
+    rt.reset(Reset::default())?;
+    for _ in 0..2 {
+        let err = sub.poll(&step, "reset", &wait).unwrap_err();
+        assert_eq!(err.details["availability"], "stale");
+    }
+    t.end(&step, "passed")?;
+    assert_eq!(t.complete("passed")?["saved"], true);
+    assert_eq!(
+        sub.snapshot(&step, "closed", &wait).unwrap_err().operation,
+        "trace closed"
+    );
+    let data = TraceData::read(&root.0.join(t.id()))?;
+    assert_eq!(data.events.len(), 10);
+    assert_eq!(data.blobs.len(), 3);
+    assert_eq!(data.manifest["primaryOutcome"], "passed");
+    let before = &data.events[1]["data"];
+    assert_eq!(before["metadata"]["intervalId"], first);
+    assert!(before["metadata"]["publication"]["sequence"].is_string());
+    assert_eq!(before["continuity"], "subscription-start");
+    assert_eq!(data.events[2]["data"]["continuity"], "unverified");
+    assert_eq!(data.events[3]["type"], "observation.change");
+    #[cfg(feature = "schemas")]
+    assert!(gua_sdk::distribution::validate_json(
+        "trace.schema.json",
+        &data.events[3].to_string()
+    )?);
+    let event = &data.events[3]["data"];
+    assert_eq!(event["intervalId"], first);
+    assert_eq!(event["continuity"], "continuous");
+    assert_eq!(event["change"], "changed");
+    assert!(event["received"]["ownerId"].is_string());
+    assert_eq!(event["received"]["before"]["value"], 1);
+    assert_eq!(event["received"]["after"]["value"], 2);
+    assert_eq!(event["catalogs"], json!({}));
+    for (index, reason) in [(4, "gap"), (5, "gap"), (7, "stale"), (8, "stale")] {
+        let missing = &data.events[index]["data"];
+        assert_eq!(missing["availability"], reason);
+        assert!(missing.get("blob").is_none());
+        assert!(
+            data.manifest["quality"]["issues"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(format!("observe-{reason}")))
+        );
+    }
+    assert_eq!(data.issues, ["observation-gap", "observation-stale"]);
+    Ok(())
+}
+
+#[test]
+fn trace_observe_remote_rejects_profile_mismatch_and_secret_changes() -> Result<()> {
+    use gua_sdk::{Runtime, Source, Value};
+    use std::net::TcpListener;
+    let root = Temp::new("observe-secrets");
+    let rt = Runtime::new()?;
+    rt.publish("game", &[])?;
+    let owner = rt.observe_owner(Source::World)?;
+    let property = owner.property("item", true, false)?;
+    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    rt.start_bridge(port)?;
+    let wait = Wait::default();
+    let mut player = Trace::new(&root.0, &json!({"profile":"player"}))?;
+    let step = player.begin("mark", "profile")?;
+    let err = player
+        .watch_remote(&step, "before", Client::loopback(port)?, &wait)
+        .err()
+        .unwrap();
+    assert_eq!(err.details["availability"], "failed");
+    player.end(&step, "passed")?;
+    assert_eq!(player.complete("passed")?["saved"], true);
+    let rejected = TraceData::read(&root.0.join(player.id()))?;
+    assert!(rejected.blobs.is_empty());
+    assert_eq!(rejected.issues, ["observation-failed"]);
+    assert!(
+        rejected.manifest["quality"]["issues"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("observe-failed"))
+    );
+    let mut trace = Trace::new(&root.0, &json!({"secrets":["private-game-value"]}))?;
+    let step = trace.begin("mark", "secret")?;
+    let mut sub = trace.watch_remote(&step, "before", Client::loopback(port)?, &wait)?;
+    property.notify(&Value::parse(r#"{"type":"string","value":"ok"}"#, None)?)?;
+    property.notify(&Value::parse(
+        r#"{"type":"string","value":"private-game-value"}"#,
+        None,
+    )?)?;
+    for _ in 0..2 {
+        let err = sub.poll(&step, "after", &wait).unwrap_err();
+        assert_eq!(err.details["availability"], "failed");
+    }
+    drop(sub);
+    trace.end(&step, "passed")?;
+    assert_eq!(trace.complete("passed")?["saved"], true);
+    let data = TraceData::read(&root.0.join(trace.id()))?;
+    assert_eq!(data.events.len(), 5);
+    assert_eq!(data.blobs.len(), 1);
+    assert_eq!(data.events[1]["data"]["availability"], "available");
+    assert!(
+        data.events
+            .iter()
+            .all(|e| e["type"] != "observation.change")
+    );
+    assert!(!format!("{data:?}").contains("private-game-value"));
+    Ok(())
+}
+
 #[cfg(feature = "schemas")]
 #[test]
 fn trace_tree_capture_checks_profile_epoch_and_recording_references() -> Result<()> {

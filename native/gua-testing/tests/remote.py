@@ -64,9 +64,15 @@ if __name__ == "__main__":
     parser.add_argument("--host", required=True)
     parser.add_argument("--legacy-click", action="store_true")
     parser.add_argument("--cwd", type=Path)
+    parser.add_argument("--saved-v2", type=Path, help="Replay saved mixed and MCP v2 files through another SDK")
     parser.add_argument("--fixture", type=Path, default=Path(__file__).resolve().parents[3] / "protocol/fixtures/testing-v1.json")
     parser.add_argument("client", nargs="+")
     args = parser.parse_args()
+    if args.saved_v2 is not None:
+        for mode, name in [("input-success", "mixed"), ("input-mcp", "mcpRecording")]:
+            run(args.host, args.client, mode, args.cwd, args.saved_v2 / f"{name}.json")
+        print("Verified mixed and MCP v2 files with an independent replay client")
+        raise SystemExit(0)
     modes = ["success", "failure", "missing", "wrong", "duplicate", "late", "cancel", "disconnect", "reset"]
     if args.legacy_click:
         modes.append("legacy-duplicate")

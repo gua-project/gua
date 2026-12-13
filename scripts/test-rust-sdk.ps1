@@ -95,6 +95,7 @@ try {
     $tester = Join-Path $testBin "test$suffix"
     $consumer = Join-Path $testBin "rust-consumer$suffix"
     $fixture = Join-Path $root 'protocol/fixtures/testing-v1.json'
+    Copy-Item -LiteralPath $fixture -Destination $data
     Copy-Item -LiteralPath (Join-Path $root 'protocol/fixtures/timed-testing-v1.json') -Destination $data
     [IO.File]::WriteAllBytes((Join-Path $data 'frame.png'), [byte[]](Get-Content -LiteralPath $fixture -Raw | ConvertFrom-Json).png)
 
@@ -111,6 +112,7 @@ try {
         & (Join-Path $source 'network.ps1') -Python $Python -Client $consumer -Work $data
         Invoke-RustSdkCheck $Python @('-B', (Join-Path $root 'native/gua-testing/tests/remote.py'), '--host', $server, '--cwd', $app, $consumer)
         Invoke-RustSdkCheck $consumer @('--produce',$data)
+        Invoke-RustSdkCheck $Python @('-B', (Join-Path $root 'native/gua-testing/tests/remote.py'), '--host', $server, '--cwd', $app, '--saved-v2', $data, 'dotnet', $managed)
         Invoke-RustSdkCheck dotnet @($managed,'--rust-artifacts',$data)
         Invoke-RustSdkCheck $consumer @('--consume',$data)
         $manifest = Join-Path $native 'sdk.json'

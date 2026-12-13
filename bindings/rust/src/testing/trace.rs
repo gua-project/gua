@@ -1,5 +1,7 @@
 use super::*;
 use crate::Profile;
+mod observations;
+pub use observations::TraceObservations;
 #[cfg(feature = "schemas")]
 mod capture;
 #[cfg(feature = "schemas")]
@@ -10,9 +12,26 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read},
     path::Path,
+    rc::{Rc, Weak},
 };
 
 struct Writer(NonNull<gua_testing_trace_t>);
+impl Writer {
+    fn write(&self, command: Json) -> Result<Report> {
+        let event = cstr(&command.to_string())?;
+        // Rc is confined to the caller's thread. The native writer makes
+        // no callbacks, so these synchronous writes cannot overlap.
+        Report::take("trace write", unsafe {
+            gua_testing_trace_write_v1(self.0.as_ptr(), event.as_ptr())
+        })
+    }
+    fn check_open(&self) -> Result<()> {
+        if self.write(json!({"op":"status"}))?.details["finalized"] != false {
+            return Err(Error::invalid("trace closed"));
+        }
+        Ok(())
+    }
+}
 impl Drop for Writer {
     fn drop(&mut self) {
         unsafe { gua_testing_trace_destroy(self.0.as_ptr()) }
@@ -22,7 +41,7 @@ impl Drop for Writer {
 /// Trace v1 writer. Complete explicitly to inspect storage separately from
 /// the fixed primary outcome. Dropping an open trace interrupts it.
 pub struct Trace {
-    writer: Writer,
+    writer: Rc<Writer>,
     id: String,
     profile: Profile,
     #[cfg(feature = "schemas")]
@@ -47,7 +66,7 @@ impl Trace {
         let writer = NonNull::new(raw).map(Writer);
         let report = Report::take("trace create", result)?;
         Ok(Self {
-            writer: writer.ok_or(Error::new("trace", status::INTERNAL))?,
+            writer: Rc::new(writer.ok_or(Error::new("trace", status::INTERNAL))?),
             id: report.text()?.to_owned(),
             profile: if options["profile"] == "player" {
                 Profile::Player
@@ -63,10 +82,7 @@ impl Trace {
     }
     /// Also supports observe, phase, primary, record, correlate and status.
     pub fn write(&mut self, command: Json) -> Result<Report> {
-        let event = cstr(&command.to_string())?;
-        Report::take("trace write", unsafe {
-            gua_testing_trace_write_v1(self.writer.0.as_ptr(), event.as_ptr())
-        })
+        self.writer.write(command)
     }
     pub fn begin(&mut self, kind: &str, label: &str) -> Result<String> {
         Ok(self
@@ -432,6 +448,10 @@ impl TraceData {
                 ),
             }
         }
+        // Match the managed reader's distinct, first-seen issue list. Each
+        // missing observation remains present separately in the event stream.
+        let mut seen = HashSet::new();
+        issues.retain(|issue| seen.insert(issue.clone()));
         Ok(Self {
             manifest,
             events,

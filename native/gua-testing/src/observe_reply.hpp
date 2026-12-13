@@ -98,6 +98,11 @@ inline void envelope(const Json& result, bool changes)
             allow(catalog, {"before", "after"});
             sample(row, catalog, "before", "beforeStatus", "beforeError");
             sample(row, catalog, "after", "afterStatus", "afterError");
+            if (kind == "added") require(find(row, "after") && !find(row, "before"));
+            if (kind == "removed") require(find(row, "beforeStatus") && !find(row, "afterStatus"));
+            if (kind == "changed") require(find(row, "before") && find(row, "after"));
+            if (kind == "unavailable") require(find(row, "afterError") != nullptr);
+            if (kind == "recovered") require(find(row, "beforeError") && find(row, "after"));
         } else {
             allow(row, {"ownerId","registrationId","source","runtimeId","name","status","value","error"});
             field(row, "status", Json::string);
