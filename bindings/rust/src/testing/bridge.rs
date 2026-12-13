@@ -199,9 +199,6 @@ impl Client {
         Ok(RemoteSubscription {
             client: Some(self),
             id,
-            source: reply["snapshot"]["document"]["sourceId"].clone(),
-            profile: reply["snapshot"]["document"]["profile"].clone(),
-            epoch: reply["snapshot"]["document"]["sessionEpoch"].clone(),
             initial: reply["snapshot"].take(),
         })
     }
@@ -271,9 +268,6 @@ impl Client {
 pub struct RemoteSubscription {
     client: Option<Client>,
     id: u64,
-    source: Json,
-    profile: Json,
-    epoch: Json,
     pub initial: Json,
 }
 impl RemoteSubscription {
@@ -283,22 +277,12 @@ impl RemoteSubscription {
             .ok_or(Error::new("lost cursor", status::DISCONNECTED))
     }
     pub fn poll(&mut self, wait: &Wait) -> Result<Json> {
-        let result = self
-            .client()?
-            .remote(
-                json!({"type":"poll_observations","subscriptionId":self.id}),
-                wait,
-            )
-            .and_then(|data| {
-                let doc = &data["document"];
-                if doc["sourceId"] != self.source
-                    || doc["profile"] != self.profile
-                    || (doc["sessionEpoch"] != self.epoch && doc["status"] != "stale_session")
-                {
-                    return Err(Error::new("Observe cursor identity", status::UNCONFIRMED));
-                }
-                Ok(data)
-            });
+        // The shared transport validates identity and sequence against
+        // its own cursor, independent of the caller's copy of initial.
+        let result = self.client()?.remote(
+            json!({"type":"poll_observations","subscriptionId":self.id}),
+            wait,
+        );
         // An explicit rejection has a known outcome and does not move
         // the cursor. A lost or malformed success may have advanced it.
         if matches!(&result,Err(e) if !matches!(e.code,status::REJECTED|status::UNSUPPORTED)) {

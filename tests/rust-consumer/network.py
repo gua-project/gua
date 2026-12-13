@@ -20,7 +20,7 @@ def read_text(stream):
     return bytes(b ^ mask[i % 4] for i, b in enumerate(data))
 
 
-def observe(tls, stream, mode):
+def exercise_replies(tls, stream, mode):
     def exchange(request, result, *, rejected=False):
         command = json.loads(read_text(stream))
         assert command["type"] == request
@@ -31,15 +31,34 @@ def observe(tls, stream, mode):
         length = bytes([len(data)]) if len(data) < 126 else b"\x7e" + struct.pack(">H", len(data))
         tls.sendall(b"\x81" + length + data)
 
+    if mode == "tls-input-epoch":
+        exchange("get_context_status", {"sessionEpoch": 1})
+        exchange("key_down", {"requestId": 1})
+        exchange("get_context_status", {"sessionEpoch": 1})
+        exchange("poll_game_input", {"requestId": 1, "completed": True, "sessionEpoch": 2,
+                                     "succeeded": True, "errorCode": 0})
+        # An implementation that trusts the next status instead of checking
+        # the receipt would see the original epoch again.
+        try:
+            if stream.peek(1):
+                exchange("get_context_status", {"sessionEpoch": 1})
+        except (ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError):
+            pass
+        return
+
     exchange("get_version", {"abiVersion": 1, "protocolSchemaVersion": "2", "capabilities": ["observe_v1"]})
     meta = {"schemaVersion": 1, "sourceId": "host", "sessionEpoch": 1, "profile": "debug",
-            "sequence": 0, "revision": 0, "uiFrame": 1, "uiRevision": 1, "worldFrame": 0, "worldRevision": 0}
+            "sequence": 1, "revision": 1, "uiFrame": 1, "uiRevision": 1, "worldFrame": 0, "worldRevision": 0}
     snapshot = {"document": dict(meta, kind="snapshot", entries=[]), "catalogs": []}
     response = {"subscriptionId": 17, "snapshot": snapshot}
     if mode == "tls-subscribe-id":
         response["subscriptionId"] = 2**53
     if mode == "tls-subscribe-empty":
         response["snapshot"] = {}
+    if mode == "tls-subscribe-name":
+        snapshot["document"]["entries"].append({"ownerId": 1, "registrationId": 1, "source": "world",
+                                                "runtimeId": "", "name": "", "status": "unavailable", "error": 1})
+        snapshot["catalogs"].append({})
     exchange("subscribe_observations", response)
     if mode.startswith("tls-poll"):
         delta = {"document": dict(meta, kind="changes", status="ok", events=[]), "catalogs": []}
@@ -52,6 +71,10 @@ def observe(tls, stream, mode):
                 delta["catalogs"].append({})
             if mode == "tls-poll-host":
                 delta["document"]["sourceId"] = "other"
+            if mode == "tls-poll-skip":
+                delta["document"]["sequence"] = 4
+            if mode == "tls-poll-sticky":
+                exchange("poll_observations", {"document": dict(delta["document"], status="gap"), "catalogs": []})
             exchange("poll_observations", None if mode == "tls-poll-null" else delta)
     try:
         assert not stream.read(1), "unexpected retry on a lost cursor"
@@ -80,10 +103,10 @@ def peer(tls, mode, secret):
         ack = {"tls-ok": b'{"type":"authenticated"}',
                "tls-bad-ack": b'{"type":"authenticated","other":true}',
                "tls-duplicate": b'{"type":"authenticated","type":"authenticated"}'}.get(mode)
-        if mode.startswith(("tls-subscribe", "tls-poll")):
+        if mode.startswith(("tls-subscribe", "tls-poll", "tls-input")):
             ack = b'{"type":"authenticated"}'
             tls.sendall(bytes([129, len(ack)]) + ack)
-            return observe(tls, stream, mode)
+            return exercise_replies(tls, stream, mode)
         if ack:
             tls.sendall(bytes([129, len(ack)]) + ack)
         if mode == "tls-ok":
@@ -112,7 +135,7 @@ def run(client, directory, native_tls):
     ctx.load_cert_chain(directory / "localhost.pem", directory / "localhost.key")
     for mode in ("tls-untrusted", "tls-wrong-name", "tls-bad-ack", "tls-duplicate", "tls-cancel", "tls-ok",
                  "tls-subscribe-empty", "tls-subscribe-id", "tls-poll-null", "tls-poll-count", "tls-poll-host",
-                 "tls-poll-reject"):
+                 "tls-poll-reject", "tls-subscribe-name", "tls-poll-skip", "tls-poll-sticky", "tls-input-epoch"):
         key = secrets.token_hex(32)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))

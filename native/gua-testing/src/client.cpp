@@ -204,6 +204,8 @@ struct Operation {
             if (guard) guard->apply(command);
             auto receipt = client.remote->request(std::move(command), budget);
             request = numeric<uint64_t>(receipt.at("requestId"));
+            if (find(receipt, "sessionEpoch") && numeric<uint64_t>(receipt.at("sessionEpoch")) != epoch)
+                throw Failure{GUA_TESTING_UNCONFIRMED, "stale_session"};
         } else {
             int code = gua_enqueue_action(client.context, &desc, &request);
             if (code != GUA_ACTION_ACCEPTED) {

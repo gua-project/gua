@@ -63,12 +63,7 @@ struct Projection {
         }
         availability = "gap";
         if (text(document, "status") != "ok") return;
-        auto next = interval.sequence;
-        for (const auto& change : document.at("events").items) {
-            if (next == UINT64_MAX || numeric<uint64_t>(change.at("sequence")) != next + 1) return;
-            ++next;
-        }
-        if (next == sequence) availability = "available";
+        if (observe_reply::continuous(document, interval.sequence)) availability = "available";
     }
 };
 } // namespace gua::test_detail::trace_observe

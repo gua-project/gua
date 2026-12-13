@@ -107,6 +107,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $release "examples/test$suffix") -Destination $tester
         Invoke-RustSdkCheck cargo @('build','--release','--locked','--manifest-path','tests/rust-consumer/Cargo.toml')
         Copy-Item -LiteralPath (Join-Path $release "rust-consumer$suffix") -Destination $consumer
+        # The distributed crate's own tests must also be self-contained.
+        Invoke-RustSdkCheck cargo @('test','--release','--locked','--manifest-path','bindings/rust/Cargo.toml','--all-features','--lib')
         Invoke-RustSdkCheck $consumer @('--launch',$game,(Get-FileHash -LiteralPath $game).Hash,$data)
         Invoke-RustSdkCheck $Python @('-B', (Join-Path $app 'game.py'), '--game', $game, '--tester', $tester, '--consumer', $consumer, '--managed', $managed)
         & (Join-Path $source 'network.ps1') -Python $Python -Client $consumer -Work $data

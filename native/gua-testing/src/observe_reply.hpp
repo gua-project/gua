@@ -79,7 +79,7 @@ inline void envelope(const Json& result, bool changes)
         require(source == "ui" || source == "object" || source == "world");
         require(numeric<uint64_t>(row.at("ownerId")) && numeric<uint64_t>(row.at("registrationId")));
         field(row, "runtimeId", Json::string);
-        field(row, "name", Json::string);
+        require(!field(row, "name", Json::string).text.empty());
         if (changes) {
             allow(row, {"schemaVersion","sourceId","sessionEpoch","profile","sequence","revision",
                 "uiFrame","uiRevision","worldFrame","worldRevision","ownerId","registrationId",
@@ -112,15 +112,62 @@ inline void envelope(const Json& result, bool changes)
     }
 }
 
-inline void verify(const std::string& command, const Json& result)
+// Call after envelope(). A successful empty poll must leave the cursor
+// unchanged. Neither the document's high-water mark nor individual events
+// may skip a notification.
+inline bool continuous(const Json& document, uint64_t cursor)
 {
-    if (command == "subscribe_observations") {
-        allow(result, {"subscriptionId", "snapshot"});
-        auto id = numeric<uint64_t>(result.at("subscriptionId"));
-        require(id > 0 && id <= 9007199254740991ULL);
-        envelope(result.at("snapshot"), false);
-    } else if (command == "get_observe_snapshot") envelope(result, false);
-    else if (command == "poll_observations") envelope(result, true);
-    else if (command == "unsubscribe_observations") require(result.type == Json::null);
+    for (const auto& change : document.at("events").items) {
+        if (cursor == UINT64_MAX || numeric<uint64_t>(change.at("sequence")) != cursor + 1) return false;
+        ++cursor;
+    }
+    return cursor == numeric<uint64_t>(document.at("sequence"));
 }
+
+// Each connection owns its own subscription IDs. Validate before returning
+// to any binding, including callers of the low-level bridge command.
+class Subscriptions {
+    struct Cursor {
+        std::string source, profile;
+        uint64_t epoch, sequence;
+        bool gap = false, stale = false;
+
+        void advance(const Json& document)
+        {
+            require(text(document, "sourceId") == source && text(document, "profile") == profile);
+            const auto status = text(document, "status");
+            if (status == "stale_session") { stale = true; return; }
+            require(!stale && numeric<uint64_t>(document.at("sessionEpoch")) == epoch);
+            if (status == "gap") { gap = true; return; }
+            require(!gap && continuous(document, sequence));
+            sequence = numeric<uint64_t>(document.at("sequence"));
+        }
+    };
+    std::map<uint64_t, Cursor> cursors;
+
+public:
+    void verify(const Json& command, const Json& result)
+    {
+        const auto type = text(command, "type");
+        if (type == "subscribe_observations") {
+            allow(result, {"subscriptionId", "snapshot"});
+            const auto id = numeric<uint64_t>(result.at("subscriptionId"));
+            require(id > 0 && id <= 9007199254740991ULL && cursors.size() < 64);
+            envelope(result.at("snapshot"), false);
+            const auto& doc = result.at("snapshot").at("document");
+            require(cursors.emplace(id, Cursor{text(doc, "sourceId"), text(doc, "profile"),
+                numeric<uint64_t>(doc.at("sessionEpoch")), numeric<uint64_t>(doc.at("sequence"))}).second);
+        } else if (type == "get_observe_snapshot") {
+            envelope(result, false);
+        } else if (type == "poll_observations") {
+            auto it = cursors.find(numeric<uint64_t>(command.at("subscriptionId")));
+            require(it != cursors.end());
+            envelope(result, true);
+            it->second.advance(result.at("document"));
+        } else if (type == "unsubscribe_observations") {
+            require(result.type == Json::null);
+            require(cursors.erase(numeric<uint64_t>(command.at("subscriptionId"))) == 1);
+        }
+    }
+};
 } // namespace gua::test_detail::observe_reply

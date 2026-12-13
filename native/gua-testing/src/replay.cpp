@@ -263,6 +263,7 @@ struct InputSession {
                 if (confirmed) args.fields["confirmed"] = boolean(true);
                 auto result = client.remote->request(std::move(args), budget);
                 receipt = numeric<uint64_t>(result.at("requestId"));
+                if (find(result, "sessionEpoch")) check_epoch(numeric<uint64_t>(result.at("sessionEpoch")), epoch);
             } else {
                 auto* value = find(args, verb == "text_input" ? "text" : "value");
                 auto encoded = value ? dump(*value) : "null";
@@ -301,8 +302,10 @@ struct InputSession {
                         return gua_copy_game_input_result_json(client.context, owner, receipt, dst, size);
                     }, budget);
                 budget.check();
-                if (guard && numeric<uint64_t>(result.at("sessionEpoch")) != guard->epoch)
-                    return finish(GUA_TESTING_UNCONFIRMED, "stale_session", false, 0);
+                // Unguarded legacy results may omit the epoch. An explicit
+                // epoch must match even when adjacent status reads agree.
+                if (guard || find(result, "sessionEpoch"))
+                    check_epoch(numeric<uint64_t>(result.at("sessionEpoch")), epoch);
                 if (field(result, "completed", Json::boolean).text == "true") {
                     auto id = numeric<uint64_t>(result.at("requestId"));
                     auto succeeded = field(result, "succeeded", Json::boolean).text == "true";

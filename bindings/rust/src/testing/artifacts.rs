@@ -122,17 +122,13 @@ fn unsuccessful_baseline_replacement_never_publishes_update_success() -> Result<
     let mut baseline = Baseline::new(root.path().join("target"), root.path().join("output"));
     baseline.mode = BaselineMode::Update;
     let output = run_directory(&baseline.artifacts)?;
-    let fixture: Json = serde_json::from_str(include_str!(
-        "../../../../protocol/fixtures/testing-v1.json"
-    ))?;
-    let png: Vec<u8> = serde_json::from_value(fixture["png"].clone())?;
-    let report = compare_png(None, &png, &json!({}))?;
+    let report = snapshot(r#"{"screen":"title","nodes":[]}"#, None, None, &json!({}))?;
+    assert_eq!(report.matched(), Some(false));
+    assert!(!report.bytes().is_empty());
     // Inject a destination conflict between the read and commit. A file
     // cannot atomically replace an existing directory on any desktop RID.
     fs::create_dir(&baseline.path)?;
-    let error = baseline
-        .finish(report, output.clone(), Some(&png))
-        .unwrap_err();
+    let error = baseline.finish(report, output.clone(), None).unwrap_err();
     assert_eq!(error.code, status::STORAGE);
     assert!(baseline.path.is_dir());
     assert!(!output.join("comparison.json").exists());

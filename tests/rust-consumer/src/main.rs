@@ -5,6 +5,7 @@ use gua_sdk::{
 use std::{fs, path::Path, thread, time::Duration};
 mod artifacts;
 mod execution_probe;
+mod unity_probe;
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
@@ -53,10 +54,13 @@ fn main() -> Result<()> {
         println!("Authenticated Rust client read the Rust Runtime over native TLS");
         return Ok(());
     }
-    if args[1] == "--godot" {
+    if matches!(args[1].as_str(), "--godot" | "--unity") {
         let wait = Wait::new(Duration::from_secs(15));
         let client =
             execution::Deadline::new(&wait)?.connect_loopback(args[2].parse().unwrap(), &[])?;
+        if args[1] == "--unity" {
+            return unity_probe::run(&client, &wait);
+        }
         client.wait_for_ui(&wait, |ui| ui["screen"] == "title")?;
         let start = Locator::id("start");
         let receipt = start.click(&client, &wait)?;
@@ -104,6 +108,24 @@ fn main() -> Result<()> {
             });
         }
         let connection = Client::network(endpoint, &key, tls, &wait);
+        if mode == "tls-input-epoch" {
+            let client = connection?;
+            let key = Input::new(InputKind::Keyboard, Operation::Down, "Space");
+            let allowed = Inputs {
+                keyboard: true,
+                ..Inputs::default()
+            };
+            let receipt = client.enqueue_input(&key, allowed, None, &wait)?;
+            assert_eq!((receipt.request_id(), receipt.session_epoch()), (1, 1));
+            let error = receipt.wait(&wait).unwrap_err();
+            assert_eq!((error.code, error.request_id), (status::UNCONFIRMED, 1));
+            assert_eq!(error.details["stage"], "input-completion");
+            assert_eq!(error.details["error"], "stale_session");
+            assert_eq!(error.details["hostConfirmed"], false);
+            assert_eq!(error.details["sideEffectsUnknown"], true);
+            assert_eq!(client.status(&wait).unwrap_err().code, status::DISCONNECTED);
+            return Ok(());
+        }
         if mode.starts_with("tls-subscribe") || mode.starts_with("tls-poll") {
             let subscription = connection?.subscribe(&wait);
             if mode.starts_with("tls-subscribe") {
@@ -113,6 +135,11 @@ fn main() -> Result<()> {
                 );
             } else {
                 let mut subscription = subscription?;
+                if mode == "tls-poll-sticky" {
+                    let gap = subscription.poll(&wait)?;
+                    assert_eq!(gap["document"]["status"], "gap");
+                    assert_eq!(gap["document"]["events"], json!([]));
+                }
                 let error = subscription.poll(&wait).unwrap_err();
                 if mode == "tls-poll-reject" {
                     assert_eq!(error.code, status::REJECTED);

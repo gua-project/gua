@@ -45,6 +45,7 @@ class Connection final : public Loopback {
     Socket socket = none;
     bool closed = false;
     int next_id = 0;
+    observe_reply::Subscriptions subscriptions;
     std::random_device random;
     std::array<char, 8192> input{};
     size_t offset = 0, available = 0;
@@ -334,7 +335,7 @@ public:
                 }
                 if (find(reply, "error")) invalid_reply();
                 try {
-                    observe_reply::verify(text(command, "type"), reply.at("result"));
+                    subscriptions.verify(command, reply.at("result"));
                 } catch (const Failure&) { invalid_reply(); }
                 return reply.at("result");
             }

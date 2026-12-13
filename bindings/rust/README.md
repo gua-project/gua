@@ -32,7 +32,9 @@ For an external test, change that one dependency to
 | `execution` | Network, verified builds, device reservations, process launch/attach and remote profiles |
 
 Use `cargo run` or `cargo test` for local development. Cargo sets the native
-library search path for these commands. For a standalone executable, copy
+library search path for these commands. To check the extracted SDK itself,
+run `cargo test --locked --all-features --lib` in its root directory.
+For a standalone executable, copy
 the platform libraries from `native/` next to the executable and configure
 its loader as shown below. Include `gua_testing` only for test processes.
 Keep the license files with redistributed assets.

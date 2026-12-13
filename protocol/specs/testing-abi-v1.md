@@ -222,7 +222,9 @@ published frame past the receipt's boundary in the same epoch. A failed
 control call cannot prove absence of side effects. Never retry automatically.
 
 A successful enqueue is a receipt only. Never retry after dispatch. Poll the
-same host session for that nonzero request ID. Within a client connection,
+same host session for that nonzero request ID. Any epoch in a receipt or
+completion must match the observed host session, even for an unguarded
+operation whose wire format permits omitting the epoch. Within a client connection,
 require increasing receipts separately for UI and game input (including
 cleanup). Treat repeated or decreasing IDs as unconfirmed before polling.
 `gua_testing_completion_v1` checks ID, action, target (null only for
@@ -291,10 +293,13 @@ absolute RGB deltas and opaque alpha. Masked pixels are black. A
 and has no diff bytes. Invalid buffers fail the operation itself.
 
 Observe replies on this path must follow [Observe transport](observe-transport-v1.md).
-Malformed success replies, including invalid subscription IDs and mismatched
-catalog counts, are unconfirmed and close the connection. An explicit rejection
-of a poll keeps the existing cursor. Disposing a token with an unconfirmed
-unsubscribe closes its owning connection.
+Malformed success replies, including invalid subscription IDs, empty names,
+mismatched catalog counts or skipped changes, are unconfirmed and close the
+connection. Track source, profile, epoch and sequence per subscription. An
+`ok` poll must return every sequence after the cursor through the reported
+sequence. After a gap or stale session, resubscribe before accepting changes.
+An explicit rejection of a poll keeps the existing cursor. Disposing a token
+with an unconfirmed unsubscribe closes its owning connection.
 
 ## Trace
 
