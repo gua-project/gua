@@ -29,14 +29,7 @@ $runtimeDir = Join-Path $build 'native/gua-runtime'
 $source = Join-Path $root 'tests/testing-consumer'
 $runner = Join-Path $root 'native/gua-testing/tests/remote.py'
 $fixture = Join-Path $root 'protocol/fixtures/testing-v1.json'
-$work = [IO.Directory]::CreateTempSubdirectory('gua-testing-consumer-').FullName
-$bin = Join-Path $work 'bin'
-$wrong = Join-Path $bin 'wrong'
-$server = Join-Path $work 'server'
-$data = Join-Path $work 'exchange'
-$sdk = Join-Path $work 'sdk'
-$cpp = Join-Path $work 'cpp'
-$cs = Join-Path $work 'cs'
+$temporary = [IO.Directory]::CreateTempSubdirectory('gua-testing-consumer-').FullName
 $nativeName = if ($IsWindows) { 'gua_testing.dll' } elseif ($IsMacOS) { 'libgua_testing.dylib' } else { 'libgua_testing.so' }
 $runtimeName = $nativeName.Replace('gua_testing', 'gua_runtime')
 $suffix = if ($IsWindows) { '.exe' } else { '' }
@@ -46,6 +39,20 @@ $variables = @('GUA_NATIVE_DIR','GUA_TESTING_NATIVE_DIR','GUA_RUNTIME_NATIVE_DIR
 $before = @{}
 foreach ($name in $variables) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
+    $work = $temporary
+    if (!$IsWindows) {
+        # macOS exposes its temp directory through /var -> /private/var. Resolve only
+        # our empty workspace so the Trace reader still rejects links in the artifacts.
+        $work = & $Python -I -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve(strict=True))' $temporary
+        if ($LASTEXITCODE -or ![IO.Path]::IsPathFullyQualified($work)) { throw 'Cannot resolve the consumer directory.' }
+    }
+    $bin = Join-Path $work 'bin'
+    $wrong = Join-Path $bin 'wrong'
+    $server = Join-Path $work 'server'
+    $data = Join-Path $work 'exchange'
+    $sdk = Join-Path $work 'sdk'
+    $cpp = Join-Path $work 'cpp'
+    $cs = Join-Path $work 'cs'
     foreach ($name in $variables | Where-Object { $_ -like 'GUA_*' }) { [Environment]::SetEnvironmentVariable($name,$null) }
     [IO.Compression.ZipFile]::ExtractToDirectory($archives[0].FullName, $sdk)
     $native = Join-Path $sdk $(if ($IsWindows) { 'bin' } else { 'lib' })
@@ -108,7 +115,7 @@ try {
 } finally {
     foreach ($name in $variables) { [Environment]::SetEnvironmentVariable($name,$before[$name]) }
     $parent = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
-    if ((Split-Path -Parent $work) -eq $parent -and (Split-Path -Leaf $work) -like 'gua-testing-consumer-*') {
-        Remove-Item -LiteralPath $work -Recurse -Force
+    if ((Split-Path -Parent $temporary) -eq $parent -and (Split-Path -Leaf $temporary) -like 'gua-testing-consumer-*') {
+        Remove-Item -LiteralPath $temporary -Recurse -Force
     }
 }
