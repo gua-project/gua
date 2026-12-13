@@ -507,17 +507,32 @@ macOS with Apple Clang. Godot and Unity desktop adapters support the same four
 RIDs described above. iOS and Android are
 not currently supported targets.
 
+## Shared desktop Testing SDK
+
+The [Testing ABI v1 guide](protocol/specs/testing-abi-v1.md) covers the C ABI,
+C++20 helpers and NuGet installation. A development build produces a separate
+`gua_testing` library for test processes. With the matching
+`gua-testing-<rid>-v<version>.zip` extracted to a prefix, use
+`find_package(GuaTesting CONFIG REQUIRED)` and link `gua::testing`.
+The [standalone consumer](tests/testing-consumer/consumer.cpp) demonstrates
+local and loopback actions, host completion and state checks. The game host
+must pump its requests. The test library stays outside shipping builds.
+
 ## .NET Testing
 
 The .NET packages are published on NuGet and can also be packed locally. To
 pack `Gua.Core` or `Gua.Runtime` with native assets, first stage all four RID
 directories described in their package READMEs and pass the absolute staging
-path as `GuaNativeAssetsRoot`:
+path as `GuaNativeAssetsRoot`. For `Gua.Testing`, also stage the matching
+SDKs by RID under `GuaTestingSdkRoot` following the
+[distribution contract](docs/distribution-contract.md#shared-testing-sdk).
 
 ```powershell
 $nativeAssets = "C:\absolute\path\to\native-assets"
+$testingSdk = "C:\absolute\path\to\testing-sdk"
+bun run --filter @gua/inspector build:trace
 dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
-dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release
+dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaTestingSdkRoot=$testingSdk
 dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
 dotnet pack bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release
@@ -539,25 +554,21 @@ matching version. Native assets are included for `win-x64`, `linux-x64`,
 `osx-x64`, and `osx-arm64`, so a normal package restore/build copies the correct
 library to the consuming app or test output. `Gua.Runtime` carries the matching
 Inspector bridge runtime for those RIDs. `GUA_NATIVE_DIR` and
-`GUA_RUNTIME_NATIVE_DIR` remain local-build overrides. A missing or wrong
-architecture native library is reported with the exact checked paths.
+`GUA_RUNTIME_NATIVE_DIR` remain local-build overrides. A .NET 10 source
+build can also use `GUA_TESTING_NATIVE_DIR` if Testing is in another directory.
 
 Run the standalone testing sample:
 
 ```powershell
 cmake --preset windows-msvc-debug
-cmake --build --preset windows-msvc-debug --target gua
+cmake --build --preset windows-msvc-debug --target gua-testing-native
 $env:GUA_NATIVE_DIR = "$PWD\build\windows-msvc-debug\native\gua-core\Debug"
 dotnet run --project examples/dotnet-testing/GuaDotNetTestingSample.csproj
 ```
 
-Run the NUnit testing sample:
+After packing the matching packages above, run the NUnit testing sample.
 
 ```powershell
-cmake --preset windows-msvc-release
-cmake --build --preset windows-msvc-release --target gua
-dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release
-dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release
 dotnet test examples/dotnet-nunit/GuaDotNetNUnitSample.csproj
 ```
 
@@ -953,7 +964,7 @@ protocol/             Protocol specs and JSON schemas
 native/gua-core/      C ABI runtime core and C++ reference implementation
 native/gua-runtime/   Shared native runtime bridge for Godot C# and GDScript
 native/gua-imgui/     ImGui adapter layer
-native/gua-testing/   C++ testing helpers over the C ABI
+native/gua-testing/   Shared Testing C ABI and C++ helpers
 native/gua-godot/     Godot GDExtension adapter for GDScript
 bindings/dotnet/      .NET P/Invoke binding and C# testing helpers
 bindings/dotnet/src/Gua.Testing.Godot/

@@ -5,7 +5,7 @@ using Gua.Runtime;
 using Gua.Testing;
 using Gua.Testing.Recording;
 
-foreach (var variable in new[] { "GUA_NATIVE_DIR", "GUA_RUNTIME_NATIVE_DIR" })
+foreach (var variable in new[] { "GUA_NATIVE_DIR", "GUA_RUNTIME_NATIVE_DIR", "GUA_TESTING_NATIVE_DIR" })
     if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable)))
         throw new InvalidOperationException("Native override is forbidden: " + variable);
 var output = Path.GetFullPath(args.LastOrDefault() ?? "evidence");
@@ -84,13 +84,22 @@ using (var timingTrace = new GuaTraceSession(new GuaTraceOptions { OutputDirecto
     File.WriteAllText(Path.Combine(output, "timed-result-serialization-fixture.json"), fixtureJson);
 }
 
-using (var trace = new GuaTraceSession(new GuaTraceOptions { OutputDirectory = Path.Combine(output, "trace"), SavePolicy = GuaTraceSavePolicy.Always }))
+using (var trace = new GuaTraceSession(new GuaTraceOptions { OutputDirectory = Path.Combine(output, "trace"),
+    SavePolicy = GuaTraceSavePolicy.Always, Secrets = new[] { "private", "private-token", "token=x", "x123456789tail" } }))
 {
-    var step = trace.BeginStep(GuaTraceStepKind.Mark, "package-only consumer");
+    var step = trace.BeginStep(GuaTraceStepKind.Mark, "package-only consumer private-token token=x123456789tail");
+    using var data = JsonDocument.Parse("""{"field-private-token":"private-token","token=x123456789tail":"token=x123456789tail","child":{"sensitive":true,"value":"hidden"}}""");
+    if (!trace.Record(step, "contract", data.RootElement)) throw new Exception("Trace recording failed.");
     trace.EndStep(step, GuaTraceOutcome.Passed);
     if (!await trace.CompleteAsync(GuaTraceOutcome.Passed)) throw new Exception("Trace completion failed.");
     var read = GuaTraceReader.Read(trace.ArtifactPath);
-    if (!read.Manifest.Finalized || read.Issues.Count != 0 || read.Events.Count != 2) throw new Exception("Packaged Trace reader failed.");
+    if (!read.Manifest.Finalized || read.Issues.Count != 0 || read.Events.Count != 3 ||
+        read.Events[0].Data.GetProperty("label").GetString() != "package-only consumer [redacted] [redacted]" ||
+        read.Events[1].Data.GetProperty("field-[redacted]").GetString() != "[redacted]" ||
+        read.Events[1].Data.GetProperty("[redacted]").GetString() != "[redacted]" ||
+        !read.Events[1].Data.GetProperty("child").GetProperty("redacted").GetBoolean() ||
+        File.ReadAllText(Path.Combine(trace.ArtifactPath, "events.jsonl")).Contains("hidden"))
+        throw new Exception("Packaged Trace redaction or reading failed.");
     var report = GuaTraceReport.WriteHtml(trace.ArtifactPath, Path.Combine(output, "report.html"));
     if (!report.Succeeded) throw new Exception("Embedded Viewer failed: " + report.Error);
     var html = File.ReadAllText(report.Path!);
@@ -98,8 +107,8 @@ using (var trace = new GuaTraceSession(new GuaTraceOptions { OutputDirectory = P
 }
 if (!args.Contains("--offline"))
 {
-    var nativeNames = OperatingSystem.IsWindows() ? new[] { "gua.dll", "gua_runtime.dll" } :
-        OperatingSystem.IsMacOS() ? new[] { "libgua.dylib", "libgua_runtime.dylib" } : new[] { "libgua.so", "libgua_runtime.so" };
+    var nativeNames = OperatingSystem.IsWindows() ? new[] { "gua.dll", "gua_runtime.dll", "gua_testing.dll" } :
+        OperatingSystem.IsMacOS() ? new[] { "libgua.dylib", "libgua_runtime.dylib", "libgua_testing.dylib" } : new[] { "libgua.so", "libgua_runtime.so", "libgua_testing.so" };
     foreach (var name in nativeNames)
         if (!File.Exists(Path.Combine(AppContext.BaseDirectory, name)) &&
             !File.Exists(Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", name)))

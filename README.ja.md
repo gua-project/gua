@@ -353,6 +353,15 @@ cmake --build --preset windows-msvc-debug
 Clangでもビルドできます。Godot・Unityのネイティブアダプター対応範囲は各統合
 セクションの記載どおりで、iOS・Androidは現在の対応対象外です。
 
+## デスクトップの共通 Testing SDK
+
+開発用ビルドでテストプロセス向けの共有ライブラリ `gua_testing` を作ります。
+C++20 では対象の `gua-testing-<rid>-v<version>.zip` を展開し、
+`find_package(GuaTesting CONFIG REQUIRED)` で `gua::testing` をリンクします。
+操作後は host completion と実際の状態をそれぞれ確認します。ゲーム側での要求処理も必要です。
+[導入と互換性](docs/testing-abi.ja.md)、[C ABI の契約](protocol/specs/testing-abi-v1.md)、
+[独立した C++ サンプル](tests/testing-consumer/consumer.cpp)を参照してください。
+
 ## .NETテスト
 
 通常は公開済みの`Gua.Testing`パッケージを参照します。このパッケージは対応するバージョンの`Gua.Core`へ依存しています。
@@ -365,12 +374,16 @@ Clangでもビルドできます。Godot・Unityのネイティブアダプタ�
 
 ローカルで`Gua.Core`または`Gua.Runtime`をpackする場合は、各package READMEに
 記載した4 RIDのディレクトリを先に揃え、その絶対パスを
-`GuaNativeAssetsRoot`として渡します。
+`GuaNativeAssetsRoot`として渡します。`Gua.Testing`は同じビルドのSDKを
+[配布手順](docs/distribution-contract.md#shared-testing-sdk)に従ってRIDごとに展開し、
+`GuaTestingSdkRoot`にもその親ディレクトリの絶対パスを渡します。
 
 ```powershell
 $nativeAssets = "C:\absolute\path\to\native-assets"
+$testingSdk = "C:\absolute\path\to\testing-sdk"
+bun run --filter @gua/inspector build:trace
 dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
-dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release
+dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaTestingSdkRoot=$testingSdk
 dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
 dotnet pack bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release
@@ -676,7 +689,7 @@ protocol/             プロトコル仕様とJSON Schema
 native/gua-core/      C ABIランタイムコアとC++参照実装
 native/gua-runtime/   Godot C#・GDScript用共有ネイティブランタイムブリッジ
 native/gua-imgui/     ImGuiアダプター
-native/gua-testing/   C ABI上のC++テストヘルパー
+native/gua-testing/   共通Testing C ABIとC++ヘルパー
 native/gua-godot/     GDScript用Godot GDExtensionアダプター
 bindings/dotnet/      .NET P/InvokeバインディングとC#テストヘルパー
 packages/mcp/         公開MCPサーバーパッケージ

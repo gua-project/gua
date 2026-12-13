@@ -1,0 +1,59 @@
+{
+  "ui": {
+    "screen": "menu", "sessionEpoch": 2, "revision": 7, "frameSequence": 14,
+    "nodes": [
+      {"id":"a/~","value":"new-secret","enabled":true,"bounds":{"x":8}},
+      {"id":"b","value":123456789012345678901234567890.00}
+    ]
+  },
+  "world": {"scene":"field","objects":[{"id":"w","position":{"x":5},"state":{"token/~":"new-secret","hp":1.2300e-5}}]},
+  "options": {"rules":[
+    {"path":"/ui/nodes/*/value","itemId":"a/~","action":"mask"},
+    {"path":"/world/objects/*/state/token~1~0","itemId":"w","action":"ignore"}
+  ]},
+  "baseline": {
+    "snapshotVersion":1,
+    "ui":{"screen":"menu","nodes":[{"id":"b","value":12345678901234567890123456789e1},{"id":"a/~","value":"old-secret","enabled":false}]},
+    "world":{"scene":"field","objects":[{"id":"w","state":{"hp":123e-7,"token/~":"old-secret"}}]}
+  },
+  "normalized": {
+    "snapshotVersion":1,
+    "ui":{"nodes":[{"enabled":true,"id":"a/~","value":"[MASKED]"},{"id":"b","value":12345678901234567890123456789e1}],"screen":"menu"},
+    "world":{"objects":[{"id":"w","state":{"hp":123e-7}}],"scene":"field"}
+  },
+  "differences": [
+    {"kind":"changed","path":"/ui/nodes/@a~1~0/enabled","expectedJson":"false","actualJson":"true"},
+    {"kind":"order","path":"/ui/nodes","expectedJson":"[\"b\",\"a/~\"]","actualJson":"[\"a/~\",\"b\"]"}
+  ],
+  "pixels": {
+    "width":3,"height":1,
+    "expected":[10,20,30,255, 10,20,30,255, 10,20,30,255],
+    "actual":[255,255,255,255, 11,20,30,255, 10,20,30,250],
+    "masks":[{"x":0,"y":0,"width":1,"height":1}],
+    "threshold":0.01,"maxRatio":0.5,"compared":2,"different":1,"ratio":0.5,
+    "diff":[0,0,0,255, 1,0,0,255, 0,0,0,255]
+  },
+  "png": [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,
+          0,0,0,13,73,68,65,84,120,156,99,96,100,98,254,15,0,1,20,1,6,214,185,166,69,0,0,0,0,73,69,78,68,174,66,96,130],
+  "recording":{"schemaVersion":1,"steps":[
+    {"action":"set_value","relativeMilliseconds":0,"preRevision":1,"postRevision":1,"requestId":47,"eventId":51,"sensitive":true,"target":{"id":"password"},"secretKey":"login"},
+    {"action":"click","relativeMilliseconds":1,"preRevision":1,"postRevision":2,"requestId":48,"eventId":52,"sensitive":false,"target":{"role":"button","name":"Start"},"waitCondition":"visible:start"}
+  ]},
+  "mixed":{"schemaVersion":2,"steps":[
+    {"action":"game_input","relativeMilliseconds":0,"preRevision":1,"postRevision":1,"requestId":40,"sensitive":false,"operation":"key_down","arguments":{"code":"KeyW","leaseMs":5000}},
+    {"action":"click","relativeMilliseconds":0,"preRevision":1,"postRevision":2,"requestId":41,"sensitive":false,"target":{"id":"start"},"waitCondition":"visible:start"}
+  ]},
+  "mcpRecording":{"schemaVersion":2,"steps":[
+    {"action":"game_input","requestId":12,"relativeMilliseconds":0,"preRevision":0,"postRevision":0,"operation":"set_game_input_action","sensitive":true,"secretKey":"chat-secret","arguments":{"actionId":"chat","leaseMs":5000,"confirmed":true,"sensitive":true}},
+    {"action":"game_input","requestId":13,"relativeMilliseconds":1,"preRevision":0,"postRevision":0,"operation":"text_input","sensitive":false,"arguments":{"text":"public","sensitive":false}},
+    {"action":"game_input","requestId":14,"relativeMilliseconds":2,"preRevision":0,"postRevision":0,"operation":"text_input","sensitive":true,"secretKey":"chat-secret","arguments":{"sensitive":true}}
+  ]},
+  "traceData":{"field-new-secret":"new-secret","steps":[{"sensitive":true,"value":"other-secret"},{"mask":true,"raw":"hidden"}],"count":2},
+  "secrets":["secret","new-secret"],
+  "redacted":{"count":2,"field-[redacted]":"[redacted]","steps":[{"redacted":true},{"redacted":true}]},
+  "overlap":{
+    "input":{"token=x123456789private":"token=x123456789private"},
+    "secrets":["token=x","x123456789private"],
+    "expected":{"[redacted]":"[redacted]"}
+  }
+}

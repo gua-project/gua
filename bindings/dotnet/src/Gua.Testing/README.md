@@ -1,5 +1,16 @@
 # Gua.Testing
 
+デスクトップ版では同じバージョンの `Gua.Core` と、パッケージに含まれる
+`gua_testing`（ABI 1）を使います。通常の NuGet 利用では RID に応じて選択されます。
+ソースから .NET 10 で実行する場合は `gua-testing-native` をビルドして
+`GUA_NATIVE_DIR` を Core と Testing の出力先に設定します。
+別のディレクトリを使う場合は `GUA_TESTING_NATIVE_DIR` で指定できます。
+
+See the [desktop Testing ABI](https://github.com/gua-project/gua/blob/main/protocol/specs/testing-abi-v1.md)
+for the C++ SDK, native ownership and failure semantics. Keep the native
+Testing library with the test runner. A host must process the request and
+report a matching completion before a synchronous or async action can pass.
+
 ## まず通常のテストで何をするか
 
 NUnit等のテストから、実行中のゲームのUIをID/role/nameで探し、操作と結果を確認するpackageです。
@@ -50,7 +61,12 @@ wrapper であり、completion まで待つ。
 - resolve/actionability → enqueue → completion が一つの timeout 予算を共有する。
   既定値は `GuaActionCompletion.DefaultTimeout` / `DefaultPollInterval`。
   timeout は非負、poll interval は正である必要があり、ゼロ予算では操作しない。
-- 同期 transport 呼び出し自体は中断できない。復帰後に残り予算・キャンセルを確認する。
+- 最初の検索から送信直前まで対象が一意で操作可能なら、従来どおり
+  `ClickAsync` などは要求を送ってから Task を返す。WebSocket でもこの間の通信は
+  呼び出し元で待つ。再検索の間隔と host completion は非同期で待つ。
+  同じスレッドでホストを進める場合は、要求を処理してから Task を await する。
+- WebSocket は各通信にも残り時間とキャンセルを適用する。中断できない同期
+  transport では復帰後に残り時間とキャンセルを確認する。
 - enqueue の拒否や host failure を自動 retry しない。送信後の timeout/cancel は
   副作用がなかったことを保証しない。完了後の UI/World 状態は明示的に待つ。
 - action の失敗は `GuaActionException.Kind` と `RequestId` で識別できる。

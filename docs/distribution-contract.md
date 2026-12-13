@@ -37,6 +37,7 @@ A locally staged addon alone does not prove the contents of an archive.
 | Consumer need | Distribution/API | Acceptance |
 | --- | --- | --- |
 | Native C ABI / managed context | `Gua.Core`, `Gua.Runtime`, `runtimes/<rid>/native` | Load both native libraries from restored packages; verify `buildId` equals the source commit |
+| Shared desktop test library | `Gua.Testing`, `gua-testing-<rid>-v<version>.zip` | Match ABI v1, native build identity, Core bytes, Testing hash and LodePNG notice. Run both consumers from an external directory. |
 | Protocol schemas | `Gua.Testing`, `schemas/*.schema.json` and `schemas/trace-observe-semantics.mjs` | All source schemas ship unchanged; `GuaDistribution.SchemaNames` and `ReadSchema` expose embedded JSON schemas |
 | Static offline validation | `GuaDistribution.ValidateJson` | Embedded registry resolves package-local references; missing references fail locally; no native library, engine, network or Codex is required |
 | Trace read and generated Viewer | `GuaTraceReader.Read`, `GuaTraceReport.WriteHtml` | Read the Trace and emit self-contained HTML from the embedded Inspector React bundle; no Node/Bun/web build is needed by the consumer |
@@ -49,6 +50,54 @@ Recording and Trace readers for their semantic checks and the packaged
 `trace-observe-semantics.mjs` where the Observe contract requires it.
 `GuaDistribution.ObserveSemanticsScript` exposes that exact embedded helper for
 an external archive without locating a Gua checkout.
+
+## Shared Testing SDK
+
+The [Testing ABI](../protocol/specs/testing-abi-v1.md) is for desktop test
+processes. Build the SDK from a remote-enabled development Release configuration
+with `GUA_BUILD_TESTING_SDK=ON` and `GUA_TESTING_PNG=ON`. Use the source commit
+as `GUA_BUILD_ID` and the same version and commit for every platform. The PNG
+codec is pinned by revision and archive digest and compiled into Testing only.
+The game SDK and shipping runtime have independent dependencies.
+
+Run the following on each target RID from a completed build. Set `$build`,
+`$rid` and `$version` to match that build. Use fresh staging directories.
+
+```powershell
+$native = "artifacts/native/$rid"
+scripts/stage-remote-build.ps1 -BuildDirectory $build -OutputDirectory $native -Flavor development -Remote on
+scripts/stage-testing-sdk.ps1 -BuildDirectory $build -NativeDirectory $native -Rid $rid -ArchivePath "artifacts/gua-testing-$rid-v$version.zip"
+```
+
+Collect all four native directories under `artifacts/native` and their SDK
+archives under `artifacts`. Extract and verify the SDKs before packing.
+
+```powershell
+scripts/verify-testing-sdk.ps1 -ArchiveDirectory artifacts -SdkRoot artifacts/testing-sdk -NativeAssetsRoot artifacts/native -Version $version
+```
+
+Use absolute paths to `artifacts/native` and `artifacts/testing-sdk` for
+`GuaNativeAssetsRoot` and `GuaTestingSdkRoot` when
+[packing the packages](../README.md#net-testing). Run
+`scripts/verify-dotnet-native-packages.ps1` against the resulting feed and
+run the following on each target platform with CMake, Python 3, PowerShell
+and .NET 10 available.
+
+```powershell
+scripts/test-testing-sdk.ps1 -ArchiveDirectory artifacts -PackageDirectory artifacts/packages -Version $version -Rid $rid
+```
+
+Only the separate host comes from a source build. The CMake client resolves
+the installed package, and the C# client restores the candidate packages with
+an isolated cache. They test request completion and exchange Trace, Recording
+and baseline artifacts. Keep the shipped `licenses/LodePNG.txt` (NuGet
+`THIRD-PARTY-NOTICES.txt`) with redistributed Testing binaries.
+
+The existing no-native consumer check removes Core, Runtime and Testing
+together. It exercises the standalone schema validator, v1 file reader and
+writer, managed Trace redaction and bundled report. An incompatible installed
+Testing ABI is an error. Host operations, native replay and comparisons
+require their binaries.
 
 ## Initial RID and route matrix
 

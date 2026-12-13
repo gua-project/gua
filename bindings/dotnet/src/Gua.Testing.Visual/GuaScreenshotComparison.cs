@@ -76,7 +76,18 @@ public static class GuaVisualAssertions
         var safeName = Sanitize(name);
         var variant = Sanitize(options.BaselineVariant);
         var baseline = Path.GetFullPath(baselinePath ?? Path.Combine(options.BaselineDirectory, safeName, variant + ".png"));
-        if (!File.Exists(baseline))
+        GuaTestingNative.RequireV1();
+        var actual = ImageResult.FromMemory(actualBytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+        var expectedBytes = File.Exists(baseline) ? File.ReadAllBytes(baseline) : null;
+        var expected = expectedBytes is null ? null : ImageResult.FromMemory(expectedBytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+        var settings = JsonSerializer.Serialize(new { options.PixelThreshold, options.MaxDifferentPixelRatio, options.Masks },
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        using var comparison = GuaTestingNative.gua_testing_compare_rgba_v1(
+            expected?.Data, (UIntPtr)(uint)(expected?.Data.Length ?? 0), (uint)(expected?.Width ?? 0), (uint)(expected?.Height ?? 0),
+            actual.Data, (UIntPtr)(uint)actual.Data.Length, (uint)actual.Width, (uint)actual.Height, settings);
+        using var summary = JsonDocument.Parse(comparison.Read());
+        var result = summary.RootElement;
+        if (expectedBytes is null || expected is null)
         {
             if (update)
             {
@@ -86,7 +97,6 @@ public static class GuaVisualAssertions
             }
             var missingDir = CreateArtifactDirectory(options, safeName);
             File.WriteAllBytes(Path.Combine(missingDir, "actual.png"), actualBytes);
-            var missingActual = ImageResult.FromMemory(actualBytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
             WriteComparison(missingDir, new
             {
                 schemaVersion = 1,
@@ -95,8 +105,8 @@ public static class GuaVisualAssertions
                 matched = false,
                 baselineCreated = false,
                 reason = "baseline_missing",
-                width = missingActual.Width,
-                height = missingActual.Height,
+                width = actual.Width,
+                height = actual.Height,
                 comparedPixels = 0,
                 differentPixels = 0,
                 differentPixelRatio = 0,
@@ -106,39 +116,16 @@ public static class GuaVisualAssertions
                 baselinePath = baseline
             });
             failure = $"Screenshot baseline is missing: {baseline}. Artifacts: {missingDir}";
-            return new(name, ScreenshotComparisonOutcome.BaselineMissing, new(false, missingActual.Width, missingActual.Height, 0, 0, 0, baseline, missingDir, false));
+            return new(name, ScreenshotComparisonOutcome.BaselineMissing, new(false, actual.Width, actual.Height, 0, 0, 0, baseline, missingDir, false));
         }
 
-        var expectedBytes = File.ReadAllBytes(baseline);
-        var expected = ImageResult.FromMemory(expectedBytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-        var actual = ImageResult.FromMemory(actualBytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-        if (expected.Width != actual.Width || expected.Height != actual.Height)
+        if (result.GetProperty("reason").GetString() == "dimension_mismatch")
             return FailDimension(expectedBytes, actualBytes, expected, actual, baseline, options, safeName, name, out failure);
 
-        var diff = new byte[actual.Data.Length];
-        long compared = 0, different = 0;
-        for (var y = 0; y < actual.Height; y++)
-        for (var x = 0; x < actual.Width; x++)
-        {
-            var offset = (y * actual.Width + x) * 4;
-            if (options.Masks.Any(mask => x >= mask.X && y >= mask.Y && x < mask.X + mask.Width && y < mask.Y + mask.Height))
-            {
-                diff[offset + 3] = 255;
-                continue;
-            }
-            compared++;
-            var pixelDifferent = false;
-            for (var channel = 0; channel < 4; channel++)
-            {
-                var delta = Math.Abs(expected.Data[offset + channel] - actual.Data[offset + channel]);
-                diff[offset + channel] = (byte)delta;
-                pixelDifferent |= delta / 255f > options.PixelThreshold;
-            }
-            if (pixelDifferent) different++;
-            diff[offset + 3] = 255;
-        }
-        var ratio = compared == 0 ? 0 : (double)different / compared;
-        if (ratio <= options.MaxDifferentPixelRatio)
+        var compared = result.GetProperty("comparedPixels").GetInt64();
+        var different = result.GetProperty("differentPixels").GetInt64();
+        var ratio = result.GetProperty("differentPixelRatio").GetDouble();
+        if (result.GetProperty("matched").GetBoolean())
         {
             var matchedDirectory = CreateArtifactDirectory(options, safeName);
             File.WriteAllBytes(Path.Combine(matchedDirectory, "actual.png"), actualBytes);
@@ -163,7 +150,7 @@ public static class GuaVisualAssertions
             return new(name, ScreenshotComparisonOutcome.Matched, new(true, actual.Width, actual.Height, compared, different, ratio, baseline, matchedDirectory, false));
         }
         var directory = CreateArtifactDirectory(options, safeName);
-        var diffBytes = PngBytes(diff, actual.Width, actual.Height);
+        var diffBytes = PngBytes(comparison.Bytes(), actual.Width, actual.Height);
         File.WriteAllBytes(Path.Combine(directory, "expected.png"), expectedBytes);
         File.WriteAllBytes(Path.Combine(directory, "actual.png"), actualBytes);
         File.WriteAllBytes(Path.Combine(directory, "diff.png"), diffBytes);
@@ -231,8 +218,8 @@ public static class GuaVisualAssertions
 
     private static void Validate(ScreenshotOptions options)
     {
-        if (options.PixelThreshold is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(options.PixelThreshold));
-        if (options.MaxDifferentPixelRatio is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(options.MaxDifferentPixelRatio));
+        if (float.IsNaN(options.PixelThreshold) || options.PixelThreshold is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(options.PixelThreshold));
+        if (double.IsNaN(options.MaxDifferentPixelRatio) || options.MaxDifferentPixelRatio is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(options.MaxDifferentPixelRatio));
         if (string.IsNullOrWhiteSpace(options.BaselineVariant)) throw new ArgumentException("BaselineVariant is required.");
         if (options.Masks.Any(x => x.Width < 0 || x.Height < 0)) throw new ArgumentException("Mask dimensions cannot be negative.");
     }

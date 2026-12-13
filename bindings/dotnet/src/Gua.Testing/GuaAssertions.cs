@@ -512,6 +512,8 @@ public sealed class GuaNodeExpectation
         {
             if (_context.TryPollActionEvent(requestId, out var e))
             {
+                if (!GuaTestingNative.Correlated(requestId, new(e.Action, _id), e, null))
+                    GuaAssertions.Fail(_context, $"Unconfirmed Gua action result for request {requestId}.");
                 if (!e.Succeeded) GuaAssertions.Fail(_context, $"Gua action {e.Action} failed for {_description}: {e.Error}.");
                 return this;
             }

@@ -49,19 +49,20 @@ public static class GuaRecordingFile
     public static void Save(string path, GuaRecording recording)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Recording path is required.", nameof(path));
-        Validate(recording);
+        var json = ValidatedJson(recording);
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        File.WriteAllText(fullPath, JsonSerializer.Serialize(recording, JsonOptions));
+        File.WriteAllText(fullPath, json);
     }
 
     public static GuaRecording Load(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Recording path is required.", nameof(path));
-        var value = JsonSerializer.Deserialize<GuaRecording>(File.ReadAllText(path), JsonOptions)
+        var json = File.ReadAllText(path);
+        // Validate the original bytes before typed deserialization can drop members.
+        ValidateV1(json);
+        return JsonSerializer.Deserialize<GuaRecording>(json, JsonOptions)
             ?? throw new InvalidDataException("Recording is empty.");
-        Validate(value);
-        return value;
     }
 
     public static GuaRecording FromDiagnostics(string json) => ImportDiagnostics(json).Recording;
@@ -128,62 +129,79 @@ public static class GuaRecordingFile
         return new(recording, legacyTiming, paired, unpaired);
     }
 
-    public static void Validate(GuaRecording recording)
+    public static void Validate(GuaRecording recording) => ValidatedJson(recording);
+
+    private static string ValidatedJson(GuaRecording recording)
     {
         if (recording is null) throw new ArgumentNullException(nameof(recording));
-        if (recording.SchemaVersion != 1)
-            throw new InvalidDataException($"Unsupported Gua recording schemaVersion: {recording.SchemaVersion}.");
-        long previous = -1;
-        for (var index = 0; index < recording.Steps.Count; index++)
-        {
-            var step = recording.Steps[index];
-            if (step.RelativeMilliseconds < 0 || step.RelativeMilliseconds < previous)
-                throw new InvalidDataException($"Recording step {index} has non-monotonic relativeMilliseconds.");
-            previous = step.RelativeMilliseconds;
-            if (step.PostRevision < step.PreRevision)
-                throw new InvalidDataException($"Recording step {index} has postRevision before preRevision.");
-            if ((step.Target is null) == (step.CoordinateFallback is null))
-                throw new InvalidDataException($"Recording step {index} requires exactly one semantic target or coordinate fallback.");
-            if (step.Target is { } target) ValidateTarget(target, step.Action, index);
-            if (step.Sensitive && (string.IsNullOrWhiteSpace(step.SecretKey) || step.Value is not null))
-                throw new InvalidDataException($"Sensitive recording step {index} requires secretKey and cannot store value.");
-            if (!step.Sensitive && step.SecretKey is not null)
-                throw new InvalidDataException($"Non-sensitive recording step {index} cannot contain secretKey.");
-            if (step.Sensitive && step.Action != GuaRecordedAction.set_value)
-                throw new InvalidDataException($"Only set_value recording steps can be sensitive (step {index}).");
-            if (step.Action == GuaRecordedAction.set_value && !step.Sensitive && step.Value is null)
-                throw new InvalidDataException($"Recording step {index} requires a value.");
-            if (step.Action is GuaRecordedAction.select or GuaRecordedAction.press_key && string.IsNullOrEmpty(step.Value))
-                throw new InvalidDataException($"Recording step {index} requires a non-empty value.");
-            if (step.Action == GuaRecordedAction.set_checked && !bool.TryParse(step.Value, out _))
-                throw new InvalidDataException($"set_checked recording step {index} requires a boolean value.");
-            if (step.CoordinateFallback is { } coordinate && (!IsFinite(coordinate.X) || !IsFinite(coordinate.Y)))
-                throw new InvalidDataException($"Recording step {index} has a non-finite coordinate fallback.");
-            if (!IsFinite(step.DeltaX) || !IsFinite(step.DeltaY))
-                throw new InvalidDataException($"Recording step {index} has a non-finite scroll delta.");
-            if (step.ScrollUnit is < 0 or > 1)
-                throw new InvalidDataException($"Recording step {index} has an invalid scrollUnit.");
-            if ((step.Modifiers & ~15U) != 0)
-                throw new InvalidDataException($"Recording step {index} has unsupported key modifier bits.");
-            if (step.Action != GuaRecordedAction.scroll && (step.DeltaX != 0 || step.DeltaY != 0 || step.ScrollUnit != 0))
-                throw new InvalidDataException($"Only scroll recording steps can contain scroll arguments (step {index}).");
-            if (step.Action != GuaRecordedAction.press_key && step.Modifiers != 0)
-                throw new InvalidDataException($"Only press_key recording steps can contain modifiers (step {index}).");
-        }
+        string json;
+        try { json = JsonSerializer.Serialize(recording, JsonOptions); }
+        catch (ArgumentException) { throw new InvalidDataException("Invalid recording value."); }
+        ValidateV1(json);
+        return json;
     }
 
-    internal static void ValidateTarget(GuaRecordingTarget target, GuaRecordedAction action, int index)
+    private static void ValidateV1(string json)
     {
-        var choices = (string.IsNullOrWhiteSpace(target.Id) ? 0 : 1) +
-            (string.IsNullOrWhiteSpace(target.Role) ? 0 : 1) + (target.CurrentFocus ? 1 : 0);
-        if (choices != 1)
-            throw new InvalidDataException($"Recording step {index} target requires exactly one of id, role, or currentFocus.");
-        if ((target.Name is not null || target.Scope is not null) && string.IsNullOrWhiteSpace(target.Role))
-            throw new InvalidDataException($"Recording step {index} name/scope requires a role target.");
-        if (target.Scope is not null && string.IsNullOrWhiteSpace(target.Scope))
-            throw new InvalidDataException($"Recording step {index} scope cannot be empty.");
-        if (target.CurrentFocus && action != GuaRecordedAction.press_key)
-            throw new InvalidDataException($"Recording step {index} can use currentFocus only with press_key.");
+        if (json.Contains('\0')) throw new InvalidDataException("Invalid recording JSON.");
+        if (!GuaTestingNative.CanUseForFiles())
+        {
+            ValidateOfflineV1(json);
+            return;
+        }
+        using var result = GuaTestingNative.gua_testing_recording_v1(json);
+        using var summary = JsonDocument.Parse(result.Read());
+        // The original typed model only represents UI v1. Never deserialize
+        // mixed inputs into it and silently discard the game-input arguments.
+        if (summary.RootElement.GetProperty("schemaVersion").GetInt32() != 1)
+            throw new InvalidDataException("GuaRecordingFile requires recording schemaVersion 1.");
+    }
+
+    // A file-only consumer can remove all native libraries. Use the embedded
+    // schema for structure and retain v1's cross-field checks on that route.
+    private static void ValidateOfflineV1(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            if (!doc.RootElement.TryGetProperty("schemaVersion", out var version) || version.GetInt32() != 1)
+                throw new InvalidDataException("GuaRecordingFile requires recording schemaVersion 1.");
+            var recording = JsonSerializer.Deserialize<GuaRecording>(json, JsonOptions);
+            if (recording?.Steps is null) throw new InvalidDataException("Recording steps are required.");
+            var schemaInput = json;
+            // The historical typed writer also permits bool.TryParse casing.
+            if (recording.Steps.Any(s => s?.Action == GuaRecordedAction.set_checked &&
+                s.Value is not ("true" or "false") && bool.TryParse(s.Value, out _)))
+            {
+                var copy = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+                foreach (var step in copy["steps"]!.AsArray())
+                    if (step?["action"]?.GetValue<string>() == "set_checked" &&
+                        bool.TryParse(step["value"]?.GetValue<string>(), out var check))
+                        step["value"] = check ? "true" : "false";
+                schemaInput = copy.ToJsonString();
+            }
+            if (!GuaDistribution.ValidateJson("recording.schema.json", schemaInput))
+                throw new InvalidDataException("Invalid recording schema.");
+            long previous = 0;
+            foreach (var s in recording.Steps)
+            {
+                if (s.RelativeMilliseconds < previous || s.PostRevision < s.PreRevision ||
+                    (s.Target is { } t && !t.CurrentFocus && string.IsNullOrWhiteSpace(t.Id ?? t.Role)) ||
+                    (s.Target?.Scope is { } scope && string.IsNullOrWhiteSpace(scope)) ||
+                    (s.Sensitive && string.IsNullOrWhiteSpace(s.SecretKey)) ||
+                    (s.WaitCondition is { } wait && string.IsNullOrWhiteSpace(wait)) ||
+                    (s.Action != GuaRecordedAction.scroll && (s.DeltaX != 0 || s.DeltaY != 0 || s.ScrollUnit != 0)) ||
+                    (s.Action != GuaRecordedAction.press_key && s.Modifiers != 0) ||
+                    !float.IsFinite(s.DeltaX) || !float.IsFinite(s.DeltaY) ||
+                    (s.CoordinateFallback is { } c && (!float.IsFinite(c.X) || !float.IsFinite(c.Y))))
+                    throw new InvalidDataException("Invalid recording step.");
+                previous = s.RelativeMilliseconds;
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
+        {
+            throw new InvalidDataException("Invalid recording JSON.");
+        }
     }
 
     private static IReadOnlyList<HistoryItem> ReadHistory(JsonElement root, string name)
@@ -236,7 +254,6 @@ public static class GuaRecordingFile
         element.TryGetProperty(name, out var value) && value.TryGetInt32(out var result) ? result : 0;
     private static float Float(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.TryGetSingle(out var result) ? result : 0;
-    private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
     private sealed record HistoryItem(ulong Sequence, string Phase, ulong RequestId, string Action, string NodeId,
         string Value, bool Sensitive, long? ElapsedMilliseconds, ulong? Revision, float DeltaX, float DeltaY,

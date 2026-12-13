@@ -26,7 +26,7 @@ $onlineConfig = Join-Path $temporary 'seed.config'
 $offlineConfig = Join-Path $temporary 'offline.config'
 "<configuration><packageSources><clear/><add key=`"local`" value=`"$escapedFeed`"/><add key=`"nuget`" value=`"https://api.nuget.org/v3/index.json`"/></packageSources></configuration>" | Set-Content $onlineConfig
 "<configuration><packageSources><clear/><add key=`"local`" value=`"$escapedFeed`"/></packageSources></configuration>" | Set-Content $offlineConfig
-$variables = @('NUGET_PACKAGES', 'NUGET_HTTP_CACHE_PATH', 'DOTNET_CLI_HOME', 'DOTNET_GENERATE_ASPNET_CERTIFICATE', 'GUA_NATIVE_DIR', 'GUA_RUNTIME_NATIVE_DIR', 'GUA_EXPECTED_COMMIT')
+$variables = @('NUGET_PACKAGES', 'NUGET_HTTP_CACHE_PATH', 'DOTNET_CLI_HOME', 'DOTNET_GENERATE_ASPNET_CERTIFICATE', 'GUA_NATIVE_DIR', 'GUA_RUNTIME_NATIVE_DIR', 'GUA_TESTING_NATIVE_DIR', 'GUA_EXPECTED_COMMIT')
 $previous = @{}
 foreach ($variable in $variables) { $previous[$variable] = [Environment]::GetEnvironmentVariable($variable) }
 try {
@@ -34,7 +34,7 @@ try {
     $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
     $env:NUGET_PACKAGES = Join-Path $temporary 'seed-cache'
     $env:NUGET_HTTP_CACHE_PATH = Join-Path $temporary 'http-cache'
-    $env:GUA_NATIVE_DIR = ''; $env:GUA_RUNTIME_NATIVE_DIR = ''; $env:GUA_EXPECTED_COMMIT = $SourceCommit
+    $env:GUA_NATIVE_DIR = ''; $env:GUA_RUNTIME_NATIVE_DIR = ''; $env:GUA_TESTING_NATIVE_DIR = ''; $env:GUA_EXPECTED_COMMIT = $SourceCommit
     # Only dependency acquisition may contact NuGet. All acceptance restores use the resulting local feed alone.
     Run-Dotnet -Arguments @('restore', $project, "-p:GuaPackageVersion=$Version", '-r', $Rid, '-p:SelfContained=true', '--configfile', $onlineConfig)
     foreach ($package in Get-ChildItem $env:NUGET_PACKAGES -Recurse -Filter '*.nupkg' -File) {
@@ -59,7 +59,8 @@ try {
         & $executable (Join-Path $output 'archive-run')
         if ($LASTEXITCODE -ne 0) { throw 'Extracted self-contained consumer failed.' }
         # Prove offline schema/Trace/Viewer paths work with no native libraries present.
-        $nativeNames = @('gua.dll', 'gua_runtime.dll', 'libgua.so', 'libgua_runtime.so', 'libgua.dylib', 'libgua_runtime.dylib')
+        $nativeNames = @('gua.dll', 'gua_runtime.dll', 'gua_testing.dll', 'libgua.so', 'libgua_runtime.so',
+            'libgua_testing.so', 'libgua.dylib', 'libgua_runtime.dylib', 'libgua_testing.dylib')
         $quarantine = Join-Path $temporary 'native-quarantine'
         New-Item -ItemType Directory $quarantine | Out-Null
         foreach ($name in $nativeNames) {

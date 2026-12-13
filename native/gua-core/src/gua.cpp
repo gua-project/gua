@@ -1,6 +1,7 @@
 #include "gua/gua.h"
-#include "gua/build_config.h"
+#include "build_info.hpp"
 #include "gua/semantic_lint.h"
+#include "input_targets.hpp"
 #include "input_value_schema.hpp"
 
 #include <algorithm>
@@ -40,9 +41,6 @@ std::atomic<unsigned long long> next_trace_source { 1 };
 
 #ifndef GUA_VERSION
 #define GUA_VERSION "0.0.0-development"
-#endif
-#ifndef GUA_BUILD_ID
-#define GUA_BUILD_ID "development"
 #endif
 
 std::string build_version_json(const char* godot_plugin_version = nullptr)
@@ -1349,13 +1347,7 @@ int copy_json_string(const std::string& json, char* out_json, int out_json_size)
     return required_size;
 }
 
-bool valid_game_input_id(std::string_view value)
-{
-    if (value.empty() || value.size() >= 128 || value.front() < 'a' || value.front() > 'z') return false;
-    return std::all_of(value.begin(), value.end(), [](char ch) {
-        return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-';
-    });
-}
+using gua_input_detail::valid_game_input_id;
 
 bool valid_utf8_text(std::string_view value, std::size_t maximum_code_points)
 {
@@ -1576,25 +1568,7 @@ bool json_vector_numbers(std::string_view json, double& x, double& y)
     } catch (const gua_value_detail::failure&) { return false; }
 }
 
-bool valid_keyboard_code(std::string_view code)
-{
-    static const std::unordered_set<std::string> named {
-        "Backquote", "Backslash", "Backspace", "BracketLeft", "BracketRight", "CapsLock", "Comma",
-        "ContextMenu", "Delete", "End", "Enter", "Equal", "Escape", "Home", "Insert", "MetaLeft",
-        "MetaRight", "Minus", "NumLock", "PageDown", "PageUp", "Pause", "Period", "Quote",
-        "ScrollLock", "Semicolon", "ShiftLeft", "ShiftRight", "Slash", "Space", "Tab", "ControlLeft",
-        "ControlRight", "AltLeft", "AltRight", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp",
-        "PrintScreen", "NumpadAdd", "NumpadDecimal", "NumpadDivide", "NumpadEnter",
-        "NumpadMultiply", "NumpadSubtract"
-    };
-    if (named.contains(std::string(code))) return true;
-    return std::regex_match(code.begin(), code.end(), std::regex("(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Numpad[0-9])"));
-}
-
-bool one_of(std::string_view value, std::initializer_list<std::string_view> allowed)
-{
-    return std::find(allowed.begin(), allowed.end(), value) != allowed.end();
-}
+using gua_input_detail::one_of;
 
 bool one_of(int value, std::initializer_list<int> allowed)
 {
@@ -2451,12 +2425,7 @@ extern "C" int gua_copy_diagnostics_json_for_profile(gua_context_t* ctx, int obs
 
 extern "C" int gua_copy_build_info_json(char* out_json, int out_json_size)
 {
-    const std::string json = "{\"schemaVersion\":1,\"flavor\":\"" GUA_DISTRIBUTION_FLAVOR
-        "\",\"configuration\":\"" GUA_BUILD_CONFIGURATION "\",\"remoteEnabled\":" +
-        std::string(GUA_COMPILED_REMOTE ? "true" : "false") +
-        ",\"remotePermissionCeiling\":\"" GUA_REMOTE_CEILING "\",\"buildId\":\"" GUA_BUILD_ID
-        "\",\"sourceCommit\":\"" GUA_SOURCE_COMMIT "\",\"transports\":" GUA_BUILD_TRANSPORTS_JSON "}";
-    return copy_json_string(json, out_json, out_json_size);
+    return gua::build_detail::copy_build_info(out_json, out_json_size);
 }
 
 extern "C" int gua_copy_version_json(char* out_json, int out_json_size)
@@ -4107,10 +4076,10 @@ static int enqueue_game_input(gua_context_t* ctx,
         if (validation != GUA_GAME_INPUT_OK) return validation;
     } else if (descriptor->kind == GUA_GAME_INPUT_KEYBOARD) {
         if (!one_of(descriptor->operation, { GUA_GAME_INPUT_PRESS, GUA_GAME_INPUT_DOWN, GUA_GAME_INPUT_UP }) ||
-            !valid_keyboard_code(target)) return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
+            !gua_input_detail::valid_keyboard_code(target)) return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
     } else if (descriptor->kind == GUA_GAME_INPUT_POINTER) {
         if (descriptor->operation == GUA_GAME_INPUT_DOWN || descriptor->operation == GUA_GAME_INPUT_UP) {
-            if (!one_of(target, { "primary", "secondary", "auxiliary", "back", "forward" }))
+            if (!gua_input_detail::valid_pointer_button(target))
                 return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
         } else if (descriptor->operation == GUA_GAME_INPUT_MOVE_ABSOLUTE) {
             if (!one_of(target, { "absolute:viewport_normalized", "absolute:viewport_pixels" }))
@@ -4131,11 +4100,10 @@ static int enqueue_game_input(gua_context_t* ctx,
             descriptor->device_index < 0 || descriptor->device_index > 3)
             return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
         if ((descriptor->operation == GUA_GAME_INPUT_DOWN || descriptor->operation == GUA_GAME_INPUT_UP) &&
-            !one_of(target, { "south", "east", "west", "north", "left_shoulder", "right_shoulder", "left_trigger",
-                "right_trigger", "back", "start", "left_stick", "right_stick", "dpad_up", "dpad_down", "dpad_left", "dpad_right" }))
+            !gua_input_detail::valid_gamepad_button(target))
             return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
         if (descriptor->operation == GUA_GAME_INPUT_SET) {
-            if (!one_of(target, { "left_stick_x", "left_stick_y", "right_stick_x", "right_stick_y" }))
+            if (!gua_input_detail::valid_gamepad_axis(target))
                 return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
             char* end = nullptr; const double axis = std::strtod(value.c_str(), &end);
             if (end != value.c_str() + value.size() || !std::isfinite(axis) || axis < -1.0 || axis > 1.0)
