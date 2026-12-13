@@ -82,7 +82,7 @@ inline const Json& of(const Json& value, Json::kind type)
     require(value.type == type, "invalid_json_type");
     return value;
 }
-inline const Json& field(const Json& value, std::string name, Json::kind type)
+inline const Json& field(const Json& value, const char* name, Json::kind type)
 {
     return of(value.at(name), type);
 }

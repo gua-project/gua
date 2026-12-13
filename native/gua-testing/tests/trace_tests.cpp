@@ -99,6 +99,15 @@ int main()
     assert(dump(interrupted_summary).find("unfinished-steps") != std::string::npos);
     assert(dump(interrupted_summary).find("step-outside-retention") != std::string::npos);
 
+    Trace invalid(root);
+    auto invalid_step = invalid.begin("action", "request pending").text();
+    auto unconfirmed = parse(R"({"requestId":8,"sessionEpoch":9,"stage":"completion","action":1,"hostConfirmed":false,"nodeId":"start","hostError":0,"frameSequence":1,"revision":1})");
+    auto forged = obj({{"op", str("action")}, {"stepId", str(invalid_step)}, {"sourceId", str("host")},
+        {"status", num(GUA_TESTING_OK)}, {"result", unconfirmed}});
+    assert(invalid.write(dump(forged)).status() == GUA_TESTING_INVALID);
+    auto status = invalid.write(R"({"op":"status"})");
+    assert(status.ok() && get<int>(parse(status.json().c_str()), "lastSequence") == 1);
+
     Trace limited(root, R"({"maxEventBytes":256})");
     auto step = limited.begin("action", "large").text();
     assert(limited.record(step, "large", quote(std::string(600, 'a'))).status() == GUA_TESTING_STORAGE);

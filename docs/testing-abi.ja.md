@@ -23,3 +23,67 @@
 [TestingContractTests](../bindings/dotnet/tests/Gua.Visual.Tests/TestingContractTests.cs) は移行前後の
 公開 API を同じデータで実行する。実 WebSocket、ローカルの Core、ファイル単体、
 配布物からの実行は別々に確認する。
+
+## 利用するライブラリと境界
+
+ゲーム側はこれまでどおり Core または Runtime で状態を公開し、受理した要求を処理して結果を返す。
+テストプロセスには同じビルドの Core と `gua_testing` を置く。PNG のコーデックは Testing にだけ含める。
+配布対象は `win-x64`、`linux-x64`、`osx-x64`、`osx-arm64` の開発用ビルド。
+shipping にはこのライブラリを組み込まない。導入には
+[C ABI v1 と CMake の手順](../protocol/specs/testing-abi-v1.md)と
+[SDK の作成・照合手順](distribution-contract.md#shared-testing-sdk)を使う。
+
+| 用途 | C++20 | C# |
+| --- | --- | --- |
+| ローカル操作 | `Client::local(context)` は既存の Core を借用する | `GuaContext` と `GuaAssertions.Query` |
+| 別プロセス | `Client::loopback(port)` は 127.0.0.1 への専用 WebSocket 接続を使う | `GuaWebSocketContext` は従来の接続設定を使う。操作中は接続の世代を固定する |
+| 操作・検証 | `by_id`、`by_role`、`by_text`、`locate` から `click`、`resolve` などを実行 | `GuaLocatorQuery` の非同期 API を維持。値の正規表現、テストランナー連携、待機は .NET で扱う |
+| Snapshot と Visual | `snapshot`、`compare_rgba`、`compare_png` | `GuaSemanticSnapshots`、`GuaVisualAssertions` がファイルと承認を管理し、正規化・比較を ABI に委譲 |
+| Trace | `Trace::begin`、`action`、`attach`、`end`、`complete` | `GuaTraceSession` の取得・保存と `GuaTraceReader` を維持。通常の秘匿処理は ABI に委譲 |
+| Recording と Replay | `Recording::append` は完了済みの UI 操作を v1 に記録。`Client::replay` は v1 / v2 を逐次再生 | `GuaRecordingFile`、`GuaRecorder`、`GuaReplayer` は従来の v1 用。`GuaNativeReplay.ReplayLoopbackAsync` は共通の v1 / v2 再生を利用 |
+
+従来の C++ `testing.hpp` のキュー投入 API はそのまま使える。
+完了まで待つ場合は [testing_client.hpp](../native/gua-testing/include/gua/testing_client.hpp) を使う。
+ローカルで同期呼び出しを使う間は別スレッドでホストの処理を進める。
+クリックに成功しても画面遷移が完了したとは限らない。呼び出し側は遷移先を再観測する。
+比較は `ok()` と `matched()` の両方を確認する。`require_success()` でも両方を検査できる。
+テストプロセスが baseline を更新するのは明示的に承認したときに限る。
+
+## #162 の受け入れ条件と検出する違反
+
+| 段階 | 試験・経路 | 何を失敗として検出するか |
+| --- | --- | --- |
+| 1 契約 | [ヘッダー](../native/gua-testing/include/gua/testing.h)、[コマンドのスキーマ](../protocol/schema/testing-command-v1.schema.json)、[パッケージ側の検証](../tests/testing-consumer/Program.cs) | Selector の参照切れ、操作に必須の引数の欠落、ABI の不一致 |
+| 2 ローカル | [C ABI](../native/gua-testing/tests/abi.c)、[C++ Client](../native/gua-testing/tests/client_tests.cpp)、[C# Locator](../bindings/dotnet/tests/Gua.Selector.Tests/LocatorAutoWaitTests.cs) | 結果の早期失効、誤った ID・操作・対象・epoch、成功と error の矛盾、複数一致時の投入、解決中の reset をまたぐ再送 |
+| 3 別プロセス | [ホスト](../native/gua-testing/tests/testing_host.cpp)、[シナリオとホスト側件数](../native/gua-testing/tests/remote.py)、[C++](../tests/testing-consumer/consumer.cpp)、[C#](../tests/testing-consumer/Program.cs) | 受理だけでの成功、欠落・遅延・別 ID・切断・reset 後の成功、重複送信。ホストの処理件数と遷移先を確認。別 ID は実際の WebSocket 上で意図的に壊した応答を返す |
+| 4 比較 | [C++](../native/gua-testing/tests/artifacts.cpp)、[C#](../bindings/dotnet/tests/Gua.Visual.Tests/TestingContractTests.cs) | baseline 欠落の誤合格、マスク漏れ、値や順序差の欠落、RGBA のしきい値と除外後の分母のずれ。共通 fixture の期待値に照合 |
+| 4 Trace | [C++](../native/gua-testing/tests/trace_tests.cpp)、[C#](../bindings/dotnet/tests/Gua.Selector.Tests/TraceExternalRunnerTests.cs)、配布先の Reader | 平文の保存、親子・要求と遅延完了の誤対応、欠損の黙殺、保存失敗による主結果の上書き。ファイルを出力親に指定して書き込み失敗を再現 |
+| 4 Replay | [ネイティブ](../native/gua-testing/tests/replay_tests.cpp)、[C# v1](../bindings/dotnet/tests/Gua.Visual.Tests/RecordingTests.cs)、別プロセスの `input-*` | 未対応版、機密値の平文、未許可の入力、完了確認前の次ステップ、途中終了後の解放漏れ。reset や切断後に入力が遅れて適用される場合も同じ owner の再解放を確認 |
+| 5 配布 | [独立した CMake・NuGet 利用](../scripts/test-testing-sdk.ps1)、[従来の配布検証](../scripts/verify-distribution-consumer.ps1) | ソース参照への依存、SDK と NuGet の実体の差、ABI 2 の誤受理、他言語の保存物を読めない問題。ネイティブ資産をすべて外した状態でも v1 ファイル、Trace の秘匿、Reader と Viewer を検証 |
+
+旧 C# との比較には移行前の実装に共通 fixture とテストだけを加えた結果を使う。
+別 ID の検出例では受理 ID 72 に対して完了 ID 73 を返す。両言語で受理 ID 72 のまま
+未確認を報告し、ホストで送信 1 回・取得 1 回を確認する。取消後も入力解除は独立した期限で試みる。
+解放の要求、解放完了、切断後にホストが実行した解放は区別して記録する。
+
+## 再検証
+
+```powershell
+cmake --preset windows-msvc-release -DGUA_BUILD_GODOT=OFF -DGUA_BUILD_EXAMPLES=OFF -DGUA_BUILD_IMGUI_EXAMPLE=OFF -DGUA_TESTING_PNG=ON
+cmake --build --preset windows-msvc-release --parallel 4
+ctest --test-dir build/windows-msvc-release -C Release --output-on-failure --no-tests=error
+$env:GUA_NATIVE_DIR = "$PWD/build/windows-msvc-release/native/gua-core/Release"
+$env:GUA_RUNTIME_NATIVE_DIR = "$PWD/build/windows-msvc-release/native/gua-runtime/Release"
+bun install --frozen-lockfile
+bun run --filter gui-mcp build
+bun run --filter @gua/inspector build:trace
+foreach ($suite in 'Selector', 'Visual', 'Snapshots') {
+    dotnet test "bindings/dotnet/tests/Gua.$suite.Tests/Gua.$suite.Tests.csproj" -c Release
+}
+```
+
+別プロセスの CTest には構成時に検出可能な Python 3 が必要。テスト一覧で
+`gua-testing-remote` の有無を確認する。WSS 専用の試験には TLS 対応 Runtime と
+`GUA_TEST_TLS_FIXTURE_DIR` も用意する。専用 SDK の検証は
+[配布手順](distribution-contract.md#shared-testing-sdk)で両言語のクライアントをビルドし直す。
+対象コミット、使用環境、実測値、未検証の範囲は #162 に対応する PR に記録する。

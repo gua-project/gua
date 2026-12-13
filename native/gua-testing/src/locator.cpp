@@ -65,6 +65,9 @@ static bool matches(const Json& node, const Json& options)
 Result resolve(const Json& before, const Json& query, const Json& after, const Json& options)
 {
     allow(options, {"action", "focused", "selected", "checked", "byAction", "value", "contains"});
+    // Invalid filters must not turn into a wait timeout on an empty result.
+    for (auto key : {"focused", "selected", "checked", "contains"}) (void)flag(options, key);
+    for (auto key : {"byAction", "value"}) (void)text(options, key);
     const int action = get<int>(options, "action");
     const char* required = action ? action_name(action) : nullptr;
     require(flag(query, "valid"), "invalid_selector");

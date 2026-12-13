@@ -230,6 +230,8 @@ struct gua_testing_trace {
             for (auto field_name : {"frame", "revision"})
                 if (find(host, field_name)) decimal_id(host, field_name);
             auto availability = field(command, "availability", Json::string).text;
+            require(!availability.empty() && !text(command, "channel").empty() && !text(command, "reason").empty(),
+                "invalid_observation");
             if (availability == "partial" || availability == "gap" || availability == "failed" ||
                 availability == "stale" || availability == "outsideRetention") issues.insert("observation-" + availability);
             observation_id = new_id();
@@ -308,10 +310,18 @@ struct gua_testing_trace {
             const bool confirmed = flag(action, "hostConfirmed");
             auto request = numeric<uint64_t>(action.at("requestId"));
             auto epoch = numeric<uint64_t>(action.at("sessionEpoch"));
+            const auto status = numeric<int>(command.at("status"));
+            const bool success = status == GUA_TESTING_OK;
+            require(confirmed == (success || status == GUA_TESTING_FAILED), "invalid_action_status");
+            if (confirmed) {
+                require(request && epoch && text(action, "stage") == "completion" &&
+                    field(action, "succeeded", Json::boolean).text == (success ? "true" : "false") &&
+                    (!success || !numeric<int>(action.at("hostError"))) && !flag(action, "sideEffectsUnknown"),
+                    "uncorrelated_action");
+            }
             auto data = obj({{"stage", field(action, "stage", Json::string)}, {"hostConfirmed", boolean(confirmed)},
                 {"status", field(command, "status", Json::number)}, {"action", field(action, "action", Json::number)},
                 {"hostError", field(action, "hostError", Json::number)}, {"nodeId", field(action, "nodeId", Json::string)}});
-            require(!confirmed || (request && epoch), "uncorrelated_action");
             if (request) {
                 auto key = obj({{"sourceId", field(command, "sourceId", Json::string)},
                     {"sessionEpoch", str(std::to_string(epoch))}, {"requestId", str(std::to_string(request))}});

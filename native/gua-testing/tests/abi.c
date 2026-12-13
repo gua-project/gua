@@ -14,6 +14,10 @@ int main(void)
     assert(!gua_testing_local_v1(NULL));
     assert(!gua_testing_loopback_v1(0));
     assert(gua_testing_result_status(NULL) == GUA_TESTING_INTERNAL);
+    gua_testing_result_t* filtered = gua_testing_resolve_v1(
+        "{\"nodes\":[]}", "{\"valid\":true,\"matches\":[]}", "{\"nodes\":[]}", "{\"checked\":42}");
+    assert(gua_testing_result_status(filtered) == GUA_TESTING_INVALID);
+    gua_testing_result_destroy(filtered);
     gua_testing_result_destroy(NULL);
     gua_testing_cancel_destroy(NULL);
     gua_testing_client_destroy(NULL);
@@ -30,6 +34,11 @@ int main(void)
     assert(gua_testing_result_status(first) == GUA_TESTING_OK);
     const char* borrowed = gua_testing_result_json(first);
     assert(borrowed && strstr(borrowed, "before"));
+    gua_testing_result_t* snapshot = gua_testing_snapshot_v1(borrowed, NULL, NULL, "{}");
+    size_t length = 0;
+    const uint8_t* bytes = gua_testing_result_bytes(snapshot, &length);
+    assert(gua_testing_result_status(snapshot) == GUA_TESTING_OK && gua_testing_result_matched(snapshot) == 0);
+    assert(bytes && length > 1 && bytes[0] == '{' && bytes[length - 1] == '\n');
     gua_testing_cancel_request(cancel);
     gua_testing_result_t* second = gua_testing_execute_v1(client,
         "{\"op\":\"act\",\"action\":\"click\",\"selector\":{\"id\":{\"value\":\"start\"}}}", cancel);
@@ -42,6 +51,10 @@ int main(void)
     gua_destroy_context(context);
     assert(gua_testing_result_json(first) == borrowed && strstr(borrowed, "before"));
     gua_testing_result_destroy(first);
+    size_t again = 0;
+    assert(gua_testing_result_bytes(snapshot, &again) == bytes && again == length && bytes[length - 1] == '\n');
+    assert(!gua_testing_result_bytes(snapshot, NULL));
+    gua_testing_result_destroy(snapshot);
 
     assert(gua_testing_completion_v1(123, 1, "id", 9, 123, 1, "id", 9, 1, 0) == GUA_TESTING_OK);
     assert(gua_testing_completion_v1(123, 1, "id", 9, 123, 1, "id", 9, 0, -4) == GUA_TESTING_FAILED);
