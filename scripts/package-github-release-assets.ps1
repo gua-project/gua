@@ -46,11 +46,13 @@ Copy-Item -LiteralPath $legacyWindowsGodotArchive -Destination $OutputDirectory
 Copy-Item -LiteralPath $unityArchive -Destination $OutputDirectory
 
 foreach ($rid in "linux-x64", "osx-x64", "osx-arm64") {
+    Copy-Item -LiteralPath (Require-File (Join-Path $NativeAssetsDirectory "gua-rust-$rid-v$Version.zip")) -Destination $OutputDirectory
     Copy-Item -LiteralPath (Require-File (Join-Path $NativeAssetsDirectory "gua-testing-$rid-v$Version.zip")) -Destination $OutputDirectory
     $nativeArchive = Require-File (Join-Path $NativeAssetsDirectory "gua-native-$rid-v$Version.zip")
     Copy-Item -LiteralPath $nativeArchive -Destination $OutputDirectory
 }
 $windowsNativeArchive = Require-File (Join-Path $WindowsAssetsDirectory "gua-native-win-x64-v$Version.zip")
+Copy-Item -LiteralPath (Require-File (Join-Path $WindowsAssetsDirectory "gua-rust-win-x64-v$Version.zip")) -Destination $OutputDirectory
 Copy-Item -LiteralPath (Require-File (Join-Path $WindowsAssetsDirectory "gua-testing-win-x64-v$Version.zip")) -Destination $OutputDirectory
 Copy-Item -LiteralPath $windowsNativeArchive -Destination $OutputDirectory
 

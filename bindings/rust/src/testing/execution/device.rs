@@ -1,0 +1,223 @@
+use super::*;
+use std::{
+    io::Write,
+    net::{Ipv6Addr, ToSocketAddrs},
+};
+use zeroize::Zeroizing;
+
+/// A .NET-compatible profile contains a key *reference*, never its contents.
+#[derive(Clone)]
+pub struct RuntimeDevice {
+    pub device_id: Uuid,
+    pub endpoint: String,
+    pub trusted_isolated_lan: bool,
+    pub expected_build: String,
+    pub runtime_key_reference: String,
+}
+impl RuntimeDevice {
+    fn endpoint(&self) -> Result<(&str, u16, bool)> {
+        let error = || Error::invalid("runtime device");
+        if self.device_id.is_nil()
+            || !(1..=80).contains(&self.expected_build.len())
+            || !self
+                .expected_build
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            || !(1..=256).contains(&self.runtime_key_reference.len())
+            || !self
+                .runtime_key_reference
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/'))
+        {
+            return Err(error());
+        }
+        let (scheme, authority) = self.endpoint.split_once("://").ok_or_else(error)?;
+        let tls = match scheme {
+            "wss" => true,
+            "ws" if self.trusted_isolated_lan => false,
+            _ => return Err(error()),
+        };
+        let (host, port) = authority
+            .strip_suffix('/')
+            .unwrap_or(authority)
+            .rsplit_once(':')
+            .ok_or_else(error)?;
+        let port = port.parse::<u16>().map_err(|_| error())?;
+        if host.is_empty() || port == 0 {
+            return Err(error());
+        }
+        let name = if let Some(ip) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            ip.parse::<Ipv6Addr>().map_err(|_| error())?;
+            ip
+        } else {
+            if !host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+            {
+                return Err(error());
+            }
+            host
+        };
+        Ok((name, port, tls))
+    }
+
+    /// The host resolves the reference using its own key store, not command
+    /// line arguments or a field in the saved profile. Verify the unique
+    /// playtest-build marker before returning a usable connection.
+    pub fn connect(
+        &self,
+        read_key: impl FnOnce(&str) -> Result<Vec<u8>>,
+        ca_pem: Option<&[u8]>,
+        deadline: &Deadline,
+    ) -> Result<Client> {
+        let (name, port, tls) = self.endpoint()?;
+        let security = if tls {
+            NetworkSecurity::Tls {
+                server_name: name,
+                ca_pem,
+            }
+        } else if ca_pem.is_none() {
+            NetworkSecurity::TrustedIsolatedLan
+        } else {
+            return Err(Error::invalid("WS with trust anchor"));
+        };
+        deadline.remaining()?;
+        let endpoint = (name, port)
+            .to_socket_addrs()
+            .map_err(|_| Error::new("runtime name", status::DISCONNECTED))?
+            .next()
+            .ok_or(Error::invalid("runtime endpoint"))?;
+        deadline.remaining()?;
+        let bytes = Zeroizing::new(
+            read_key(&self.runtime_key_reference)
+                .map_err(|_| Error::new("runtime key store", status::REJECTED))?,
+        );
+        let key = std::str::from_utf8(&bytes).map_err(|_| Error::invalid("runtime key"))?;
+        let client = Client::network(endpoint, key, security, &deadline.remaining()?)?;
+        drop(bytes);
+        let tree = client.tree(&deadline.remaining()?)?;
+        let mut markers = tree["nodes"]
+            .as_array()
+            .ok_or(Error::invalid("runtime tree"))?
+            .iter()
+            .filter_map(|n| n["id"].as_str()?.strip_prefix("playtest-build."));
+        if markers.next() != Some(self.expected_build.as_str()) || markers.next().is_some() {
+            return Err(Error::new("runtime build mismatch", status::REJECTED));
+        }
+        Ok(client)
+    }
+    fn document(&self) -> Json {
+        json!({"DeviceId":self.device_id.to_string(),"Endpoint":self.endpoint,"TrustedIsolatedLan":self.trusted_isolated_lan,
+            "ExpectedBuild":self.expected_build,"RuntimeKeyReference":self.runtime_key_reference})
+    }
+}
+
+pub struct DeviceRegistry(pub PathBuf);
+impl DeviceRegistry {
+    fn path(&self, name: &str) -> Result<PathBuf> {
+        if !(1..=48).contains(&name.len())
+            || !name.as_bytes()[0].is_ascii_alphanumeric()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+            || Uuid::parse_str(name).is_ok()
+        {
+            return Err(Error::invalid("device name"));
+        }
+        Ok(self.0.join(format!("{name}.json")))
+    }
+    pub fn load(&self, name: &str) -> Result<RuntimeDevice> {
+        let data: Json = serde_json::from_slice(&fs::read(self.path(name)?)?)?;
+        let error = || Error::invalid("device profile");
+        let text = |key: &str| data[key].as_str().ok_or_else(error);
+        let profile = RuntimeDevice {
+            device_id: Uuid::parse_str(text("DeviceId")?).map_err(|_| error())?,
+            endpoint: text("Endpoint")?.to_owned(),
+            trusted_isolated_lan: data["TrustedIsolatedLan"].as_bool().ok_or_else(error)?,
+            expected_build: text("ExpectedBuild")?.to_owned(),
+            runtime_key_reference: text("RuntimeKeyReference")?.to_owned(),
+        };
+        profile.endpoint()?;
+        Ok(profile)
+    }
+    pub fn register(
+        &self,
+        name: &str,
+        profile: &RuntimeDevice,
+        update: bool,
+        read_key: impl FnOnce(&str) -> Result<Vec<u8>>,
+        ca_pem: Option<&[u8]>,
+        deadline: &Deadline,
+    ) -> Result<()> {
+        deadline.remaining()?;
+        let path = self.path(name)?;
+        profile.endpoint()?;
+        fs::create_dir_all(&self.0)?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("json.lock"))?;
+        lock.try_lock()
+            .map_err(|_| Error::new("profile locked", status::REJECTED))?;
+        if path.try_exists()? != update || update && self.load(name)?.device_id != profile.device_id
+        {
+            return Err(Error::new("device registration conflict", status::REJECTED));
+        }
+        let _connection = profile.connect(read_key, ca_pem, deadline)?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.0)?;
+        file.write_all(profile.document().to_string().as_bytes())?;
+        file.as_file().sync_all()?;
+        deadline.remaining()?;
+        let result = if update {
+            file.persist(path)
+        } else {
+            file.persist_noclobber(path)
+        };
+        result.map_err(|e| Error::from(e.error))?;
+        Ok(())
+    }
+}
+
+/// ExecutionHost adapter for an already provisioned remote device.
+pub struct RuntimeSession<F> {
+    profile: RuntimeDevice,
+    read_key: F,
+    ca_pem: Option<Vec<u8>>,
+    client: Option<Client>,
+}
+impl<F: FnMut(&str) -> Result<Vec<u8>>> RuntimeSession<F> {
+    pub fn new(profile: RuntimeDevice, read_key: F, ca_pem: Option<Vec<u8>>) -> Self {
+        Self {
+            profile,
+            read_key,
+            ca_pem,
+            client: None,
+        }
+    }
+    pub fn client(&self) -> Result<&Client> {
+        self.client
+            .as_ref()
+            .ok_or(Error::invalid("device not started"))
+    }
+}
+impl<F: FnMut(&str) -> Result<Vec<u8>>> DeviceSession for RuntimeSession<F> {
+    fn device_id(&self) -> Option<Uuid> {
+        Some(self.profile.device_id)
+    }
+    fn start(&mut self, mode: StartMode, _: &VerifiedProduct, deadline: &Deadline) -> Result<()> {
+        if !matches!(mode, StartMode::AttachRuntime) || self.client.is_some() {
+            return Err(Error::new("runtime start mode", status::UNSUPPORTED));
+        }
+        self.client = Some(self.profile.connect(
+            &mut self.read_key,
+            self.ca_pem.as_deref(),
+            deadline,
+        )?);
+        Ok(())
+    }
+    fn close(&mut self) -> Result<()> {
+        self.client = None;
+        Ok(())
+    }
+}

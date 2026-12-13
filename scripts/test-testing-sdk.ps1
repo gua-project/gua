@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Version,
     [Parameter(Mandatory)][ValidateSet('win-x64','linux-x64','osx-x64','osx-arm64')][string]$Rid,
     [string]$BuildDirectory,
+    [switch]$IncludeRust,
     [string]$Python = $(if ($IsWindows) { 'python' } else { 'python3' })
 )
 $ErrorActionPreference = 'Stop'
@@ -111,6 +112,13 @@ try {
     Run-Checked $Python @('-B', $runner, '--host', $hostFile, '--cwd', $cs, '--legacy-click', 'dotnet', $managed)
     if ($IsWindows) { $env:PATH = "$native;$env:PATH" }
     Run-Checked $app @('--consume', $data)
+    if ($IncludeRust) {
+        $env:PATH = $before['PATH']
+        $rustArchives = @(Get-ChildItem -LiteralPath $ArchiveDirectory -Recurse -File | Where-Object Name -CEQ "gua-rust-$Rid-v$Version.zip")
+        if ($rustArchives.Count -ne 1) { throw "Expected a unique Rust SDK archive for $Rid." }
+        & (Join-Path $PSScriptRoot 'test-rust-sdk.ps1') -ArchivePath $rustArchives[0].FullName -Rid $Rid -Version $Version `
+            -HostFile $hostFile -ManagedConsumer $managed -Python $Python
+    }
     Write-Host "Verified independent Testing consumers for $Version on $Rid."
 } finally {
     foreach ($name in $variables) { [Environment]::SetEnvironmentVariable($name,$before[$name]) }
