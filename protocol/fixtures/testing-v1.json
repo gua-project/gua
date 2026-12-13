@@ -45,5 +45,10 @@
   ]},
   "traceData":{"field-new-secret":"new-secret","steps":[{"sensitive":true,"value":"other-secret"},{"mask":true,"raw":"hidden"}],"count":2},
   "secrets":["secret","new-secret"],
-  "redacted":{"count":2,"field-[redacted]":"[redacted]","steps":[{"redacted":true},{"redacted":true}]}
+  "redacted":{"count":2,"field-[redacted]":"[redacted]","steps":[{"redacted":true},{"redacted":true}]},
+  "overlap":{
+    "input":{"token=x123456789private":"token=x123456789private"},
+    "secrets":["token=x","x123456789private"],
+    "expected":{"[redacted]":"[redacted]"}
+  }
 }

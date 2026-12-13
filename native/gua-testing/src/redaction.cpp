@@ -34,18 +34,18 @@ std::string Redaction::clean(std::string value) const
     if (secrets_.empty()) return value;
     // Match only the original input. Reprocessing the replacement for a
     // repeated one-character secret can otherwise expand it exponentially.
-    std::string_view rest = value;
     std::string output;
     output.reserve(value.size());
-    while (!rest.empty()) {
+    // Check every start, including positions within a previous match. A
+    // later overlap can extend the masked interval past its original end.
+    size_t masked_until = 0;
+    for (size_t i = 0; i < value.size(); ++i) {
+        auto rest = std::string_view(value).substr(i);
         auto match = std::find_if(secrets_.begin(), secrets_.end(), [&](const auto& s) { return rest.starts_with(s); });
-        if (match == secrets_.end()) {
-            output += rest.front();
-            rest.remove_prefix(1);
-        } else {
-            output += "[redacted]";
-            rest.remove_prefix(match->size());
-        }
+        if (match != secrets_.end()) {
+            if (i >= masked_until) output += "[redacted]";
+            masked_until = std::max(masked_until, i + match->size());
+        } else if (i >= masked_until) output += value[i];
     }
     return output;
 }

@@ -258,6 +258,43 @@ public sealed class LocatorAutoWaitTests
     }
 
     [Test]
+    public async Task WebSocketLocatorConsumesCompletionBufferedByLegacyPollExactlyOnce()
+    {
+        using var runtime = new GuaRuntime();
+        runtime.BeginFrame("fixture");
+        runtime.RegisterNode(new GuaNodeDescriptor("live", "textbox", "Live", new GuaBounds(0, 0, 1, 1)));
+        runtime.EndFrame();
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = (ushort)((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        Assert.That(runtime.StartInspectorBridge(port), Is.True);
+        using var context = new GuaWebSocketContext($"ws://127.0.0.1:{port}");
+        context.WaitUntilAvailable(Limit);
+        var operation = GuaAssertions.Query(context).ById("live").SetValueAsync("hello",
+            timeout: Limit, pollInterval: TimeSpan.FromMilliseconds(500));
+        GuaActionRequest request;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (!runtime.TryConsumeAction(GuaActionType.SetValue, "live", out request))
+        {
+            Assert.That(timer.Elapsed, Is.LessThan(Limit), "No SetValue request.");
+            await Task.Delay(Poll);
+        }
+        // Leave the first correlated poll empty, then use the legacy API between polls.
+        await Task.Delay(80);
+        runtime.EmitActionResult(request, true);
+        Assert.That(context.GetContextStatus().UnconsumedEventCount, Is.EqualTo(1));
+        Assert.That(context.TryPollEvent(out _), Is.False, "The legacy API should buffer SetValue.");
+        Assert.That(context.GetContextStatus().UnconsumedEventCount, Is.Zero);
+        Assert.That(operation.IsCompleted, Is.False);
+        var result = await operation;
+        Assert.That(result.RequestId, Is.EqualTo(request.RequestId).And.Not.Zero);
+        Assert.That(result.Action, Is.EqualTo(GuaActionType.SetValue));
+        Assert.That(result.Succeeded, Is.True);
+        Assert.That(context.TryPollActionEvent(request.RequestId, out _), Is.False, "Completion was returned twice.");
+    }
+
+    [Test]
     public async Task WaitsForAppearanceVisibilityEnablementAndActionThenReResolves()
     {
         var context = new Fixture();

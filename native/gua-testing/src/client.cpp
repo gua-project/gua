@@ -192,8 +192,9 @@ struct Operation {
                 throw Failure{GUA_TESTING_REJECTED, "action_rejected"};
             }
         }
+        if (request <= client.last_action) throw Failure{GUA_TESTING_UNCONFIRMED, "invalid_receipt"};
+        client.last_action = request;
         budget.check();
-        if (!request) throw Failure{GUA_TESTING_UNCONFIRMED, "invalid_receipt"};
     }
 
     Json poll()

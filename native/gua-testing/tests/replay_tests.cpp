@@ -101,8 +101,58 @@ static void ui(const Json& fixture)
     accept(GUA_ACTION_PRESS_KEY, nullptr);
     auto repeated = replay_key.get();
     assert(repeated.ok() && repeated.request_id() == 5 && std::string(action.key) == "Enter" && action.modifiers == 1);
+    auto legacy = fixture.at("recording");
+    auto& legacy_steps = legacy.fields["steps"].items;
+    legacy_steps.erase(legacy_steps.begin());
+    legacy_steps[0].fields["target"].fields["name"] = str("");
+    auto by_role = std::async(std::launch::async, [&] { return client.replay(dump(legacy)); });
+    accept(GUA_ACTION_CLICK, "start");
+    assert(by_role.get().ok());
     auto invalid_focus = client.execute(R"({"op":"act","action":"press_key","currentFocus":true,"filter":{"focused":true},"arguments":{"key":"A"}})");
     assert(invalid_focus.status() == GUA_TESTING_INVALID && invalid_focus.request_id() == 0);
+}
+
+static void preflight(Json recording)
+{
+    Context ctx(gua_create_context(), gua_destroy_context);
+    auto client = Client::local(ctx.get());
+    gua_begin_frame(ctx.get(), "title");
+    gua_register_node(ctx.get(), "start", "button", "Start", {0, 0, 1, 1}, 1, 1);
+    gua_end_frame(ctx.get());
+    auto& steps = recording.fields["steps"].items;
+    std::swap(steps[0], steps[1]);
+    auto& input = steps[1].fields;
+    auto rejects = [&](const char* operation, Json args, const char* error, const char* secrets = nullptr) {
+        input["operation"] = str(operation);
+        input["arguments"] = std::move(args);
+        auto json = dump(recording);
+        auto validated = gua::testing::validate_recording(json);
+        // A secret value is available only to replay. Never write it into the file or diagnostic.
+        if (secrets) assert(validated.ok());
+        else assert(validated.status() == GUA_TESTING_INVALID && validated.bytes().empty() &&
+            text(parse(validated.json().c_str()), "error") == error);
+        auto result = client.replay(json, R"({"allowGameInput":true,"timeoutMs":100})", secrets ? secrets : "{}");
+        assert(result.status() == GUA_TESTING_INVALID && result.request_id() == 0 &&
+            text(parse(result.json().c_str()), "error") == error && result.json().find("secret-value") == std::string::npos);
+        gua_action_request_t action{};
+        action.struct_size = sizeof(action);
+        assert(!gua_consume_action_request(ctx.get(), GUA_ACTION_CLICK, "start", &action));
+    };
+    rejects("key_down", obj({{"code", str("KeyDefinitelyInvalid")}}), "invalid_key_code");
+    rejects("pointer_button_up", obj({{"button", str("absent")}}), "invalid_pointer_button");
+    rejects("gamepad_button_down", obj({{"button", str("absent")}}), "invalid_gamepad_button");
+    rejects("set_gamepad_axis", obj({{"axis", str("absent")}, {"value", num(0)}}), "invalid_gamepad_axis");
+    rejects("press_game_input_action", obj({{"actionId", str("Bad id")}}), "invalid_action_id");
+    rejects("set_game_input_action", obj({{"actionId", str("move")}, {"value", arr()}}), "invalid_input_value");
+    std::string text40;
+    for (int i = 0; i < 40; ++i) text40 += "\U0001f3ae";
+    rejects("text_input", obj({{"text", str(text40 + "!")}}), "invalid_input_value");
+    input["arguments"] = obj({{"text", str(text40)}});
+    assert(gua::testing::validate_recording(dump(recording)).ok());
+    input["sensitive"] = boolean(true);
+    input["secretKey"] = str("entry");
+    auto secrets = dump(obj({{"entry", str(text40 + "secret-value")}}));
+    rejects("text_input", obj(), "invalid_input_value", secrets.c_str());
 }
 
 static gua_game_input_request_v1_t consume(gua_context_t* ctx)
@@ -199,6 +249,7 @@ int main()
     std::ifstream stream(GUA_FIXTURE, std::ios::binary);
     auto fixture = parse(std::string(std::istreambuf_iterator<char>(stream), {}).c_str());
     ui(fixture);
+    preflight(fixture.at("mixed"));
     mixed(fixture.at("mixed"), false);
     mixed(fixture.at("mixed"), true);
     confirmation(fixture.at("mixed"));

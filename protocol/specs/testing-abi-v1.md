@@ -129,8 +129,11 @@ and `actionPublished`. Multiple matches are ambiguous. The client resolves
 again immediately before dispatch.
 
 A successful enqueue is a receipt only. Never retry after dispatch. Poll the
-same host session for that nonzero request ID. `gua_testing_completion_v1`
-checks ID, action, target (null only for current-focus key presses), known epoch
+same host session for that nonzero request ID. Within a client connection,
+require increasing receipts separately for UI and game input (including
+cleanup). Treat repeated or decreasing IDs as unconfirmed before polling.
+`gua_testing_completion_v1` checks ID, action, target (null only for
+current-focus key presses), known epoch
 and success/error consistency. Epoch zero in this helper denotes an unknown
 legacy epoch. Only a matching successful result with error zero confirms
 success. A matching negative completion means failure. A mismatched response
@@ -197,7 +200,9 @@ and has no diff bytes. Invalid buffers fail the operation itself.
 ## Trace
 
 `gua_testing_redact_v1` takes JSON and an optional array of secret strings.
-Apply known secrets to property names and string values, longest first.
+Apply known secrets to property names and string values. At each position
+in the original text, take the longest match. Redact the union of overlapping
+matches once. Never scan the replacement text for additional matches.
 Skip empty or null secrets. Fail on conflicting redacted keys. An object
 marked with boolean `sensitive` or `mask` equal to true becomes
 `{"redacted":true}`. A sensitive argument of 1 replaces the whole payload
@@ -261,6 +266,10 @@ outcome or interrupted, then joins the writer.
 `gua_testing_recording_v1` validates the entire document against the
 Recording contract (`schema/recording.schema.json`) and its action semantics.
 Version 1 contains semantic UI steps. Version 2 also permits game input.
+An empty optional role label has the same meaning as an omitted label in
+legacy recordings. Check fixed command constraints (including physical
+codes, action IDs, shapes and text limits) before executing the first step.
+Check live action registration, permissions and ranges at dispatch.
 Offsets start at zero or later and never decrease. Each step's post-revision
 must be at least its pre-revision. Sensitive values must use a `secretKey`
 without the literal. The result contains `schemaVersion` and `stepCount`.

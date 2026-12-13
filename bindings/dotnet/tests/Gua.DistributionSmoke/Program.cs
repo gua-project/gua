@@ -85,17 +85,18 @@ using (var timingTrace = new GuaTraceSession(new GuaTraceOptions { OutputDirecto
 }
 
 using (var trace = new GuaTraceSession(new GuaTraceOptions { OutputDirectory = Path.Combine(output, "trace"),
-    SavePolicy = GuaTraceSavePolicy.Always, Secrets = new[] { "private", "private-token" } }))
+    SavePolicy = GuaTraceSavePolicy.Always, Secrets = new[] { "private", "private-token", "token=x", "x123456789tail" } }))
 {
-    var step = trace.BeginStep(GuaTraceStepKind.Mark, "package-only consumer private-token");
-    using var data = JsonDocument.Parse("""{"field-private-token":"private-token","child":{"sensitive":true,"value":"hidden"}}""");
+    var step = trace.BeginStep(GuaTraceStepKind.Mark, "package-only consumer private-token token=x123456789tail");
+    using var data = JsonDocument.Parse("""{"field-private-token":"private-token","token=x123456789tail":"token=x123456789tail","child":{"sensitive":true,"value":"hidden"}}""");
     if (!trace.Record(step, "contract", data.RootElement)) throw new Exception("Trace recording failed.");
     trace.EndStep(step, GuaTraceOutcome.Passed);
     if (!await trace.CompleteAsync(GuaTraceOutcome.Passed)) throw new Exception("Trace completion failed.");
     var read = GuaTraceReader.Read(trace.ArtifactPath);
     if (!read.Manifest.Finalized || read.Issues.Count != 0 || read.Events.Count != 3 ||
-        read.Events[0].Data.GetProperty("label").GetString() != "package-only consumer [redacted]" ||
+        read.Events[0].Data.GetProperty("label").GetString() != "package-only consumer [redacted] [redacted]" ||
         read.Events[1].Data.GetProperty("field-[redacted]").GetString() != "[redacted]" ||
+        read.Events[1].Data.GetProperty("[redacted]").GetString() != "[redacted]" ||
         !read.Events[1].Data.GetProperty("child").GetProperty("redacted").GetBoolean() ||
         File.ReadAllText(Path.Combine(trace.ArtifactPath, "events.jsonl")).Contains("hidden"))
         throw new Exception("Packaged Trace redaction or reading failed.");

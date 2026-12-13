@@ -20,12 +20,13 @@ static std::string read(const fs::path& path)
 static void check_capture(const std::string& mode)
 {
     auto settings = obj({{"captureMode", str(mode)}, {"savePolicy", str("always")},
-        {"secrets", arr({str("secret"), str("new-secret")})}});
+        {"secrets", arr({str("secret"), str("new-secret"), str("token=x"), str("x123456789private")})}});
     Trace trace(root, dump(settings));
     auto directory = root / trace.id();
     const auto key = obj({{"sourceId", str("game")}, {"sessionEpoch", str("4")},
         {"requestId", str("18446744073709551615")}});
-    auto begin = dump(obj({{"op", str("begin")}, {"kind", str("action")}, {"label", str("new-secret")}, {"request", key}}));
+    auto begin = dump(obj({{"op", str("begin")}, {"kind", str("action")},
+        {"label", str("new-secret token=x123456789private")}, {"request", key}}));
     const auto step = trace.write(begin).text();
     assert(step.size() == 32 && trace.write(begin).text() == step);
     trace.record(step, "request.enqueue", R"({"sensitive":true,"value":"hidden"})").require_success();
@@ -52,6 +53,7 @@ static void check_capture(const std::string& mode)
     auto lines = read(directory / "events.jsonl");
     assert(std::count(lines.begin(), lines.end(), '\n') == 7 && lines.ends_with('\n'));
     assert(lines.find("secret") == lines.npos && lines.find("hidden") == lines.npos);
+    assert(lines.find("[redacted] [redacted]") != lines.npos && lines.find("123456789private") == lines.npos);
     assert(lines.find("18446744073709551615") != lines.npos);
     std::istringstream input(lines);
     std::string line;

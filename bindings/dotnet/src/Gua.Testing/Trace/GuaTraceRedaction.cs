@@ -47,12 +47,17 @@ internal sealed class GuaTraceRedaction
     {
         if (_offline!.Length == 0) return text;
         var output = new StringBuilder(text.Length);
-        for (var i = 0; i < text.Length;)
+        var maskedUntil = 0;
+        for (var i = 0; i < text.Length; ++i)
         {
             var match = _offline.FirstOrDefault(secret => secret.Length <= text.Length - i &&
                 string.CompareOrdinal(text, i, secret, 0, secret.Length) == 0);
-            if (match is null) output.Append(text[i++]);
-            else { output.Append("[redacted]"); i += match.Length; }
+            if (match is not null)
+            {
+                if (i >= maskedUntil) output.Append("[redacted]");
+                maskedUntil = Math.Max(maskedUntil, i + match.Length);
+            }
+            else if (i >= maskedUntil) output.Append(text[i]);
         }
         return output.ToString();
     }

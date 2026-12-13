@@ -108,13 +108,20 @@ try {
         });
         auto replay = client.replay(recording, R"({"timeoutMs":3000,"allowGameInput":true})", "{}", &token);
         auto expected = mode == "input-success" ? GUA_TESTING_OK : mode == "input-failure" ? GUA_TESTING_FAILED :
+            mode == "input-duplicate" ? GUA_TESTING_UNCONFIRMED :
             mode.ends_with("-cancel") ? GUA_TESTING_CANCELLED : GUA_TESTING_DISCONNECTED;
         auto summary = replay.json();
         std::cout << summary << std::endl;
         check(replay.status() == expected, "mixed replay result");
         auto done = mode == "input-success" ? 2 : mode == "input-disconnect" ? 0 : 1;
         check(summary.find("\"completedSteps\":" + std::to_string(done)) != summary.npos, "mixed completion count");
-        if (mode == "input-disconnect") {
+        if (mode == "input-duplicate") {
+            check(summary.find("\"primaryStatus\":0") != summary.npos && summary.find("\"cleanupStatus\":-8") != summary.npos,
+                "cleanup reused the key receipt");
+            for (auto required : {"\"stage\":\"cleanup-enqueue\"", "\"error\":\"invalid_receipt\"",
+                    "\"hostConfirmed\":false", "\"sideEffectsUnknown\":true"})
+                check(summary.find(required) != summary.npos, "missing cleanup diagnostic");
+        } else if (mode == "input-disconnect") {
             check(summary.find("\"sideEffectsUnknown\":true") != summary.npos, "missing unknown result");
             check(summary.find("\"cleanupStatus\":-9") != summary.npos, "unconfirmed cleanup");
         } else if (mode == "input-poll-cancel" && summary.find("\"cleanupStatus\":-9") != summary.npos) {
@@ -129,6 +136,10 @@ try {
     }
     auto start = client.by_id("start");
     start.wait_for_actionable("click", {3s}).require_success();
+    if (mode == "duplicate") {
+        auto first = start.click({3s});
+        check(first.ok() && first.request_id() == 72, "missing first receipt");
+    }
     if (mode == "replay") {
         check(argc == 4, "missing recording");
         std::ifstream input(argv[3], std::ios::binary);
@@ -151,13 +162,14 @@ try {
     auto timeout = mode == "late" || mode == "missing" ? 500ms : 3s;
     auto action = start.click({timeout, 5ms, &stop});
     auto expected = mode == "success" ? GUA_TESTING_OK : mode == "failure" ? GUA_TESTING_FAILED :
-        mode == "wrong" || mode == "reset" ? GUA_TESTING_UNCONFIRMED :
+        mode == "wrong" || mode == "duplicate" || mode == "reset" ? GUA_TESTING_UNCONFIRMED :
         mode == "disconnect" ? GUA_TESTING_DISCONNECTED :
         mode == "cancel" ? GUA_TESTING_CANCELLED : GUA_TESTING_TIMEOUT;
     std::cout << action.status() << " " << action.json() << std::endl;
     check(action.status() == expected, "unexpected outcome");
-    check(action.request_id() == (mode == "wrong" ? 72U : 1U), "receipt lost");
-    check(action.json().find("\"stage\":\"completion\"") != std::string::npos, "wrong failure phase");
+    check(action.request_id() == (mode == "wrong" || mode == "duplicate" ? 72U : 1U), "receipt lost");
+    auto stage = mode == "duplicate" ? "\"stage\":\"enqueue\"" : "\"stage\":\"completion\"";
+    check(action.json().find(stage) != std::string::npos, "wrong failure phase");
     if (mode == "success") {
         client.locate(R"({"id":{"value":"ready"},"visible":true})").resolve({2s}).require_success();
         start.wait_for_hidden().require_success();

@@ -70,4 +70,7 @@ Json current_tree(gua_testing_client& client, const Budget& budget);
 struct gua_testing_client {
     gua_context_t* context = nullptr;
     std::unique_ptr<gua::test_detail::Loopback> remote;
+    // Both counters survive context resets, but use independent ID spaces.
+    uint64_t last_action = 0;
+    uint64_t last_input = 0;
 };

@@ -108,8 +108,11 @@ Json ui_command(const Json& step, const Json& options, const Json& secrets)
     if (flag(target, "currentFocus")) job.fields["currentFocus"] = boolean(true);
     else {
         auto selector = obj();
+        // A v1 recording may store an empty optional name. Core and the
+        // original C# role query both treat this as no label constraint.
         for (auto key : {"id", "role", "name"})
-            if (auto* pattern = find(target, key)) selector.fields[key] = obj({{"value", *pattern}});
+            if (auto* pattern = find(target, key); pattern && !pattern->text.empty())
+                selector.fields[key] = obj({{"value", *pattern}});
         if (auto* scope = find(target, "scope")) selector.fields["scope"] = obj({{"parentId", *scope}});
         job.fields["selector"] = std::move(selector);
     }
@@ -236,7 +239,8 @@ struct InputSession {
                 if (status != GUA_GAME_INPUT_OK) return finish(GUA_TESTING_REJECTED, "input_rejected", false, status);
                 receipt = request;
             }
-            if (!receipt) return finish(GUA_TESTING_UNCONFIRMED, "invalid_receipt", false, 0);
+            if (receipt <= client.last_input) return finish(GUA_TESTING_UNCONFIRMED, "invalid_receipt", false, 0);
+            client.last_input = receipt;
             phase = cleanup ? "cleanup-completion" : "input-completion";
             for (;;) {
                 check_session(budget, cleanup);
@@ -292,7 +296,10 @@ Result replay(gua_testing_client& client, const Json& recording, const Json& opt
     }
     for (auto& step : steps) {
         check_cancel(cancel);
-        if (flag(step, "sensitive")) resolve_secret(step, secrets);
+        if (!flag(step, "sensitive")) continue;
+        auto& secret = resolve_secret(step, secrets);
+        if (text(step, "action") == "game_input")
+            validate_input_value(secret, text(step, "operation") == "text_input");
     }
 
     uint64_t epoch = 0, request_id = 0;

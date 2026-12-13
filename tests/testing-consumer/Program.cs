@@ -139,6 +139,7 @@ if (mode.StartsWith("input-", StringComparison.Ordinal))
     {
         "input-success" => GuaReplayStatus.Succeeded,
         "input-failure" => GuaReplayStatus.Failed,
+        "input-duplicate" => GuaReplayStatus.Unconfirmed,
         "input-cancel" or "input-poll-cancel" => GuaReplayStatus.Cancelled,
         "input-disconnect" => GuaReplayStatus.Disconnected,
         _ => throw new InvalidOperationException()
@@ -147,12 +148,20 @@ if (mode.StartsWith("input-", StringComparison.Ordinal))
     Check(replay.Status == expected, "mixed replay result");
     var completed = mode == "input-success" ? 2 : mode == "input-disconnect" ? 0 : 1;
     var steps = replay.Details.GetProperty("steps");
-    Check(steps.GetArrayLength() == (mode == "input-disconnect" ? 1 : 2), "mixed attempt count");
+    Check(steps.GetArrayLength() == (mode is "input-disconnect" or "input-duplicate" ? 1 : 2), "mixed attempt count");
     Check(replay.Details.GetProperty("completedSteps").GetInt32() == completed, "mixed completed count");
     var result = steps[0].GetProperty("result");
     Check(result.GetProperty("requestId").GetUInt64() == 1, "wrong input receipt");
     var cleanup = replay.Details.GetProperty("cleanup");
-    if (mode == "input-disconnect")
+    if (mode == "input-duplicate")
+    {
+        Check(result.GetProperty("hostConfirmed").GetBoolean() && result.GetProperty("succeeded").GetBoolean(), "key not held");
+        Check(replay.Details.GetProperty("cleanupStatus").GetInt32() == (int)GuaReplayStatus.Unconfirmed
+            && cleanup.GetProperty("requestId").GetUInt64() == 1 && cleanup.GetProperty("stage").GetString() == "cleanup-enqueue"
+            && !cleanup.GetProperty("hostConfirmed").GetBoolean() && cleanup.GetProperty("sideEffectsUnknown").GetBoolean(),
+            "cleanup reused the key receipt");
+    }
+    else if (mode == "input-disconnect")
     {
         Check(!result.GetProperty("hostConfirmed").GetBoolean() && result.GetProperty("sideEffectsUnknown").GetBoolean(), "unknown input");
         Check(!cleanup.GetProperty("hostConfirmed").GetBoolean(), "cleanup was not confirmed");
@@ -174,6 +183,11 @@ if (mode.StartsWith("input-", StringComparison.Ordinal))
 using var context = new GuaWebSocketContext($"ws://127.0.0.1:{int.Parse(args[0])}/");
 var start = GuaAssertions.Query(context).ById("start");
 await start.WaitForActionableAsync(GuaActionType.Click, TimeSpan.FromSeconds(3));
+if (mode == "duplicate")
+{
+    var first = await start.ClickAsync(TimeSpan.FromSeconds(3));
+    Check(first is { RequestId: 72, Succeeded: true }, "missing first receipt");
+}
 if (mode == "replay")
 {
     var recording = GuaRecordingFile.Load(args[2]);
@@ -212,12 +226,13 @@ catch (GuaActionException error)
         "failure" => GuaActionFailureKind.Failed,
         "cancel" => GuaActionFailureKind.Cancelled,
         "missing" or "late" => GuaActionFailureKind.TimedOut,
-        "wrong" or "disconnect" or "reset" => GuaActionFailureKind.Unconfirmed,
+        "wrong" or "duplicate" or "disconnect" or "reset" => GuaActionFailureKind.Unconfirmed,
         _ => throw new InvalidOperationException("unexpected failure")
     };
     Check(error.Kind == expected, "wrong failure kind");
-    Check(error.RequestId == (mode == "wrong" ? 72UL : 1UL), "receipt lost");
-    Check(error.Message.Contains("phase=completion"), "wrong failure phase");
+    Check(error.RequestId == (mode is "wrong" or "duplicate" ? 72UL : 1UL), "receipt lost");
+    Check(error.Message.Contains(mode == "duplicate" ? "phase=enqueue" : "phase=completion"), "wrong failure phase");
+    if (mode == "duplicate") Check(error.Message.Contains("unknown"), "missing unknown outcome");
     if (mode == "failure")
     {
         Check(error.Error == GuaActionError.Disabled, "host error");

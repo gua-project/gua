@@ -6,6 +6,11 @@ namespace Gua.Testing;
 
 public sealed partial class GuaWebSocketContext
 {
+    internal sealed class InvalidReceiptException(ulong id) : IOException("Invalid Gua action receipt.")
+    {
+        internal ulong RequestId { get; } = id;
+    }
+
     private static void RequireDistinctFields(JsonElement value)
     {
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -19,7 +24,12 @@ public sealed partial class GuaWebSocketContext
     {
         private long? generation;
 
-        private async Task<JsonElement> Request(object command, TimeSpan remaining, CancellationToken token)
+        private Task<JsonElement> Request(object command, TimeSpan remaining, CancellationToken token) =>
+            Connected(remaining, token, ct => bridge.RequestConnectedAsync<JsonElement>(command, ct, strictEnvelope: true));
+
+        // Receipt ordering and legacy event buffering are part of the same
+        // critical section as their wire operations.
+        private async Task<T> Connected<T>(TimeSpan remaining, CancellationToken token, Func<CancellationToken, Task<T>> send)
         {
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
             if (remaining <= TimeSpan.Zero) throw new OperationCanceledException(token);
@@ -37,8 +47,7 @@ public sealed partial class GuaWebSocketContext
                 budget.Token.ThrowIfCancellationRequested();
                 try
                 {
-                    return await bridge.RequestConnectedAsync<JsonElement>(command, budget.Token, strictEnvelope: true)
-                        .ConfigureAwait(false);
+                    return await send(budget.Token).ConfigureAwait(false);
                 }
                 catch (RemoteCommandRejectedException) { throw; }
                 catch (Exception) when (bridge.disposed) { throw new ObjectDisposedException(nameof(GuaWebSocketContext)); }
@@ -77,9 +86,17 @@ public sealed partial class GuaWebSocketContext
         {
             try
             {
-                var value = await Request(ActionCommand(request), remaining, token).ConfigureAwait(false);
-                RequireDistinctFields(value);
-                return (GuaActionError.None, value.GetProperty("requestId").GetUInt64());
+                var command = ActionCommand(request);
+                var id = await Connected(remaining, token, async ct =>
+                {
+                    var value = await bridge.RequestConnectedAsync<JsonElement>(command, ct, strictEnvelope: true)
+                        .ConfigureAwait(false);
+                    RequireDistinctFields(value);
+                    var receipt = value.GetProperty("requestId").GetUInt64();
+                    if (receipt <= bridge.lastActionReceipt) throw new InvalidReceiptException(receipt);
+                    return bridge.lastActionReceipt = receipt;
+                }).ConfigureAwait(false);
+                return (GuaActionError.None, id);
             }
             catch (RemoteCommandRejectedException error)
             {
@@ -105,20 +122,36 @@ public sealed partial class GuaWebSocketContext
             return epoch;
         }
 
-        internal async Task<GuaActionEvent?> Poll(ulong requestId, TimeSpan remaining, CancellationToken token)
+        internal Task<GuaActionEvent?> Poll(ulong? requestId, TimeSpan remaining, CancellationToken token,
+            bool legacy = false) => Connected<GuaActionEvent?>(remaining, token, async ct =>
         {
-            var value = await Request(new { type = "poll_events", requestId }, remaining, token).ConfigureAwait(false);
+            var buffer = bridge.bufferedActionEvents;
+            if (!legacy && buffer.Count != 0)
+            {
+                var index = requestId.HasValue ? buffer.FindIndex(e => e.RequestId == requestId) : 0;
+                if (index >= 0)
+                {
+                    var pending = buffer[index];
+                    buffer.RemoveAt(index);
+                    return pending;
+                }
+            }
+            object command = requestId.HasValue ? new { type = "poll_events", requestId } : new { type = "poll_events" };
+            var value = await bridge.RequestConnectedAsync<JsonElement>(command, ct, strictEnvelope: true)
+                .ConfigureAwait(false);
             if (value.ValueKind == JsonValueKind.Null) return null;
             RequireDistinctFields(value);
             var epoch = value.GetProperty("sessionEpoch").GetUInt64();
             if (epoch == 0) throw new InvalidDataException("Missing Gua session epoch.");
-            return new GuaActionEvent(value.GetProperty("requestId").GetUInt64(),
+            var result = new GuaActionEvent(value.GetProperty("requestId").GetUInt64(),
                 (GuaActionType)value.GetProperty("action").GetInt32(), value.GetProperty("succeeded").GetBoolean(),
                 (GuaActionError)value.GetProperty("error").GetInt32(),
                 value.GetProperty("nodeId").GetString() ?? throw new InvalidDataException(),
                 value.GetProperty("value").GetString() ?? throw new InvalidDataException(),
                 value.GetProperty("sensitive").GetBoolean(), epoch, value.GetProperty("frameSequence").GetUInt64(),
                 value.GetProperty("revision").GetUInt64());
-        }
+            if (legacy && !IsLegacyEvent(result)) buffer.Add(result);
+            return result;
+        });
     }
 }

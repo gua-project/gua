@@ -110,6 +110,27 @@ public sealed class TestingContractTests
     }
 
     [Test]
+    public async Task OverlappingSecretsAreFullyMaskedInLabelsKeysAndValues()
+    {
+        var overlap = data.GetProperty("overlap");
+        using var trace = new GuaTraceSession(new()
+        {
+            OutputDirectory = root, Secrets = overlap.GetProperty("secrets").Deserialize<string[]>()!,
+            SavePolicy = GuaTraceSavePolicy.Always
+        });
+        var id = trace.BeginStep(GuaTraceStepKind.Mark, "fixture token=x123456789private");
+        Assert.That(trace.Record(id, "overlap", overlap.GetProperty("input")), Is.True);
+        trace.EndStep(id, GuaTraceOutcome.Passed);
+        Assert.That(await trace.CompleteAsync(GuaTraceOutcome.Passed), Is.True);
+        var read = GuaTraceReader.Read(trace.ArtifactPath);
+        Assert.That(read.Issues, Is.Empty);
+        Assert.That(read.Events, Has.Count.EqualTo(3));
+        Assert.That(JsonElement.DeepEquals(read.Events.Single(e => e.Type == "overlap").Data, overlap.GetProperty("expected")), Is.True);
+        Assert.That(File.ReadAllText(Path.Combine(trace.ArtifactPath, "events.jsonl")),
+            Does.Contain("fixture [redacted]").And.Not.Contain("token=x").And.Not.Contain("123456789private"));
+    }
+
+    [Test]
     public async Task ReplayPreflightStopsBeforeConnectingOrResolvingUnauthorizedSecrets()
     {
         var calls = new List<string>();

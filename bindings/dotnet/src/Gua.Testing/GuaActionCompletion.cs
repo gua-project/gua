@@ -139,6 +139,10 @@ public static class GuaActionCompletion
             if (channel is null) error = context.EnqueueAction(request, out requestId);
             else (error, requestId) = await channel.Enqueue(request, limit - budget!.Elapsed, cancellationToken).ConfigureAwait(false);
         }
+        catch (GuaWebSocketContext.InvalidReceiptException exception)
+        {
+            throw Unconfirmed(exception.RequestId);
+        }
         catch (Exception exception) when (channel is not null || exception is ObjectDisposedException)
         {
             throw Unconfirmed(0, exception is OperationCanceledException);

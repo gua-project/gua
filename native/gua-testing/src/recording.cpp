@@ -1,4 +1,6 @@
 #include "recording.hpp"
+#include "../../gua-core/src/input_targets.hpp"
+#include "../../gua-core/src/input_value_schema.hpp"
 
 namespace gua::test_detail {
 namespace {
@@ -80,6 +82,20 @@ bool recorded_check(const std::string& value)
     return token == "true";
 }
 
+void validate_input_value(const Json& value, bool text_only)
+{
+    // Validate the portable shape here. The current action's type, range and
+    // schema can only be checked by the host when that step is reached.
+    int type = GUA_GAME_INPUT_TEXT;
+    if (!text_only) {
+        if (value.type == Json::boolean) type = GUA_GAME_INPUT_BUTTON;
+        if (value.type == Json::number) type = GUA_GAME_INPUT_AXIS1D;
+        if (value.type == Json::object) type = GUA_GAME_INPUT_VECTOR2;
+    }
+    require(dump(value).size() < 512 && gua_input_detail::value_valid(value, type, false, 0, 0, nullptr),
+        "invalid_input_value");
+}
+
 Input input_for(const Json& step)
 {
     allow(step, {"action", "relativeMilliseconds", "preRevision", "postRevision", "requestId", "eventId",
@@ -92,9 +108,11 @@ Input input_for(const Json& step)
     Input input{};
     if (op == "press_game_input_action" || op == "release_game_input_action" || op == "set_game_input_action") {
         input = {GUA_GAME_INPUT_SEMANTIC, GUA_GAME_INPUT_PRESS, required_text(args, "actionId")};
+        require(gua_input_detail::valid_game_input_id(input.target), "invalid_action_id");
         if (op == "set_game_input_action") {
             allow(args, {"actionId", "value", "leaseMs"});
             require(sensitive || find(args, "value"), "missing_value");
+            if (!sensitive) validate_input_value(args.at("value"), false);
             input.operation = GUA_GAME_INPUT_SET;
         } else {
             allow(args, {"actionId"});
@@ -104,10 +122,11 @@ Input input_for(const Json& step)
         allow(args, {"code", "leaseMs"});
         input = {GUA_GAME_INPUT_KEYBOARD, op == "key_down" ? GUA_GAME_INPUT_DOWN :
             op == "key_up" ? GUA_GAME_INPUT_UP : GUA_GAME_INPUT_PRESS, required_text(args, "code")};
+        require(gua_input_detail::valid_keyboard_code(input.target), "invalid_key_code");
     } else if (op == "pointer_move") {
         allow(args, {"mode", "x", "y", "coordinateSpace"});
         auto mode = text(args, "mode"), space = text(args, "coordinateSpace");
-        require((mode == "delta" && space.empty()) ||
+        require((mode == "delta" && !find(args, "coordinateSpace")) ||
             (mode == "absolute" && (space == "viewport_normalized" || space == "viewport_pixels")), "invalid_position");
         input = {GUA_GAME_INPUT_POINTER, mode == "delta" ? GUA_GAME_INPUT_MOVE_DELTA : GUA_GAME_INPUT_MOVE_ABSOLUTE,
             mode + ":" + space, numeric<double>(args.at("x")), numeric<double>(args.at("y"))};
@@ -116,6 +135,7 @@ Input input_for(const Json& step)
         allow(args, {"button", "leaseMs"});
         input = {GUA_GAME_INPUT_POINTER, op.ends_with("down") ? GUA_GAME_INPUT_DOWN : GUA_GAME_INPUT_UP,
             required_text(args, "button")};
+        require(gua_input_detail::valid_pointer_button(input.target), "invalid_pointer_button");
     } else if (op == "pointer_wheel") {
         allow(args, {"deltaX", "deltaY", "wheelUnit"});
         auto unit = text(args, "wheelUnit", "pixels");
@@ -126,16 +146,18 @@ Input input_for(const Json& step)
         allow(args, {"button", "gamepadIndex", "leaseMs"});
         input = {GUA_GAME_INPUT_GAMEPAD, op.ends_with("down") ? GUA_GAME_INPUT_DOWN : GUA_GAME_INPUT_UP,
             required_text(args, "button")};
+        require(gua_input_detail::valid_gamepad_button(input.target), "invalid_gamepad_button");
     } else if (op == "set_gamepad_axis") {
         allow(args, {"axis", "value", "gamepadIndex", "leaseMs"});
         require(std::abs(numeric<double>(args.at("value"))) <= 1);
         input = {GUA_GAME_INPUT_GAMEPAD, GUA_GAME_INPUT_SET, required_text(args, "axis")};
+        require(gua_input_detail::valid_gamepad_axis(input.target), "invalid_gamepad_axis");
     } else if (op == "reset_gamepad") {
         allow(args, {"gamepadIndex"});
         input = {GUA_GAME_INPUT_GAMEPAD, GUA_GAME_INPUT_RESET, "all"};
     } else if (op == "text_input") {
         allow(args, {"text"});
-        if (!sensitive) field(args, "text", Json::string);
+        if (!sensitive) validate_input_value(field(args, "text", Json::string), true);
         input = {GUA_GAME_INPUT_TEXT_INPUT, GUA_GAME_INPUT_SET, "text"};
     } else if (op == "release_all_game_inputs") {
         allow(args, {});

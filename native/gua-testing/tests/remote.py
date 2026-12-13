@@ -39,8 +39,9 @@ def run(host, client, mode, cwd, recording):
                 if released == 2:
                     expected.append("cleanup 3")
                 expected += [f"released {released} 0", f"result {click} {click} {int(mode == 'input-success')} 0 1"]
-            if mode == "wrong":
-                expected = ["mismatch 1 1"]
+            if mode in ("wrong", "duplicate", "input-duplicate"):
+                # A reused receipt must never trigger a second poll for the old result.
+                expected = [f"{mode} {1 if mode == 'wrong' else 2} 1"]
             if (result.returncode or process.returncode or lines != expected or
                     "resolved-secret" in (log + output + result.stdout + result.stderr)):
                 raise RuntimeError((f"{mode}: client {result.returncode} host {process.returncode} "
@@ -60,15 +61,17 @@ if __name__ == "__main__":
     parser.add_argument("--fixture", type=Path, default=Path(__file__).resolve().parents[3] / "protocol/fixtures/testing-v1.json")
     parser.add_argument("client", nargs="+")
     args = parser.parse_args()
-    modes = ["success", "failure", "missing", "wrong", "late", "cancel", "disconnect", "reset"]
+    modes = ["success", "failure", "missing", "wrong", "duplicate", "late", "cancel", "disconnect", "reset"]
     with tempfile.TemporaryDirectory(prefix="gua-testing-") as temp:
         recording = Path(temp) / "recording.json"
         fixture = json.loads(args.fixture.read_text(encoding="utf-8"))
         recording.write_text(json.dumps(fixture["recording"]), encoding="utf-8")
         for scenario in [*modes, "replay"]:
             run(args.host, args.client, scenario, args.cwd, recording)
-        for scenario in ["input-success", "input-failure", "input-disconnect", "input-poll-cancel", "input-cancel"]:
+        for scenario in ["input-success", "input-failure", "input-disconnect", "input-duplicate", "input-poll-cancel", "input-cancel"]:
             mixed = fixture["mixed"]
+            if scenario == "input-duplicate":
+                mixed = {**mixed, "steps": mixed["steps"][:1]}
             if scenario == "input-poll-cancel":
                 mixed["steps"][1]["waitCondition"] = "visible:absent"
             if scenario == "input-cancel":

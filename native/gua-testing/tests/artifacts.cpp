@@ -95,6 +95,9 @@ int main()
     assert(redacted.ok() && redacted.json() == dump(fixture.at("redacted")));
     assert(redact(data, secrets, true).json() == R"("[redacted]")");
     assert(redact(R"("e")", R"(["e","e","e","red"])").json() == R"("[redacted]")");
+    auto& overlap = fixture.at("overlap");
+    auto masked = redact(dump(overlap.at("input")), dump(overlap.at("secrets")));
+    assert(masked.ok() && masked.json() == dump(overlap.at("expected")));
     auto collision = redact(R"({"key-one":1,"key-two":2})", R"(["one","two"])");
     assert(collision.status() == GUA_TESTING_INVALID && collision.json().find("key-one") == std::string::npos);
 }

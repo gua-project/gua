@@ -11,7 +11,7 @@ using namespace std::chrono_literals;
 
 // An intentionally malformed completion cannot be emitted by Core. Exercise
 // the same WebSocket framing and command dispatcher with a faulty host handler.
-static int wrong_id(unsigned short port)
+static int faulty_id(unsigned short port, const std::string& mode)
 {
     using namespace gua::ws;
     std::atomic<int> sends{0}, polls{0};
@@ -20,6 +20,7 @@ static int wrong_id(unsigned short port)
         return R"({"schemaVersion":2,"screen":"title","sessionEpoch":1,"frameSequence":1,"revision":1,"nodes":[{"id":"start","role":"button","label":"Start","visible":true,"enabled":true,"actions":["click"],"bounds":{"x":0,"y":0,"w":1,"h":1}}]})";
     };
     handlers.get_logs_json = [] { return "[]"; };
+    handlers.get_context_status_json = [] { return R"({"sessionEpoch":1})"; };
     handlers.get_screenshot_json = [] { return "null"; };
     handlers.query_nodes_json = [](const QuerySelector& selector) {
         return selector.id == "start" ? R"({"valid":true,"matches":[{"id":"start","role":"button","label":"Start","parentId":null}]})"
@@ -33,15 +34,31 @@ static int wrong_id(unsigned short port)
     handlers.poll_action_event_json = [&](uint64_t id) -> std::string {
         if (id != 72) return "null";
         ++polls;
+        if (mode == "duplicate")
+            return R"({"requestId":72,"action":1,"nodeId":"start","succeeded":true,"error":0,"sensitive":false,"value":"","sessionEpoch":1,"frameSequence":2,"revision":1})";
         return R"({"requestId":73,"action":1,"nodeId":"start","succeeded":true,"error":0,"sensitive":false,"value":"","sessionEpoch":1,"frameSequence":2,"revision":1})";
+    };
+    handlers.create_game_input_owner = [] { return 1; };
+    handlers.release_game_input_owner = [](uint64_t) {};
+    handlers.game_input_supported = [](unsigned) { return true; };
+    handlers.enqueue_game_input = [&](uint64_t owner, const GameInputCommand& input) {
+        if (mode != "input-duplicate" || owner != 1 ||
+            input.type != (sends == 0 ? "key_down" : "release_all_game_inputs")) return -1;
+        ++sends;
+        return 1;
+    };
+    handlers.poll_game_input_result_json = [&](uint64_t owner, uint64_t id) {
+        if (owner != 1 || id != 1) return "null";
+        ++polls;
+        return R"({"requestId":1,"completed":true,"succeeded":true,"errorCode":0})";
     };
     BridgeServer server(std::move(handlers), {port});
     server.start();
     std::cerr << "READY" << std::endl;
     std::cin.get();
     server.stop();
-    std::cerr << "mismatch " << sends << ' ' << polls << std::endl;
-    return sends == 1 && polls == 1 ? 0 : 1;
+    std::cerr << mode << ' ' << sends << ' ' << polls << std::endl;
+    return sends == (mode == "wrong" ? 1 : 2) && polls == 1 ? 0 : 1;
 }
 
 int main(int argc, char** argv)
@@ -49,7 +66,7 @@ int main(int argc, char** argv)
     if (argc != 3) return 2;
     auto port = static_cast<unsigned short>(std::stoi(argv[1]));
     const std::string mode = argv[2];
-    if (mode == "wrong") return wrong_id(port);
+    if (mode == "wrong" || mode == "duplicate" || mode == "input-duplicate") return faulty_id(port, mode);
 
     std::unique_ptr<gua_runtime_t, decltype(&gua_runtime_destroy)> runtime(gua_runtime_create(), gua_runtime_destroy);
     auto* host = runtime.get();

@@ -14,6 +14,7 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     private readonly object lifetime = new();
     private ClientWebSocket? socket;
     private long connectionGeneration;
+    private ulong lastActionReceipt;
     private readonly List<GuaActionEvent> bufferedActionEvents = new();
     private int nextId = 1;
     private volatile bool disposed;
@@ -128,46 +129,36 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     }
     public GuaActionError EnqueueAction(GuaActionRequest request, out ulong requestId)
     {
-        try
-        {
-            var result = Request<ActionResult>(ActionCommand(request));
-            requestId = result.RequestId; return GuaActionError.None;
-        }
-        catch (InvalidOperationException error)
-        {
-            requestId = 0; if (error.Message.Contains("node_not_found")) return GuaActionError.NodeNotFound; if (error.Message.Contains("hidden")) return GuaActionError.Hidden;
-            if (error.Message.Contains("disabled")) return GuaActionError.Disabled; if (error.Message.Contains("unsupported")) return GuaActionError.Unsupported;
-            if (error.Message.Contains("invalid_value")) return GuaActionError.InvalidValue; return GuaActionError.InvalidArgument;
-        }
+        var (error, id) = new ActionChannel(this).Enqueue(request, requestTimeout, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        requestId = id;
+        return error;
     }
-    public bool TryPollActionEvent(out GuaActionEvent e)
-    {
-        if (bufferedActionEvents.Count != 0) { e = bufferedActionEvents[0]; bufferedActionEvents.RemoveAt(0); return true; }
-        return Poll(null, out e);
-    }
+    public bool TryPollActionEvent(out GuaActionEvent e) => Poll(null, out e);
     public bool TryPollActionEvent(ulong requestId, out GuaActionEvent e)
     {
         if (requestId == 0) throw new ArgumentOutOfRangeException(nameof(requestId));
-        var index = bufferedActionEvents.FindIndex(candidate => candidate.RequestId == requestId);
-        if (index >= 0) { e = bufferedActionEvents[index]; bufferedActionEvents.RemoveAt(index); return true; }
         return Poll(requestId, out e);
     }
-    private bool Poll(ulong? requestId, out GuaActionEvent e)
+    private bool Poll(ulong? requestId, out GuaActionEvent e, bool legacy = false)
     {
-        var result = Request<EventResult?>(requestId.HasValue ? new { type = "poll_events", requestId = requestId.Value } : new { type = "poll_events" }, true);
-        if (result == null) { e = default; return false; }
-        e = new(result.RequestId, (GuaActionType)result.Action, result.Succeeded, (GuaActionError)result.Error, result.NodeId, result.Value, result.Sensitive, result.SessionEpoch, result.FrameSequence, result.Revision); return true;
+        var result = new ActionChannel(this).Poll(requestId, requestTimeout, CancellationToken.None, legacy)
+            .GetAwaiter().GetResult();
+        e = result.GetValueOrDefault();
+        return result.HasValue;
     }
+    private static bool IsLegacyEvent(GuaActionEvent e) =>
+        e.Succeeded && e.Action is GuaActionType.Click or GuaActionType.Focus;
+
     public bool TryPollEvent(out GuaEvent e)
     {
-        while (Poll(null, out var actionEvent))
+        while (Poll(null, out var actionEvent, legacy: true))
         {
-            if (actionEvent.Succeeded && actionEvent.Action is GuaActionType.Click or GuaActionType.Focus)
+            if (IsLegacyEvent(actionEvent))
             {
                 e = new GuaEvent(actionEvent.Action == GuaActionType.Click ? GuaEventType.Click : GuaEventType.Focus, actionEvent.NodeId);
                 return true;
             }
-            bufferedActionEvents.Add(actionEvent);
         }
         e = default;
         return false;
@@ -314,6 +305,8 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
 #endif
                 await candidate.ConnectAsync(uri, timeout.Token).ConfigureAwait(false);
             if (disposed) throw new ObjectDisposedException(nameof(GuaWebSocketContext));
+            bufferedActionEvents.Clear();
+            lastActionReceipt = 0;
             connectionGeneration++;
         } catch { candidate.Dispose(); socket = null; throw; }
     }
@@ -342,11 +335,9 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     }
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-    private sealed record ActionResult(ulong RequestId);
     private sealed record RemoteClockStatus(bool Installed, string State, double NowMs, double DefaultStepMs, double PendingMs, ulong Generation,
         ulong CompletedOperationSequence = 0, ulong? OperationSequence = null,
         ulong? CompletionSessionEpoch = null, ulong? CompletionAfterFrameSequence = null);
-    private sealed record EventResult(ulong RequestId, int Action, bool Succeeded, int Error, string NodeId, string Value, bool Sensitive, ulong SessionEpoch, ulong FrameSequence, ulong Revision);
     private sealed record Status(ulong SessionEpoch, ulong FrameSequence, ulong Revision, uint NodeCount, uint PendingRequestCount, uint InFlightRequestCount, uint UnconsumedEventCount, uint LogCount, bool HasScreenshot, int FirstPendingAction, string FirstPendingNodeId, int FirstEventAction, string FirstEventNodeId, ulong WorldFrameSequence = 0, ulong WorldRevision = 0, uint WorldObjectCount = 0);
     private sealed record ResetResult(int Result, ulong PreviousSessionEpoch, ulong SessionEpoch, uint PendingRequestCount, uint InFlightRequestCount, uint UnconsumedEventCount, uint DiscardedNodeCount, uint DiscardedPendingRequestCount, uint DiscardedInFlightRequestCount, uint DiscardedEventCount, uint DiscardedLogCount, bool DiscardedScreenshot, int FirstPendingAction, string FirstPendingNodeId, int FirstEventAction, string FirstEventNodeId, uint DiscardedWorldObjectCount = 0);
 }
