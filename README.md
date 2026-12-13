@@ -283,7 +283,7 @@ await game.getByRole("button", { name: "Start Game" }).click()
 await expect(game.getById("loading")).toBeVisible()
 ```
 
-The current implementation exposes that shape for C++ and C# over the C ABI,
+The current implementation exposes that shape for C++, C# and Rust over the C ABI,
 adds Inspector and MCP consumers, and includes Godot 4.7 and Unity 6 adapters
 and samples:
 
@@ -517,6 +517,15 @@ C++20 helpers and NuGet installation. A development build produces a separate
 The [standalone consumer](tests/testing-consumer/consumer.cpp) demonstrates
 local and loopback actions, host completion and state checks. The game host
 must pump its requests. The test library stays outside shipping builds.
+
+## Rust game and test SDK
+
+Extract the development archive `gua-rust-<rid>-v<version>.zip` and add
+`gua-sdk` as a Cargo path dependency. The [Rust guide](bindings/rust/README.md)
+covers native library placement and feature selection. Run the
+[game loop](bindings/rust/examples/game.rs) and [test](bindings/rust/examples/test.rs)
+in separate processes to verify the host completion and the next UI and
+World snapshots. See the [compatibility and validation matrix](docs/rust-sdk.ja.md).
 
 ## .NET Testing
 
