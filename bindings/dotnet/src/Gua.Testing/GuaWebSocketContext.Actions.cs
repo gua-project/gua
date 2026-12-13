@@ -82,20 +82,26 @@ public sealed partial class GuaWebSocketContext
             return value.Deserialize<GuaQueryResult>(JsonOptions) ?? throw new InvalidDataException("Missing Gua query result.");
         }
 
+        internal Task<ulong> SendAction(object command, TimeSpan remaining, CancellationToken token, bool allowLegacyNull = false) =>
+            Connected(remaining, token, async ct =>
+            {
+                var value = await bridge.RequestConnectedAsync<JsonElement>(command, ct, strictEnvelope: true)
+                    .ConfigureAwait(false);
+                // A bridge with only the historical click_node callback returns null.
+                // EnqueueClick never waits for completion, but any ID still belongs to this connection.
+                if (allowLegacyNull && value.ValueKind == JsonValueKind.Null) return 0UL;
+                RequireDistinctFields(value);
+                var receipt = value.GetProperty("requestId").GetUInt64();
+                if (receipt <= bridge.lastActionReceipt) throw new InvalidReceiptException(receipt);
+                bridge.lastActionReceipt = receipt;
+                return receipt;
+            });
+
         internal async Task<(GuaActionError, ulong)> Enqueue(GuaActionRequest request, TimeSpan remaining, CancellationToken token)
         {
             try
             {
-                var command = ActionCommand(request);
-                var id = await Connected(remaining, token, async ct =>
-                {
-                    var value = await bridge.RequestConnectedAsync<JsonElement>(command, ct, strictEnvelope: true)
-                        .ConfigureAwait(false);
-                    RequireDistinctFields(value);
-                    var receipt = value.GetProperty("requestId").GetUInt64();
-                    if (receipt <= bridge.lastActionReceipt) throw new InvalidReceiptException(receipt);
-                    return bridge.lastActionReceipt = receipt;
-                }).ConfigureAwait(false);
+                var id = await SendAction(ActionCommand(request), remaining, token).ConfigureAwait(false);
                 return (GuaActionError.None, id);
             }
             catch (RemoteCommandRejectedException error)

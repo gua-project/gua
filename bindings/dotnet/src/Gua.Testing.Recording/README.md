@@ -40,7 +40,8 @@ if (replay.Status != GuaReplayStatus.Succeeded)
 
 Only resolve keys the test is authorized to read. Game input defaults to
 disabled. Set `AllowGameInput` and supply `ConfirmedActionIds` only when the
-test and the host permit that input. Inspect `Details` for the first incomplete
+test and the host permit that input. A confirmation stored by MCP in a v2
+file never grants permission for this run. Inspect `Details` for the first incomplete
 step, live request IDs and the separate cleanup result. A cancelled or
 disconnected replay can have already dispatched an input. Coordinate
 fallbacks require an external executor. Timed segments retain their own API.

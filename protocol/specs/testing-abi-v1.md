@@ -302,7 +302,10 @@ of labels, conditions, errors and persisted files.
   before advancing. Stop on the first failure or unknown outcome, including
   a session change. Ordinary Replay never schedules a timed segment.
 * Enable mixed input explicitly with `allowGameInput:true`. Supply a
-  `confirmedActionIds` array for actions the caller has confirmed. Host
+  `confirmedActionIds` array for actions the caller has confirmed. When
+  reading MCP v2, any repeated `arguments.sensitive` must match the step.
+  Accept a historical boolean `arguments.confirmed` on press or set, discard
+  it before dispatch and use only the current caller's confirmations. Host
   authorization, capability and lease checks still apply. After an input
   attempt, use a separate `cleanupTimeoutMs` budget (default 1,000) to release
   the owner's inputs, even after cancellation. The host must continue pumping

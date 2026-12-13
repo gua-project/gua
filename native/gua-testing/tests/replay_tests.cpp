@@ -213,6 +213,33 @@ static void mixed(Json recording, bool reset)
     assert(!gua_consume_game_input_request(ctx.get(), &key));
 }
 
+static void mcp_recording(Json recording)
+{
+    auto file = dump(recording);
+    auto accepted = gua::testing::validate_recording(file);
+    assert(accepted.ok() && accepted.text() == file && get<int>(parse(accepted.json().c_str()), "stepCount") == 3);
+    auto& steps = recording.fields["steps"].items;
+    auto& args = steps[0].fields["arguments"].fields;
+    args.erase("confirmed");
+    assert(gua::testing::validate_recording(dump(recording)).ok());
+    args["confirmed"] = str("true");
+    assert(gua::testing::validate_recording(dump(recording)).status() == GUA_TESTING_INVALID);
+    args.erase("confirmed");
+    for (auto& step : steps) {
+        auto& arguments = step.fields["arguments"].fields;
+        auto sensitive = flag(step, "sensitive");
+        arguments["sensitive"] = boolean(!sensitive);
+        auto invalid = gua::testing::validate_recording(dump(recording));
+        assert(invalid.status() == GUA_TESTING_INVALID && invalid.bytes().empty() &&
+            text(parse(invalid.json().c_str()), "error") == "inconsistent_sensitivity");
+        arguments["sensitive"] = boolean(sensitive);
+    }
+    args["value"] = str("literal-private");
+    auto leaked = gua::testing::validate_recording(dump(recording));
+    assert(leaked.status() == GUA_TESTING_INVALID && leaked.bytes().empty() &&
+        text(parse(leaked.json().c_str()), "error") == "invalid_secret_action");
+}
+
 static void confirmation(Json recording)
 {
     Context ctx(gua_create_context(), gua_destroy_context);
@@ -225,13 +252,15 @@ static void confirmation(Json recording)
     auto& steps = recording.fields["steps"].items;
     steps.resize(1);
     steps[0].fields["operation"] = str("press_game_input_action");
-    steps[0].fields["arguments"] = obj({{"actionId", str("confirm")}});
+    steps[0].fields["arguments"] = obj({{"actionId", str("confirm")}, {"confirmed", boolean(false)}});
     auto json = dump(recording);
     auto rejected = client.replay(json, R"({"allowGameInput":true})");
     assert(rejected.status() == GUA_TESTING_REJECTED && rejected.request_id() == 0);
     assert(rejected.json().find("confirmation_required") != std::string::npos);
     steps[0].fields["arguments"].fields["confirmed"] = boolean(true);
-    assert(client.replay(dump(recording), R"({"allowGameInput":true})").status() == GUA_TESTING_INVALID);
+    auto historical = client.replay(dump(recording), R"({"allowGameInput":true})");
+    assert(historical.status() == GUA_TESTING_REJECTED && historical.request_id() == 0 &&
+        historical.json().find("confirmation_required") != std::string::npos);
     auto task = std::async(std::launch::async, [&] {
         return client.replay(json, R"({"allowGameInput":true,"confirmedActionIds":["confirm"]})");
     });
@@ -250,6 +279,7 @@ int main()
     auto fixture = parse(std::string(std::istreambuf_iterator<char>(stream), {}).c_str());
     ui(fixture);
     preflight(fixture.at("mixed"));
+    mcp_recording(fixture.at("mcpRecording"));
     mixed(fixture.at("mixed"), false);
     mixed(fixture.at("mixed"), true);
     confirmation(fixture.at("mixed"));

@@ -292,6 +292,25 @@ describe("GuaAutomationManager", () => {
     expect(step?.arguments).toEqual({ actionId: "chat", sensitive: true });
   });
 
+  test("writes the mixed input recording consumed by the C++ and C# Testing SDKs", async () => {
+    const fixture = JSON.parse(await readFile(new URL("../../../protocol/fixtures/testing-v1.json", import.meta.url), "utf8"));
+    const manager = await createManager();
+    manager.startRecording();
+    manager.recordGameInput({
+      operation: "set_game_input_action", requestId: 12, sensitive: true, secretKey: "chat-secret",
+      arguments: { actionId: "chat", leaseMs: 5000, confirmed: true, sensitive: true },
+    });
+    manager.recordGameInput({ operation: "text_input", requestId: 13, arguments: { text: "public", sensitive: false } });
+    manager.recordGameInput({
+      operation: "text_input", requestId: 14, sensitive: true, secretKey: "chat-secret", arguments: { sensitive: true },
+    });
+    const recording = manager.stopRecording();
+    validateInspectorRecording(recording);
+    expect(recording.steps).toHaveLength(3);
+    const steps = recording.steps.map((step, index) => ({ ...step, relativeMilliseconds: index }));
+    expect({ ...recording, steps }).toEqual(fixture.mcpRecording);
+  });
+
   test("keeps advertised physical keyboard codes aligned with the protocol schema", async () => {
     const schema = JSON.parse(await readFile(new URL("../../../protocol/schema/commands.schema.json", import.meta.url), "utf8"));
     expect(schema.$defs.keyboardCode.enum).toEqual(guaPhysicalKeyboardCodes);

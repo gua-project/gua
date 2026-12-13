@@ -128,6 +128,32 @@ if (mode.StartsWith("input-", StringComparison.Ordinal))
     var port = ushort.Parse(args[0]);
     var denied = await GuaNativeReplay.ReplayLoopbackAsync(port, recording);
     Check(denied.Status == GuaReplayStatus.Unsupported, "input must be opt-in");
+    if (mode == "input-mcp")
+    {
+        string? Resolve(string key) => key == "chat-secret" ? "resolved-secret" : null;
+        var refused = await GuaNativeReplay.ReplayLoopbackAsync(port, recording,
+            new() { AllowGameInput = true, SecretResolver = Resolve });
+        Check(refused.Status == GuaReplayStatus.Rejected && refused.Details.GetProperty("completedSteps").GetInt32() == 0
+            && refused.Details.GetProperty("steps").GetArrayLength() == 1 &&
+            refused.Details.GetProperty("steps")[0].GetProperty("result").GetProperty("error").GetString() == "confirmation_required",
+            "recorded confirmation was trusted");
+        var played = await GuaNativeReplay.ReplayLoopbackAsync(port, recording,
+            new() { AllowGameInput = true, SecretResolver = Resolve, ConfirmedActionIds = ["chat"] });
+        Console.WriteLine(played.Details);
+        var attempts = played.Details.GetProperty("steps");
+        Check(played.Status == GuaReplayStatus.Succeeded && played.Details.GetProperty("completedSteps").GetInt32() == 3 &&
+            attempts.GetArrayLength() == 3, "incomplete MCP replay");
+        for (int i = 0; i < 3; ++i)
+        {
+            var live = attempts[i].GetProperty("result");
+            Check(attempts[i].GetProperty("recordedRequestId").GetInt32() == 12 + i &&
+                live.GetProperty("requestId").GetInt32() == 1 + i && live.GetProperty("hostConfirmed").GetBoolean()
+                && live.GetProperty("succeeded").GetBoolean(), "wrong MCP completion");
+        }
+        Check(played.Details.GetProperty("cleanupStatus").GetInt32() == 0 &&
+            played.Details.GetProperty("cleanup").GetProperty("requestId").GetInt32() == 4, "wrong MCP cleanup");
+        return;
+    }
     using var token = new CancellationTokenSource();
     if (mode.EndsWith("-cancel", StringComparison.Ordinal)) token.CancelAfter(500);
     var replay = await GuaNativeReplay.ReplayLoopbackAsync(port, recording, new()
@@ -183,7 +209,11 @@ if (mode.StartsWith("input-", StringComparison.Ordinal))
 using var context = new GuaWebSocketContext($"ws://127.0.0.1:{int.Parse(args[0])}/");
 var start = GuaAssertions.Query(context).ById("start");
 await start.WaitForActionableAsync(GuaActionType.Click, TimeSpan.FromSeconds(3));
-if (mode == "duplicate")
+if (mode == "legacy-duplicate")
+{
+    Check(context.EnqueueClick("start"), "legacy click not enqueued");
+}
+else if (mode == "duplicate")
 {
     var first = await start.ClickAsync(TimeSpan.FromSeconds(3));
     Check(first is { RequestId: 72, Succeeded: true }, "missing first receipt");
@@ -226,13 +256,14 @@ catch (GuaActionException error)
         "failure" => GuaActionFailureKind.Failed,
         "cancel" => GuaActionFailureKind.Cancelled,
         "missing" or "late" => GuaActionFailureKind.TimedOut,
-        "wrong" or "duplicate" or "disconnect" or "reset" => GuaActionFailureKind.Unconfirmed,
+        "wrong" or "duplicate" or "legacy-duplicate" or "disconnect" or "reset" => GuaActionFailureKind.Unconfirmed,
         _ => throw new InvalidOperationException("unexpected failure")
     };
     Check(error.Kind == expected, "wrong failure kind");
-    Check(error.RequestId == (mode is "wrong" or "duplicate" ? 72UL : 1UL), "receipt lost");
-    Check(error.Message.Contains(mode == "duplicate" ? "phase=enqueue" : "phase=completion"), "wrong failure phase");
-    if (mode == "duplicate") Check(error.Message.Contains("unknown"), "missing unknown outcome");
+    bool duplicate = mode is "duplicate" or "legacy-duplicate";
+    Check(error.RequestId == (mode == "wrong" || duplicate ? 72UL : 1UL), "receipt lost");
+    Check(error.Message.Contains(duplicate ? "phase=enqueue" : "phase=completion"), "wrong failure phase");
+    if (duplicate) Check(error.Message.Contains("unknown"), "missing unknown outcome");
     if (mode == "failure")
     {
         Check(error.Error == GuaActionError.Disabled, "host error");

@@ -120,7 +120,12 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
         new { type = "query_nodes", selectorId = selector.Id, idMatch = (int)selector.IdMatch, role = selector.Role, roleMatch = (int)selector.RoleMatch,
             name = selector.Name, nameMatch = (int)selector.NameMatch, text = selector.Text, textMatch = (int)selector.TextMatch, parentId = selector.ParentId,
             directChild = selector.DirectChild ? 1 : 0, visible = (int)selector.Visible, enabled = (int)selector.Enabled };
-    public bool EnqueueClick(string id) { Request<object?>(new { type = "click_node", nodeId = id }, true); return true; }
+    public bool EnqueueClick(string id)
+    {
+        new ActionChannel(this).SendAction(new { type = "click_node", nodeId = id }, requestTimeout,
+            CancellationToken.None, allowLegacyNull: true).GetAwaiter().GetResult();
+        return true;
+    }
     private static object ActionCommand(GuaActionRequest request)
     {
         var type = request.Action switch { GuaActionType.Click => "click_node", GuaActionType.Focus => "focus_node", GuaActionType.SetValue => "set_value", GuaActionType.SetChecked => "set_checked", GuaActionType.Select => "select", GuaActionType.Scroll => "scroll", GuaActionType.PressKey => "press_key", _ => throw new ArgumentOutOfRangeException(nameof(request)) };

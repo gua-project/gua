@@ -103,6 +103,10 @@ Input input_for(const Json& step)
     const auto& args = field(step, "arguments", Json::object);
     auto op = text(step, "operation");
     auto sensitive = flag(step, "sensitive");
+    // MCP v2 repeats sensitivity in arguments and can retain a historical
+    // confirmation. Neither may override the step or the replay caller.
+    if (find(args, "sensitive")) require(flag(args, "sensitive") == sensitive, "inconsistent_sensitivity");
+    if (find(args, "confirmed")) (void)flag(args, "confirmed");
     if (sensitive) require((op == "set_game_input_action" || op == "text_input") &&
         !find(args, "value") && !find(args, "text"), "invalid_secret_action");
     Input input{};
@@ -110,13 +114,15 @@ Input input_for(const Json& step)
         input = {GUA_GAME_INPUT_SEMANTIC, GUA_GAME_INPUT_PRESS, required_text(args, "actionId")};
         require(gua_input_detail::valid_game_input_id(input.target), "invalid_action_id");
         if (op == "set_game_input_action") {
-            allow(args, {"actionId", "value", "leaseMs"});
+            allow(args, {"actionId", "value", "leaseMs", "sensitive", "confirmed"});
             require(sensitive || find(args, "value"), "missing_value");
             if (!sensitive) validate_input_value(args.at("value"), false);
             input.operation = GUA_GAME_INPUT_SET;
+        } else if (op == "press_game_input_action") {
+            allow(args, {"actionId", "confirmed"});
         } else {
             allow(args, {"actionId"});
-            if (op == "release_game_input_action") input.operation = GUA_GAME_INPUT_RELEASE;
+            input.operation = GUA_GAME_INPUT_RELEASE;
         }
     } else if (op == "key_down" || op == "key_up" || op == "press_physical_key") {
         allow(args, {"code", "leaseMs"});
@@ -156,7 +162,7 @@ Input input_for(const Json& step)
         allow(args, {"gamepadIndex"});
         input = {GUA_GAME_INPUT_GAMEPAD, GUA_GAME_INPUT_RESET, "all"};
     } else if (op == "text_input") {
-        allow(args, {"text"});
+        allow(args, {"text", "sensitive"});
         if (!sensitive) validate_input_value(field(args, "text", Json::string), true);
         input = {GUA_GAME_INPUT_TEXT_INPUT, GUA_GAME_INPUT_SET, "text"};
     } else if (op == "release_all_game_inputs") {

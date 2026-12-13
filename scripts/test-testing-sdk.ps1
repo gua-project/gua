@@ -101,7 +101,7 @@ try {
     Run-Checked dotnet @($managed, '--incompatible')
     $env:GUA_TESTING_NATIVE_DIR = $null
     Run-Checked dotnet @($managed, '--artifacts', $data)
-    Run-Checked $Python @('-B', $runner, '--host', $hostFile, '--cwd', $cs, 'dotnet', $managed)
+    Run-Checked $Python @('-B', $runner, '--host', $hostFile, '--cwd', $cs, '--legacy-click', 'dotnet', $managed)
     if ($IsWindows) { $env:PATH = "$native;$env:PATH" }
     Run-Checked $app @('--consume', $data)
     Write-Host "Verified independent Testing consumers for $Version on $Rid."

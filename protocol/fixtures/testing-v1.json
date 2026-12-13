@@ -43,6 +43,11 @@
     {"action":"game_input","relativeMilliseconds":0,"preRevision":1,"postRevision":1,"requestId":40,"sensitive":false,"operation":"key_down","arguments":{"code":"KeyW","leaseMs":5000}},
     {"action":"click","relativeMilliseconds":0,"preRevision":1,"postRevision":2,"requestId":41,"sensitive":false,"target":{"id":"start"},"waitCondition":"visible:start"}
   ]},
+  "mcpRecording":{"schemaVersion":2,"steps":[
+    {"action":"game_input","requestId":12,"relativeMilliseconds":0,"preRevision":0,"postRevision":0,"operation":"set_game_input_action","sensitive":true,"secretKey":"chat-secret","arguments":{"actionId":"chat","leaseMs":5000,"confirmed":true,"sensitive":true}},
+    {"action":"game_input","requestId":13,"relativeMilliseconds":1,"preRevision":0,"postRevision":0,"operation":"text_input","sensitive":false,"arguments":{"text":"public","sensitive":false}},
+    {"action":"game_input","requestId":14,"relativeMilliseconds":2,"preRevision":0,"postRevision":0,"operation":"text_input","sensitive":true,"secretKey":"chat-secret","arguments":{"sensitive":true}}
+  ]},
   "traceData":{"field-new-secret":"new-secret","steps":[{"sensitive":true,"value":"other-secret"},{"mask":true,"raw":"hidden"}],"count":2},
   "secrets":["secret","new-secret"],
   "redacted":{"count":2,"field-[redacted]":"[redacted]","steps":[{"redacted":true},{"redacted":true}]},

@@ -34,7 +34,7 @@ static int faulty_id(unsigned short port, const std::string& mode)
     handlers.poll_action_event_json = [&](uint64_t id) -> std::string {
         if (id != 72) return "null";
         ++polls;
-        if (mode == "duplicate")
+        if (mode == "duplicate" || mode == "legacy-duplicate")
             return R"({"requestId":72,"action":1,"nodeId":"start","succeeded":true,"error":0,"sensitive":false,"value":"","sessionEpoch":1,"frameSequence":2,"revision":1})";
         return R"({"requestId":73,"action":1,"nodeId":"start","succeeded":true,"error":0,"sensitive":false,"value":"","sessionEpoch":1,"frameSequence":2,"revision":1})";
     };
@@ -58,7 +58,7 @@ static int faulty_id(unsigned short port, const std::string& mode)
     std::cin.get();
     server.stop();
     std::cerr << mode << ' ' << sends << ' ' << polls << std::endl;
-    return sends == (mode == "wrong" ? 1 : 2) && polls == 1 ? 0 : 1;
+    return sends == (mode == "wrong" ? 1 : 2) && polls == (mode == "legacy-duplicate" ? 0 : 1) ? 0 : 1;
 }
 
 int main(int argc, char** argv)
@@ -66,7 +66,8 @@ int main(int argc, char** argv)
     if (argc != 3) return 2;
     auto port = static_cast<unsigned short>(std::stoi(argv[1]));
     const std::string mode = argv[2];
-    if (mode == "wrong" || mode == "duplicate" || mode == "input-duplicate") return faulty_id(port, mode);
+    if (mode == "wrong" || mode == "duplicate" || mode == "legacy-duplicate" || mode == "input-duplicate")
+        return faulty_id(port, mode);
 
     std::unique_ptr<gua_runtime_t, decltype(&gua_runtime_destroy)> runtime(gua_runtime_create(), gua_runtime_destroy);
     auto* host = runtime.get();
@@ -82,7 +83,13 @@ int main(int argc, char** argv)
     if (!host) return 3;
     publish(false);
     const bool input_mode = mode.starts_with("input-");
-    if (input_mode) gua_runtime_set_game_input_capabilities(host, GUA_RUNTIME_GAME_INPUT_KEYBOARD);
+    if (mode == "input-mcp") {
+        gua_runtime_set_game_input_capabilities(host, GUA_RUNTIME_GAME_INPUT_SEMANTIC | GUA_RUNTIME_GAME_INPUT_TEXT);
+        gua_game_input_action_descriptor_v1_t chat{sizeof(chat), "chat", "Chat", GUA_GAME_INPUT_TEXT,
+            0, 0, 0, 0, 1, "[]", "safe", 1};
+        if (!gua_runtime_begin_game_input_frame(host, "menu") ||
+            !gua_runtime_register_game_input_action_v1(host, &chat) || !gua_runtime_end_game_input_frame(host)) return 6;
+    } else if (input_mode) gua_runtime_set_game_input_capabilities(host, GUA_RUNTIME_GAME_INPUT_KEYBOARD);
     if (!gua_runtime_start_inspector_bridge(host, port)) return 4;
     std::cerr << "READY" << std::endl;
     std::atomic<bool> stop{false};
@@ -108,6 +115,19 @@ int main(int argc, char** argv)
         if (input_mode && gua_runtime_consume_game_input_request(host, &key)) {
             if (key.kind == GUA_GAME_INPUT_CLEANUP) {
                 neutralize(key);
+                continue;
+            }
+            if (mode == "input-mcp") {
+                const bool chat = key.request_id == 1;
+                const bool sensitive = key.request_id != 2;
+                failed |= (input_owner && input_owner != key.owner_id) ||
+                    key.kind != (chat ? GUA_GAME_INPUT_SEMANTIC : GUA_GAME_INPUT_TEXT_INPUT) ||
+                    key.operation != GUA_GAME_INPUT_SET || key.sensitive != int(sensitive) ||
+                    std::string(key.target) != (chat ? "chat" : "text") ||
+                    std::string(key.value_json) != (sensitive ? "\"resolved-secret\"" : "\"public\"");
+                input_owner = key.owner_id;
+                std::cerr << key.target << ' ' << key.request_id << std::endl;
+                complete_input(key);
                 continue;
             }
             failed |= input_owner || key.kind != GUA_GAME_INPUT_KEYBOARD || key.operation != GUA_GAME_INPUT_DOWN ||

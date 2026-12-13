@@ -1,5 +1,6 @@
 """Run each client and the native host as separate processes, including faults."""
 import argparse
+import copy
 import json
 import tempfile
 from pathlib import Path
@@ -42,6 +43,10 @@ def run(host, client, mode, cwd, recording):
             if mode in ("wrong", "duplicate", "input-duplicate"):
                 # A reused receipt must never trigger a second poll for the old result.
                 expected = [f"{mode} {1 if mode == 'wrong' else 2} 1"]
+            if mode == "legacy-duplicate":
+                expected = ["legacy-duplicate 2 0"]
+            if mode == "input-mcp":
+                expected = ["chat 1", "text 2", "text 3", "cleanup 4", "released 1 0", "result 0 0 0 0 1"]
             if (result.returncode or process.returncode or lines != expected or
                     "resolved-secret" in (log + output + result.stdout + result.stderr)):
                 raise RuntimeError((f"{mode}: client {result.returncode} host {process.returncode} "
@@ -57,19 +62,24 @@ def run(host, client, mode, cwd, recording):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
+    parser.add_argument("--legacy-click", action="store_true")
     parser.add_argument("--cwd", type=Path)
     parser.add_argument("--fixture", type=Path, default=Path(__file__).resolve().parents[3] / "protocol/fixtures/testing-v1.json")
     parser.add_argument("client", nargs="+")
     args = parser.parse_args()
     modes = ["success", "failure", "missing", "wrong", "duplicate", "late", "cancel", "disconnect", "reset"]
+    if args.legacy_click:
+        modes.append("legacy-duplicate")
     with tempfile.TemporaryDirectory(prefix="gua-testing-") as temp:
         recording = Path(temp) / "recording.json"
         fixture = json.loads(args.fixture.read_text(encoding="utf-8"))
         recording.write_text(json.dumps(fixture["recording"]), encoding="utf-8")
         for scenario in [*modes, "replay"]:
             run(args.host, args.client, scenario, args.cwd, recording)
+        recording.write_text(json.dumps(fixture["mcpRecording"]), encoding="utf-8")
+        run(args.host, args.client, "input-mcp", args.cwd, recording)
         for scenario in ["input-success", "input-failure", "input-disconnect", "input-duplicate", "input-poll-cancel", "input-cancel"]:
-            mixed = fixture["mixed"]
+            mixed = copy.deepcopy(fixture["mixed"])
             if scenario == "input-duplicate":
                 mixed = {**mixed, "steps": mixed["steps"][:1]}
             if scenario == "input-poll-cancel":

@@ -100,6 +100,19 @@ try {
         std::ifstream input(argv[3], std::ios::binary);
         std::string recording(std::istreambuf_iterator<char>(input), {});
         check(client.replay(recording).status() == GUA_TESTING_UNSUPPORTED, "input must be opt-in");
+        if (mode == "input-mcp") {
+            const auto secrets = R"({"chat-secret":"resolved-secret"})";
+            auto denied = client.replay(recording, R"({"allowGameInput":true})", secrets);
+            check(denied.status() == GUA_TESTING_REJECTED && denied.request_id() == 0 &&
+                denied.json().find("confirmation_required") != std::string::npos, "recorded confirmation was trusted");
+            auto replay = client.replay(recording, R"({"allowGameInput":true,"confirmedActionIds":["chat"]})", secrets);
+            std::cout << replay.json() << std::endl;
+            check(replay.ok() && replay.request_id() == 3, "MCP replay did not complete");
+            for (auto required : {"\"completedSteps\":3", "\"recordedRequestId\":12", "\"recordedRequestId\":13",
+                    "\"recordedRequestId\":14", "\"cleanupStatus\":0", "\"requestId\":4"})
+                check(replay.json().find(required) != std::string::npos, "incomplete MCP replay");
+            return 0;
+        }
         Cancellation token;
         std::future<void> interrupt;
         if (mode.ends_with("-cancel")) interrupt = std::async(std::launch::async, [&] {

@@ -193,9 +193,12 @@ struct InputSession {
         auto input = input_for(step);
         auto verb = text(step, "operation");
         auto args = step.at("arguments");
+        args.fields.erase("confirmed");
+        args.fields.erase("sensitive");
         bool sensitive = flag(step, "sensitive");
         if (sensitive) args.fields[verb == "text_input" ? "text" : "value"] = resolve_secret(step, secrets);
-        bool confirmed = input.kind == GUA_GAME_INPUT_SEMANTIC && confirmations.contains(input.target);
+        bool confirmed = input.kind == GUA_GAME_INPUT_SEMANTIC &&
+            input.operation != GUA_GAME_INPUT_RELEASE && confirmations.contains(input.target);
         uint64_t receipt = 0;
         bool sent = false;
         const char* phase = "input-preflight";
