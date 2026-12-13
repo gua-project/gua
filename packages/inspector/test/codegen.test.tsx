@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -82,9 +83,29 @@ describe("Inspector C# generation", () => {
     for (const text of ["Copy locator", "Copy action", "Copy wait/assertion", "Generated C# code", "readOnly"]) expect(html).toContain(text);
     expect(renderToStaticMarkup(<NodeCodePanel node={{ ...node, actions: [] }} sensitive={false} />)).not.toContain("Copy action");
   });
+});
+
+describe("Inspector generated C# runtime", () => {
+  const root = resolve(import.meta.dir, "../../..");
+  const env = { ...Bun.env };
+  beforeAll(() => {
+    if (env.GUA_TESTING_NATIVE_DIR || env.GUA_NATIVE_DIR) return;
+    // The generated program exercises actual Locator waits. Build only the
+    // local Testing dependencies for a clean checkout or standalone Bun run.
+    const build = join(root, "build", `inspector-codegen-${process.platform}-${process.arch}`);
+    const prefix = join(build, "sdk");
+    const cmake = (...args: string[]) => execFileSync("cmake", args, { stdio: "inherit" });
+    cmake("-S", root, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF",
+      "-DGUA_DISTRIBUTION_FLAVOR=development", "-DGUA_ENABLE_REMOTE_AUTOMATION=OFF",
+      "-DGUA_BUILD_GODOT=OFF", "-DGUA_BUILD_EXAMPLES=OFF", "-DGUA_BUILD_TESTING_SDK=ON");
+    cmake("--build", build, "--config", "Release", "--target", "gua-testing-native", "--parallel", "3");
+    cmake("--install", build, "--config", "Release", "--component", "Testing", "--prefix", prefix);
+    env.GUA_NATIVE_DIR = join(prefix, process.platform === "win32" ? "bin" : "lib");
+  }, 300_000);
+
   test("all generated API calls compile against real Gua.Testing and literals round-trip", async () => {
     const directory = mkdtempSync(join(tmpdir(), "gua-inspector-codegen-"));
-    const project = resolve(import.meta.dir, "../../..", "bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj");
+    const project = join(root, "bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj");
     const snippets: string[] = [];
     for (const sample of [node, { ...node, value: null }, { ...node, value: 1.5e-20 }, { ...node, value: false }, { ...node, visible: false, enabled: true, state: { checked: true, selected: true, focused: true } }]) {
       for (const locatorId of ["id", "role", "scope"]) {
@@ -177,7 +198,7 @@ describe("Inspector C# generation", () => {
         public bool TryPollEvent(out GuaEvent e) { e = default; return false; }
       }`;
       writeFileSync(join(directory, "Program.cs"), `using Gua.Core; using Gua.Testing; class Program { ${methods}\n${runtimeMethods.join("\n")}\nstatic async Task Main() { ${directChecks}\n${runtimeCalls.join("\n")} } } ${fixture}`);
-      const process = Bun.spawn(["dotnet", "run", "--project", join(directory, "Generated.csproj"), "--configuration", "Release"], { stdout: "pipe", stderr: "pipe" });
+      const process = Bun.spawn(["dotnet", "run", "--project", join(directory, "Generated.csproj"), "--configuration", "Release"], { env, stdout: "pipe", stderr: "pipe" });
       const [stdout, stderr, exitCode] = await Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited]);
       expect({ exitCode, diagnostics: exitCode === 0 ? "" : stdout + stderr }).toEqual({ exitCode: 0, diagnostics: "" });
     } finally { rmSync(directory, { recursive: true, force: true }); }

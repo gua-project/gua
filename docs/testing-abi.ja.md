@@ -84,10 +84,15 @@ $env:GUA_RUNTIME_NATIVE_DIR = "$PWD/build/windows-msvc-release/native/gua-runtim
 bun install --frozen-lockfile
 bun run --filter gui-mcp build
 bun run --filter @gua/inspector build:trace
+bun run --filter @gua/inspector test
 foreach ($suite in 'Selector', 'Visual', 'Snapshots') {
     dotnet test "bindings/dotnet/tests/Gua.$suite.Tests/Gua.$suite.Tests.csproj" -c Release
 }
 ```
+
+Inspector のコード生成テストは .NET 10 で生成した C# を実行する。
+`GUA_NATIVE_DIR` と `GUA_TESTING_NATIVE_DIR` が両方とも未指定なら、
+CMake と C++20 コンパイラでローカル操作専用の Testing をテスト用にビルドする。
 
 別プロセスの CTest には構成時に検出可能な Python 3 が必要。テスト一覧で
 `gua-testing-remote` の有無を確認する。WSS 専用の試験には TLS 対応 Runtime と
