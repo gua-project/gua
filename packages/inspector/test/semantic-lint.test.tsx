@@ -44,7 +44,21 @@ test("Inspector requests host lint explicitly and validates native reports", asy
     await client.analyzeSemanticLint(false);
     expect(commands[1]?.includeWorld).toBe(false);
     expect(commands.every(command => !("profile" in command) && !("uiTree" in command))).toBe(true);
-    corrupt = true; await expect(client.analyzeSemanticLint()).rejects.toThrow("Unsupported semantic lint report");
-    unsupported = true; await expect(client.analyzeSemanticLint()).rejects.toThrow("not supported");
+    // Bun 1.3.14 on Windows can stall WebSocket I/O inside rejects.toThrow.
+    async function expectLintFailure(message: string) {
+      try {
+        await client.analyzeSemanticLint();
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toBe(message);
+        return;
+      }
+      throw new Error(`Expected semantic_lint to reject with: ${message}`);
+    }
+    corrupt = true;
+    await expectLintFailure("Unsupported semantic lint report.");
+    unsupported = true;
+    await expectLintFailure("semantic_lint is not supported by this bridge");
+    expect(commands.map(command => command.id)).toEqual([1, 2, 3, 4]);
   } finally { client.close(); server.stop(true); }
 });
