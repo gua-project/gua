@@ -401,9 +401,10 @@ public sealed class SpatialTransportTests
         using var authorizedDiagnostics=System.Text.Json.JsonDocument.Parse(first.GetDiagnosticsJson());
         Assert.That(authorizedDiagnostics.RootElement.GetProperty("version").GetProperty("capabilities").EnumerateArray().Select(x=>x.GetString()),Does.Contain("spatial_read_r1"));
     }
-    sealed class StalledPeer : IDisposable
+    internal sealed class StalledPeer : IDisposable
     {
         readonly HttpListener listener=new(); readonly CancellationTokenSource stop=new(); readonly Task worker;
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<string> Requests = new();
         internal readonly TaskCompletionSource<bool> Stalled=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<bool> Closed=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly string Url;
@@ -420,6 +421,7 @@ public sealed class SpatialTransportTests
                         using var message=new MemoryStream(); WebSocketReceiveResult received;
                         do { received=await socket.ReceiveAsync(new ArraySegment<byte>(buffer),stop.Token); if(received.MessageType==WebSocketMessageType.Close) return; message.Write(buffer,0,received.Count); } while(!received.EndOfMessage);
                         var request=JsonNode.Parse(Encoding.UTF8.GetString(message.ToArray()))!; var type=request["type"]!.GetValue<string>();
+                        Requests.Enqueue(type);
                         if(type==stall) { Stalled.TrySetResult(true); continue; }
                         var payload=Encoding.UTF8.GetBytes("{\"id\":"+request["id"]!.ToJsonString()+",\"ok\":true,\"result\":"+(type=="get_spatial_info" ? advertisement : "null")+"}");
                         await socket.SendAsync(new ArraySegment<byte>(payload),WebSocketMessageType.Text,true,stop.Token);

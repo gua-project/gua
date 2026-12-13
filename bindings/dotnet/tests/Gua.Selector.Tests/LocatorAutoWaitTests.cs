@@ -257,6 +257,28 @@ public sealed class LocatorAutoWaitTests
         Assert.That(result.Succeeded, Is.True);
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task StalledWebSocketObservationStopsBeforeDispatch(bool cancel)
+    {
+        using var peer = new SpatialTransportTests.StalledPeer("get_ui_tree", "{}");
+        using var context = new GuaWebSocketContext(peer.Url, TimeSpan.FromSeconds(10));
+        using var cancellation = new CancellationTokenSource();
+        var timeout = cancel ? TimeSpan.FromSeconds(8) : TimeSpan.FromSeconds(1);
+        var operation = Task.Factory.StartNew(
+            () => GuaAssertions.Query(context).ById("start").ClickAsync(timeout, Poll, cancellation.Token),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        await peer.Stalled.Task.WaitAsync(Limit);
+        if (cancel) cancellation.Cancel();
+
+        var error = Assert.ThrowsAsync<GuaActionException>(async () => await operation.WaitAsync(Limit));
+        Assert.That(error!.Kind, Is.EqualTo(cancel ? GuaActionFailureKind.Cancelled : GuaActionFailureKind.TimedOut));
+        Assert.That(error.RequestId, Is.Zero);
+        Assert.That(error.Message, Does.Contain("phase=actionability"));
+        await peer.Closed.Task.WaitAsync(Limit);
+        Assert.That(peer.Requests.ToArray(), Is.EqualTo(new[] { "get_ui_tree" }));
+    }
+
     [Test]
     public async Task WebSocketLocatorConsumesCompletionBufferedByLegacyPollExactlyOnce()
     {

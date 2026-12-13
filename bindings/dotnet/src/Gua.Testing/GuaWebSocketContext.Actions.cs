@@ -61,16 +61,20 @@ public sealed partial class GuaWebSocketContext
             finally { bridge.requestGate.Release(); }
         }
 
-        internal async Task<string> Tree(TimeSpan remaining, CancellationToken token)
+        // Locators have always dispatched an immediately actionable request
+        // before returning the pending Task to a host on the calling thread.
+        // Keep these exchanges bounded by Connected's deadline and token.
+        // Retry delays and host completion polling remain asynchronous.
+        internal string Tree(TimeSpan remaining, CancellationToken token)
         {
-            var tree = await Request(new { type = "get_ui_tree" }, remaining, token).ConfigureAwait(false);
+            var tree = Request(new { type = "get_ui_tree" }, remaining, token).GetAwaiter().GetResult();
             RequireDistinctFields(tree);
             return tree.GetRawText();
         }
 
-        internal async Task<GuaQueryResult> Query(GuaSelector selector, TimeSpan remaining, CancellationToken token)
+        internal GuaQueryResult Query(GuaSelector selector, TimeSpan remaining, CancellationToken token)
         {
-            var value = await Request(SelectorCommand(selector), remaining, token).ConfigureAwait(false);
+            var value = Request(SelectorCommand(selector), remaining, token).GetAwaiter().GetResult();
             RequireDistinctFields(value);
             _ = value.GetProperty("valid").GetBoolean();
             foreach (var match in value.GetProperty("matches").EnumerateArray())
@@ -97,11 +101,11 @@ public sealed partial class GuaWebSocketContext
                 return receipt;
             });
 
-        internal async Task<(GuaActionError, ulong)> Enqueue(GuaActionRequest request, TimeSpan remaining, CancellationToken token)
+        internal (GuaActionError, ulong) Enqueue(GuaActionRequest request, TimeSpan remaining, CancellationToken token)
         {
             try
             {
-                var id = await SendAction(ActionCommand(request), remaining, token).ConfigureAwait(false);
+                var id = SendAction(ActionCommand(request), remaining, token).GetAwaiter().GetResult();
                 return (GuaActionError.None, id);
             }
             catch (RemoteCommandRejectedException error)

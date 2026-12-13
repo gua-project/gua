@@ -62,15 +62,8 @@ public sealed class TraceExternalRunnerTests
                     Assert.That(local.TryConsumeAction(GuaActionType.Click, "button", out request), Is.True);
                     Assert.That(local.EmitActionResult(new(request.RequestId, GuaActionType.Click, true, GuaActionError.None, "button", "", false)), Is.True);
                 } else {
-                    // The socket exchange is asynchronous. Wait for actual receipt
-                    // while verifying that enqueue alone cannot complete the action.
-                    var elapsed = System.Diagnostics.Stopwatch.StartNew();
-                    while (!runtime!.TryConsumeAction(GuaActionType.Click, "button", out request))
-                    {
-                        Assert.That(pending.IsCompleted, Is.False);
-                        Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)));
-                        await Task.Delay(1);
-                    }
+                    // Existing hosts consume an immediately actionable request on this same thread.
+                    Assert.That(runtime!.TryConsumeAction(GuaActionType.Click, "button", out request), Is.True);
                     Assert.That(request.RequestId, Is.Positive);
                     Assert.That(pending.IsCompleted, Is.False);
                     runtime.EmitActionResult(request, true);

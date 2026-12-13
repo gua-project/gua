@@ -134,8 +134,7 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     }
     public GuaActionError EnqueueAction(GuaActionRequest request, out ulong requestId)
     {
-        var (error, id) = new ActionChannel(this).Enqueue(request, requestTimeout, CancellationToken.None)
-            .GetAwaiter().GetResult();
+        var (error, id) = new ActionChannel(this).Enqueue(request, requestTimeout, CancellationToken.None);
         requestId = id;
         return error;
     }

@@ -61,7 +61,12 @@ wrapper であり、completion まで待つ。
 - resolve/actionability → enqueue → completion が一つの timeout 予算を共有する。
   既定値は `GuaActionCompletion.DefaultTimeout` / `DefaultPollInterval`。
   timeout は非負、poll interval は正である必要があり、ゼロ予算では操作しない。
-- 同期 transport 呼び出し自体は中断できない。復帰後に残り予算・キャンセルを確認する。
+- 最初の検索から送信直前まで対象が一意で操作可能なら、従来どおり
+  `ClickAsync` などは要求を送ってから Task を返す。WebSocket でもこの間の通信は
+  呼び出し元で待つ。再検索の間隔と host completion は非同期で待つ。
+  同じスレッドでホストを進める場合は、要求を処理してから Task を await する。
+- WebSocket は各通信にも残り時間とキャンセルを適用する。中断できない同期
+  transport では復帰後に残り時間とキャンセルを確認する。
 - enqueue の拒否や host failure を自動 retry しない。送信後の timeout/cancel は
   副作用がなかったことを保証しない。完了後の UI/World 状態は明示的に待つ。
 - action の失敗は `GuaActionException.Kind` と `RequestId` で識別できる。

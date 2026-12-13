@@ -85,7 +85,7 @@ public static class GuaActionCompletion
             expectedEpoch = localContext.GetContextStatus().SessionEpoch;
         if (!expectedEpoch.HasValue && channel is not null)
         {
-            try { expectedEpoch = await channel.Epoch(limit - budget!.Elapsed, cancellationToken).ConfigureAwait(false); }
+            try { expectedEpoch = channel.Epoch(limit - budget!.Elapsed, cancellationToken).GetAwaiter().GetResult(); }
             catch (OperationCanceledException)
             {
                 throw Failure(cancellationToken.IsCancellationRequested ? GuaActionFailureKind.Cancelled : GuaActionFailureKind.TimedOut,
@@ -137,7 +137,7 @@ public static class GuaActionCompletion
         try
         {
             if (channel is null) error = context.EnqueueAction(request, out requestId);
-            else (error, requestId) = await channel.Enqueue(request, limit - budget!.Elapsed, cancellationToken).ConfigureAwait(false);
+            else (error, requestId) = channel.Enqueue(request, limit - budget!.Elapsed, cancellationToken);
         }
         catch (GuaWebSocketContext.InvalidReceiptException exception)
         {

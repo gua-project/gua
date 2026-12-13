@@ -130,17 +130,17 @@ public sealed partial record GuaLocatorQuery
             {
                 // Require strict query support. Never fall back to a legacy first-match lookup.
                 var before = budget.Channel is null ? _context.GetUiTreeJson() :
-                    await budget.Channel.Tree(budget.Remaining, cancellationToken).ConfigureAwait(false);
+                    budget.Channel.Tree(budget.Remaining, cancellationToken);
                 ObserveMetadata(before, budget, action, phase);
                 CheckBudget(budget, action, phase, cancellationToken);
                 result = budget.Channel is null ? _context.Query(_selector) :
-                    await budget.Channel.Query(_selector, budget.Remaining, cancellationToken).ConfigureAwait(false);
+                    budget.Channel.Query(_selector, budget.Remaining, cancellationToken);
                 CheckBudget(budget, action, phase, cancellationToken);
                 if (!result.Valid)
                     GuaAssertions.Fail(_context, $"Invalid Gua selector {Describe(true)}; phase={phase}.");
                 // Filter every candidate and inspect actionability from one published snapshot.
                 var tree = budget.Channel is null ? _context.GetUiTreeJson() :
-                    await budget.Channel.Tree(budget.Remaining, cancellationToken).ConfigureAwait(false);
+                    budget.Channel.Tree(budget.Remaining, cancellationToken);
                 ObserveMetadata(tree, budget, action, phase);
                 CheckBudget(budget, action, phase, cancellationToken);
                 // .NET value regexes retain their bounded runtime and syntax.
