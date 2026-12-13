@@ -122,6 +122,18 @@ impl Client {
         security: NetworkSecurity<'_>,
         wait: &Wait,
     ) -> Result<Self> {
+        Self::network_on(address, key, security, wait, None)
+    }
+
+    // Execution can wait for a freshly launched listener before requesting
+    // the key. Authentication and verification never enter the retry loop.
+    pub(super) fn network_on(
+        address: SocketAddr,
+        key: &str,
+        security: NetworkSecurity<'_>,
+        wait: &Wait,
+        socket: Option<TcpStream>,
+    ) -> Result<Self> {
         check_build()?;
         wait.options()?;
         let start = Instant::now();
@@ -164,14 +176,17 @@ impl Client {
         };
         let authority = cstr(&authority)?;
         let key = Zeroizing::new(cstr(key)?.into_bytes_with_nul());
-        let socket = TcpStream::connect_timeout(&address, remaining()?).map_err(|e| {
-            let code = if e.kind() == std::io::ErrorKind::TimedOut {
-                status::TIMEOUT
-            } else {
-                status::DISCONNECTED
-            };
-            Error::new("connect", code)
-        })?;
+        let socket = match socket {
+            Some(socket) => socket,
+            None => TcpStream::connect_timeout(&address, remaining()?).map_err(|e| {
+                let code = if e.kind() == std::io::ErrorKind::TimedOut {
+                    status::TIMEOUT
+                } else {
+                    status::DISCONNECTED
+                };
+                Error::new("connect", code)
+            })?,
+        };
         let shutdown = socket
             .try_clone()
             .map_err(|_| Error::new("socket", status::INTERNAL))?;

@@ -102,6 +102,25 @@ screenshot request with the explicit `headless` result.
   `Recording::save` file for replay. Check the primary result, storage status
   and reader issues independently.
 
+## Device execution
+
+With `execution`, pass a `Product` source and a device-session factory to
+`ExecutionHost::run`. Point the product root and reservation directory at
+trusted locations. Use `LocalProcess` to launch or attach by PID and
+`RuntimeSession` with `StartMode::AttachRuntime` for a provisioned endpoint.
+Registration checks authentication and the single expected playtest-build
+marker before saving a profile. The file contains a key reference. Resolve
+it in the host key store and return the bytes directly to the SDK.
+
+On macOS, `IosDevice::open(profile, "org.example.game",
+MacRuntimeKeyStore::read, None)` uses Xcode and the
+`Gua.Playtest.RuntimeNetwork` Keychain service. Launch requires a signed
+`.app` with its executable at the root. AttachRuntime skips installation
+and termination. A launch waits for the TCP listener within a ten-second
+connection budget. Authentication is attempted once. A key provider can
+block independently of this budget. If device cleanup is unconfirmed,
+inspect the device before removing its reservation.
+
 ## Ownership and errors
 
 The private bindings are generated on each target from the C headers.

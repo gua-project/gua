@@ -1,9 +1,77 @@
 use super::*;
 use std::{
-    io::Write,
-    net::{Ipv6Addr, ToSocketAddrs},
+    io::{ErrorKind, Write},
+    net::{Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs},
 };
 use zeroize::Zeroizing;
+
+mod apple;
+pub use apple::*;
+
+fn valid_reference(name: &str) -> bool {
+    (1..=256).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/'))
+}
+
+// DNS is provided by the OS. Bound the caller's wait even when the system
+// resolver is slow. No key or session is shared with the resolver.
+fn resolve_addresses(host: &str, port: u16, deadline: &Deadline) -> Result<Vec<SocketAddr>> {
+    if let Ok(ip) = host.parse() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let name = host.to_owned();
+    thread::Builder::new()
+        .name("gua-runtime-dns".into())
+        .spawn(move || {
+            let _ = tx.send(
+                (name.as_str(), port)
+                    .to_socket_addrs()
+                    .map(|addrs| addrs.collect::<Vec<_>>()),
+            );
+        })?;
+    loop {
+        let timeout = deadline.remaining()?.timeout.min(Duration::from_millis(20));
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(addrs)) if !addrs.is_empty() => return Ok(addrs),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
+            _ => return Err(Error::new("runtime name", status::DISCONNECTED)),
+        }
+    }
+}
+
+fn wait_for_listener(
+    addresses: &[SocketAddr],
+    launch: bool,
+    deadline: &Deadline,
+) -> Result<TcpStream> {
+    loop {
+        let mut unavailable = false;
+        for address in addresses {
+            match TcpStream::connect_timeout(address, deadline.remaining()?.timeout) {
+                Ok(socket) => return Ok(socket),
+                Err(e) => {
+                    deadline.remaining()?;
+                    unavailable |= matches!(
+                        e.kind(),
+                        ErrorKind::ConnectionRefused
+                            | ErrorKind::ConnectionReset
+                            | ErrorKind::ConnectionAborted
+                    );
+                }
+            }
+        }
+        if !launch || !unavailable {
+            return Err(Error::new("connect", status::DISCONNECTED));
+        }
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(250) {
+            deadline.pause()?;
+        }
+    }
+}
 
 /// A .NET-compatible profile contains a key *reference*, never its contents.
 #[derive(Clone)]
@@ -23,11 +91,7 @@ impl RuntimeDevice {
                 .expected_build
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-            || !(1..=256).contains(&self.runtime_key_reference.len())
-            || !self
-                .runtime_key_reference
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'/'))
+            || !valid_reference(&self.runtime_key_reference)
         {
             return Err(error());
         }
@@ -42,6 +106,9 @@ impl RuntimeDevice {
             .unwrap_or(authority)
             .rsplit_once(':')
             .ok_or_else(error)?;
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(error());
+        }
         let port = port.parse::<u16>().map_err(|_| error())?;
         if host.is_empty() || port == 0 {
             return Err(error());
@@ -50,9 +117,21 @@ impl RuntimeDevice {
             ip.parse::<Ipv6Addr>().map_err(|_| error())?;
             ip
         } else {
-            if !host
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+            if host.len() > 254
+                || host.trim_end_matches('.').is_empty()
+                || host
+                    .strip_suffix('.')
+                    .unwrap_or(host)
+                    .split('.')
+                    .any(|label| {
+                        label.is_empty()
+                            || label.len() > 63
+                            || label.starts_with('-')
+                            || label.ends_with('-')
+                    })
+                || !host
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
             {
                 return Err(error());
             }
@@ -70,6 +149,18 @@ impl RuntimeDevice {
         ca_pem: Option<&[u8]>,
         deadline: &Deadline,
     ) -> Result<Client> {
+        self.connect_runtime(read_key, ca_pem, deadline, false)
+    }
+    fn connect_runtime(
+        &self,
+        read_key: impl FnOnce(&str) -> Result<Vec<u8>>,
+        ca_pem: Option<&[u8]>,
+        deadline: &Deadline,
+        launch: bool,
+    ) -> Result<Client> {
+        let mut budget = deadline.remaining()?;
+        budget.timeout = budget.timeout.min(Duration::from_secs(10));
+        let deadline = &Deadline::new(&budget)?;
         let (name, port, tls) = self.endpoint()?;
         let security = if tls {
             NetworkSecurity::Tls {
@@ -82,18 +173,22 @@ impl RuntimeDevice {
             return Err(Error::invalid("WS with trust anchor"));
         };
         deadline.remaining()?;
-        let endpoint = (name, port)
-            .to_socket_addrs()
-            .map_err(|_| Error::new("runtime name", status::DISCONNECTED))?
-            .next()
-            .ok_or(Error::invalid("runtime endpoint"))?;
+        let addresses = resolve_addresses(name, port, deadline)?;
+        let socket = wait_for_listener(&addresses, launch, deadline)?;
+        let endpoint = socket.peer_addr()?;
         deadline.remaining()?;
         let bytes = Zeroizing::new(
             read_key(&self.runtime_key_reference)
                 .map_err(|_| Error::new("runtime key store", status::REJECTED))?,
         );
         let key = std::str::from_utf8(&bytes).map_err(|_| Error::invalid("runtime key"))?;
-        let client = Client::network(endpoint, key, security, &deadline.remaining()?)?;
+        let client = Client::network_on(
+            endpoint,
+            key,
+            security,
+            &deadline.remaining()?,
+            Some(socket),
+        )?;
         drop(bytes);
         let tree = client.tree(&deadline.remaining()?)?;
         let mut markers = tree["nodes"]

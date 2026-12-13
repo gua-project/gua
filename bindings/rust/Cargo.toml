@@ -17,7 +17,7 @@ default = []
 testing = ["dep:base64", "dep:sha2"]
 network = ["testing", "dep:rustls", "dep:rustls-native-certs", "dep:zeroize"]
 schemas = ["dep:jsonschema"]
-execution = ["network", "dep:command-group", "dep:sysinfo", "dep:tempfile", "dep:uuid"]
+execution = ["network", "dep:command-group", "dep:sysinfo", "dep:tempfile", "dep:uuid", "dep:security-framework"]
 
 [dependencies]
 serde_json = { version = "1", features = ["arbitrary_precision"] }
@@ -31,6 +31,9 @@ command-group = {version="5", optional=true}
 sysinfo = {version="0.37", default-features=false, features=["system"], optional=true}
 tempfile = {version="3", optional=true}
 uuid = {version="1", optional=true}
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3", optional = true }
 
 [build-dependencies]
 serde_json = "1"

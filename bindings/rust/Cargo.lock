@@ -335,6 +335,7 @@ dependencies = [
  "jsonschema",
  "rustls",
  "rustls-native-certs",
+ "security-framework",
  "serde_json",
  "sha2",
  "sysinfo",
