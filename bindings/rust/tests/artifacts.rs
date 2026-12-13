@@ -223,6 +223,94 @@ fn recording_preflight_and_sensitive_redaction_match_the_shared_fixture() -> Res
 
 #[cfg(feature = "schemas")]
 #[test]
+fn capture_failure_alone_retains_a_passing_trace_and_never_runs_a_denied_getter() -> Result<()> {
+    use gua_sdk::Profile;
+    let root = Temp::new("quality");
+    for (channel, reason) in [
+        ("attachment", "profile-mismatch"),
+        ("attachment", "attachment-failed"),
+        ("attachment", "attachment-invalid"),
+        ("screenshot", "screenshot-unavailable"),
+    ] {
+        let mut trace = Trace::new(&root.0, &json!({}))?;
+        let step = trace.begin("assertion", "capture")?;
+        let result = match reason {
+            "profile-mismatch" => trace.capture(&step, Profile::Player, "example", || {
+                panic!("unauthorized read")
+            }),
+            "attachment-failed" => trace.capture(&step, Profile::Debug, "example", || {
+                Ok(serde_json::from_str("not-json")?)
+            }),
+            "attachment-invalid" => {
+                trace.capture(&step, Profile::Debug, "gua.diagnostics.v1", || {
+                    Ok(json!({"private":"not-for-trace"}))
+                })
+            }
+            _ => trace.screenshot(&step, "ui", &json!({"dataUri":"not-for-trace"}), false),
+        };
+        assert!(result.is_err());
+        trace.end(&step, "passed")?;
+        let summary = trace.complete("passed")?;
+        assert_eq!(summary["saved"], true, "{reason}: {summary}");
+        let read = TraceData::read(&root.0.join(trace.id()))?;
+        assert_eq!(read.manifest["primaryOutcome"], "passed");
+        assert_eq!(read.manifest["quality"]["issues"], json!([reason]));
+        assert_eq!(read.events.len(), 3);
+        assert_eq!(read.events[1]["type"], "capture.failure");
+        assert_eq!(read.events[1]["stepId"], step);
+        assert_eq!(read.events[1]["data"]["channel"], channel);
+        assert_eq!(read.events[1]["data"]["reason"], reason);
+        assert!(read.blobs.is_empty());
+        assert!(!format!("{read:?}").contains("not-for-trace"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "schemas")]
+#[test]
+fn capture_failure_is_correlated_with_full_or_stopped_trace() -> Result<()> {
+    use gua_sdk::Profile;
+    let root = Temp::new("capture-limit");
+    for full in [false, true] {
+        let mut trace = Trace::new(
+            &root.0,
+            &json!({"maxAttachmentBytes":8,"maxArtifactBytes":1024}),
+        )?;
+        let step = trace.begin("mark", "limit")?;
+        if full {
+            trace.record(&step, "padding", &json!("x".repeat(420)), false)?;
+        }
+        let err = trace
+            .capture(&step, Profile::Debug, "example", || {
+                Ok(json!("exceeds-limit"))
+            })
+            .unwrap_err();
+        assert_eq!(err.code, status::STORAGE);
+        let summary = trace.complete("passed")?;
+        assert_eq!(summary["saved"], true);
+        let read = TraceData::read(&root.0.join(trace.id()))?;
+        let issues = read.manifest["quality"]["issues"].as_array().unwrap();
+        assert!(
+            issues.contains(&json!("attachment-unavailable")),
+            "{issues:?}"
+        );
+        assert!(issues.len() <= 64);
+        assert_eq!(read.events.len(), 2);
+        if full {
+            assert!(issues.contains(&json!(format!(
+                "capture-failure:{step}:attachment:attachment-unavailable"
+            ))));
+        } else {
+            assert_eq!(read.events[1]["type"], "capture.failure");
+            assert_eq!(read.events[1]["data"]["reason"], "attachment-unavailable");
+        }
+        assert!(read.blobs.is_empty());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "schemas")]
+#[test]
 fn trace_tree_capture_checks_profile_epoch_and_recording_references() -> Result<()> {
     use gua_sdk::{Node, Profile};
     let root = Temp::new("observations");
@@ -240,15 +328,6 @@ fn trace_tree_capture_checks_profile_epoch_and_recording_references() -> Result<
         reason: "before",
         expected_epoch: Some(1),
     };
-    let denied = t.tree(
-        &step,
-        TreeCapture {
-            profile: Profile::Player,
-            ..scope
-        },
-        || panic!("read despite profile mismatch"),
-    );
-    assert_eq!(denied.unwrap_err().code, status::REJECTED);
     let ui = t.tree(&step, scope, || host.context.tree())?;
     let world = t.tree(
         &step,

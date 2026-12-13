@@ -433,6 +433,7 @@ impl Context {
                 "duplicate/empty node id or multiple focused nodes",
             ));
         }
+        let previous = self.raw_status()?;
         unsafe {
             host_call!(
                 self,
@@ -448,6 +449,15 @@ impl Context {
             property.stage(self, value)?;
         }
         unsafe { host_call!(self, gua_end_frame, gua_runtime_end_frame) }
+        // The legacy void end_frame may reject the *projected* tree even
+        // when all individual registrations succeeded. A reset may also
+        // have invalidated staging. Do not acknowledge either as published.
+        let current = self.raw_status()?;
+        if current.session_epoch != previous.session_epoch
+            || previous.frame_sequence.checked_add(1) != Some(current.frame_sequence)
+        {
+            return Err(Error::invalid("frame rejected"));
+        }
         Ok(())
     }
     pub fn query(&self, selector: &Selector<'_>) -> Result<Json> {

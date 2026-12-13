@@ -10,8 +10,9 @@ pub struct TreeCapture<'a> {
 }
 
 impl Trace {
-    fn require_profile(&self, profile: Profile) -> Result<()> {
+    fn require_profile(&mut self, step: &str, profile: Profile) -> Result<()> {
         if self.profile != profile {
+            self.capture_failure(step, "attachment", "profile-mismatch");
             return Err(Error::new("trace profile mismatch", status::REJECTED));
         }
         Ok(())
@@ -26,8 +27,15 @@ impl Trace {
         schema: &str,
         get: impl FnOnce() -> Result<Json>,
     ) -> Result<()> {
-        self.require_profile(profile)?;
-        let mut content = get()?;
+        self.require_profile(step, profile)?;
+        let mut content =
+            get().inspect_err(|_| self.capture_failure(step, "attachment", "attachment-failed"))?;
+        self.validate_attachment(schema, &mut content)
+            .inspect_err(|_| self.capture_failure(step, "attachment", "attachment-invalid"))?;
+        self.attach(step, schema, &content, false)
+    }
+
+    fn validate_attachment(&self, schema: &str, content: &mut Json) -> Result<()> {
         if schema == "gua.diagnostics.v1" {
             if !crate::distribution::validate_json("diagnostics.schema.json", &content.to_string())?
             {
@@ -43,12 +51,12 @@ impl Trace {
         if let Some(name) = contract
             && !crate::distribution::validate_json(
                 name,
-                &redact(&content, &self.secrets, false)?.to_string(),
+                &redact(content, &self.secrets, false)?.to_string(),
             )?
         {
             return Err(Error::invalid("trace attachment projection"));
         }
-        self.attach(step, schema, &content, false)
+        Ok(())
     }
     /// The tree getter must read the indicated profile. On a stale or
     /// failed read, record a gap without snapshot data, never an empty tree.
@@ -58,7 +66,7 @@ impl Trace {
         scope: TreeCapture<'_>,
         get: impl FnOnce() -> Result<Json>,
     ) -> Result<String> {
-        self.require_profile(scope.profile)?;
+        self.require_profile(step, scope.profile)?;
         let contract = match scope.channel {
             "ui" => "ui-tree.schema.json",
             "world" => "world-object-tree.schema.json",
@@ -94,9 +102,11 @@ impl Trace {
     /// A trace projection is opaque. Persist a separate Recording file
     /// when replay is needed. The reference IDs stay decimal strings.
     pub fn recording(&mut self, step: &str, profile: Profile, recording: &Recording) -> Result<()> {
-        self.require_profile(profile)?;
+        self.require_profile(step, profile)?;
         let document = recording.document();
-        validate_recording(&document.to_string()).map(drop)?;
+        validate_recording(&document.to_string())
+            .map(drop)
+            .inspect_err(|_| self.capture_failure(step, "attachment", "attachment-invalid"))?;
         self.capture(step, profile, "gua.trace.recording.v1", || {
             Ok(json!({"schemaVersion":1,"recording":document}))
         })?;
@@ -153,12 +163,7 @@ impl Trace {
         match checked() {
             Ok(content) => self.attach(step, "gua.trace.screenshot.v1", &content, false),
             Err(e) => {
-                self.record(
-                    step,
-                    "capture.failure",
-                    &json!({"channel":"screenshot","reason":"unavailable-or-not-authorized"}),
-                    false,
-                )?;
+                self.capture_failure(step, "screenshot", "screenshot-unavailable");
                 Err(e)
             }
         }

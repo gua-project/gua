@@ -1,25 +1,38 @@
 use super::*;
 use crate::{ActionSelector, Gesture, Input, InputKind, Inputs, Operation, Profile, frame::filter};
 
-/// Bind dispatch to the Observe source and the epoch and revision captured
-/// with a tree or an Action Map. The host's profile remains authoritative.
+/// The UI revision comes from the same Observe snapshot as the epoch,
+/// profile and source. Semantic input uses its own Action Map revision.
 #[derive(Clone)]
 pub struct DispatchGuard {
-    pub source_id: String,
-    pub epoch: u64,
-    pub revision: u64,
-    pub profile: Profile,
+    source_id: String,
+    epoch: u64,
+    revision: u64,
+    profile: Profile,
+    action_map: bool,
 }
 impl DispatchGuard {
-    pub fn observed(snapshot: &Json, tree_or_map: &Json, profile: Profile) -> Result<Self> {
-        let source = snapshot["document"]["sourceId"]
+    pub fn ui(snapshot: &Json, profile: Profile) -> Result<Self> {
+        let doc = &snapshot["document"];
+        if doc["kind"] != "snapshot"
+            || doc["schemaVersion"] != 1
+            || doc["profile"]
+                != match profile {
+                    Profile::Debug => "debug",
+                    Profile::Player => "player",
+                }
+        {
+            return Err(Error::new("guard observation profile", status::REJECTED));
+        }
+        let source = doc["sourceId"]
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or(Error::invalid("Observe source"))?;
-        let epoch = tree_or_map["sessionEpoch"]
+        let epoch = doc["sessionEpoch"]
             .as_u64()
+            .filter(|e| *e > 0)
             .ok_or(Error::invalid("observation epoch"))?;
-        let revision = tree_or_map["revision"]
+        let revision = doc["uiRevision"]
             .as_u64()
             .ok_or(Error::invalid("observation revision"))?;
         Ok(Self {
@@ -27,7 +40,18 @@ impl DispatchGuard {
             epoch,
             revision,
             profile,
+            action_map: false,
         })
+    }
+    pub fn observed(snapshot: &Json, tree: &Json, profile: Profile) -> Result<Self> {
+        let guard = Self::ui(snapshot, profile)?;
+        if tree["sessionEpoch"] != guard.epoch
+            || tree["revision"] != guard.revision
+            || !tree["nodes"].is_array()
+        {
+            return Err(Error::new("guard tree mismatch", status::REJECTED));
+        }
+        Ok(guard)
     }
     pub fn json(&self) -> Json {
         json!({"sourceId":self.source_id,"sessionEpoch":self.epoch,"revision":self.revision,"profile":self.profile as i32})
@@ -42,6 +66,9 @@ impl Locator {
         guard: &DispatchGuard,
         wait: &Wait,
     ) -> Result<Report> {
+        if guard.action_map {
+            return Err(Error::invalid("expected UI guard"));
+        }
         let mut command = self.action_command(gesture);
         command["guard"] = guard.json();
         client.execute(command, wait)
@@ -49,6 +76,32 @@ impl Locator {
 }
 
 impl Client {
+    /// Read the Action Map through this connection and verify its source
+    /// against the observed identity. A reset requires a new observation.
+    pub fn guarded_inputs(
+        &self,
+        snapshot: &Json,
+        profile: Profile,
+        metadata: bool,
+        wait: &Wait,
+    ) -> Result<(Json, DispatchGuard)> {
+        let mut guard = DispatchGuard::ui(snapshot, profile)?;
+        let deadline = Deadline::new(wait)?;
+        let current = self.observe(&deadline.remaining()?)?;
+        let verified = DispatchGuard::ui(&current, profile)?;
+        if guard.source_id != verified.source_id || guard.epoch != verified.epoch {
+            return Err(Error::new("guard input source mismatch", status::REJECTED));
+        }
+        let actions = self.input_actions(metadata, &deadline.remaining()?)?;
+        if actions["sessionEpoch"] != guard.epoch || !actions["actions"].is_array() {
+            return Err(Error::new("guard action map mismatch", status::REJECTED));
+        }
+        guard.revision = actions["revision"]
+            .as_u64()
+            .ok_or(Error::invalid("action map revision"))?;
+        guard.action_map = true;
+        Ok((actions, guard))
+    }
     pub fn find_inputs(
         &self,
         selector: &ActionSelector<'_>,
@@ -186,6 +239,9 @@ pub fn input_command(
     }
     let mut command = json!({"op":"game_input","allowGameInput":true,"allowRawInput":input.kind!=Semantic,"operation":op,"arguments":args});
     if let Some(g) = guard {
+        if input.kind == Semantic && !g.action_map {
+            return Err(Error::invalid("expected semantic input guard"));
+        }
         command["guard"] = g.json();
     }
     Ok(command)

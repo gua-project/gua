@@ -115,6 +115,30 @@ fn run_directory(root: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
+#[cfg(all(test, feature = "execution"))]
+#[test]
+fn unsuccessful_baseline_replacement_never_publishes_update_success() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut baseline = Baseline::new(root.path().join("target"), root.path().join("output"));
+    baseline.mode = BaselineMode::Update;
+    let output = run_directory(&baseline.artifacts)?;
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../protocol/fixtures/testing-v1.json"
+    ))?;
+    let png: Vec<u8> = serde_json::from_value(fixture["png"].clone())?;
+    let report = compare_png(None, &png, &json!({}))?;
+    // Inject a destination conflict between the read and commit. A file
+    // cannot atomically replace an existing directory on any desktop RID.
+    fs::create_dir(&baseline.path)?;
+    let error = baseline
+        .finish(report, output.clone(), Some(&png))
+        .unwrap_err();
+    assert_eq!(error.code, status::STORAGE);
+    assert!(baseline.path.is_dir());
+    assert!(!output.join("comparison.json").exists());
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaselineMode {
     Compare,
@@ -160,6 +184,9 @@ impl Baseline {
         let mut summary = report.details.clone();
         summary["baselineUpdated"] = updated.into();
         if updated {
+            // Do not publish successful evidence until the replacement
+            // actually committed in the caller's baseline directory.
+            save(&self.path, content.unwrap_or_else(|| report.bytes()))?;
             summary["matched"] = true.into();
             summary["reason"] = "baseline_updated".into();
         }
@@ -167,9 +194,6 @@ impl Baseline {
             &directory.join("comparison.json"),
             summary.to_string().as_bytes(),
         )?;
-        if updated {
-            save(&self.path, content.unwrap_or_else(|| report.bytes()))?;
-        }
         Ok(Comparison {
             report,
             updated,

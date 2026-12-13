@@ -111,6 +111,11 @@ struct gua_testing_trace {
         sink = std::make_unique<TraceSink>(path, dump(manifest(false)), queue, memory_limit);
     }
 
+    void issue(const std::string& reason)
+    {
+        if (issues.size() < 64) issues.insert(reason);
+    }
+
     Json manifest(bool final) const
     {
         auto reasons = arr();
@@ -127,7 +132,7 @@ struct gua_testing_trace {
     {
         ++dropped;
         stopped = true;
-        issues.insert(reason);
+        issue(reason);
         throw Failure{GUA_TESTING_STORAGE, reason};
     }
 
@@ -135,7 +140,7 @@ struct gua_testing_trace {
     {
         for (auto& step : steps) if (step.id == step_id) return step;
         ++dropped;
-        issues.insert("step-outside-retention");
+        issue("step-outside-retention");
         invalid("step_outside_retention");
     }
 
@@ -169,7 +174,7 @@ struct gua_testing_trace {
     Result checkpoint(bool final)
     {
         if (final) {
-            if (unfinished) issues.insert("unfinished-steps");
+            if (unfinished) issue("unfinished-steps");
             closed = true;
         }
         bool discard = final && outcome == "passed" && policy == "onFailure" && issues.empty() && !stopped;
@@ -181,7 +186,7 @@ struct gua_testing_trace {
         const char* problem = sink->checkpoint(std::move(entries), dump(manifest(final)), mode == "recent", discard, timeout);
         if (problem) {
             stopped = true;
-            issues.insert(problem);
+            issue(problem);
         }
         auto summary = manifest(final);
         summary.fields["saved"] = boolean(!discard && !problem);
@@ -234,7 +239,7 @@ struct gua_testing_trace {
             require(!availability.empty() && !text(command, "channel").empty() && !text(command, "reason").empty(),
                 "invalid_observation");
             if (availability == "partial" || availability == "gap" || availability == "failed" ||
-                availability == "stale" || availability == "outsideRetention") issues.insert("observation-" + availability);
+                availability == "stale" || availability == "outsideRetention") issue("observation-" + availability);
             observation_id = new_id();
             data = obj({{"observationId", str(observation_id)}, {"channel", field(command, "channel", Json::string)},
                 {"reason", field(command, "reason", Json::string)}, {"availability", str(availability)},
@@ -257,12 +262,38 @@ struct gua_testing_trace {
         return observation ? identified(ok(obj({{"observationId", str(observation_id)}})), observation_id) : ok(obj());
     }
 
+    // A rejected payload is a trace quality failure even when the test
+    // itself passed. Never store arbitrary error text or an untrusted path.
+    Result capture_failure(const Json& command)
+    {
+        allow(command, {"op", "stepId", "channel", "reason"});
+        auto channel = text(command, "channel");
+        auto reason = text(command, "reason");
+        require(channel == "attachment" || channel == "screenshot" || channel == "tree" ||
+            channel == "diagnostics" || channel == "gua.spatial.batch.r1", "invalid_capture_channel");
+        require(reason == "attachment-failed" || reason == "attachment-unavailable" ||
+            reason == "attachment-invalid" || reason == "profile-mismatch" ||
+            reason == "screenshot-unavailable" || reason == "spatial-storage-omitted" ||
+            reason == "diagnostics-failed" || reason == "tree-failed", "invalid_capture_reason");
+        issue(reason);
+        auto& step = lookup(text(command, "stepId"));
+        try {
+            // This small terminal event is allowed after detail stops,
+            // but append still enforces every byte, event and queue limit.
+            append(step, "capture.failure", obj({{"channel", str(channel)}, {"reason", str(reason)}}));
+        } catch (const Failure&) {
+            issue("capture-failure:" + step.id + ":" + channel + ":" + reason);
+            throw;
+        }
+        return ok(obj());
+    }
+
     Result write(const Json& command)
     {
         auto op = text(command, "op");
         if (sink->failed()) {
             stopped = true;
-            issues.insert("write-failed");
+            issue("write-failed");
         }
         if (op == "status") return ok(manifest(closed));
         require(!closed, "trace_closed");
@@ -275,13 +306,14 @@ struct gua_testing_trace {
             return op == "complete" ? checkpoint(true) : ok(obj());
         }
         if (op == "flush") return checkpoint(false);
+        if (op == "captureFailure") return capture_failure(command);
         if (stopped) stop("detail-stopped");
         if (op == "begin") return begin(command);
         if (op == "phase") {
             allow(command, {"op", "request", "phase", "result", "sensitive"});
             auto key = request_key(command.at("request"));
             if (!requests.contains(key)) {
-                issues.insert("request-outside-correlation-window");
+                issue("request-outside-correlation-window");
                 invalid("request_not_retained");
             }
             append(lookup(requests.at(key)), "request.phase", obj({{"request", command.at("request")},
@@ -294,7 +326,7 @@ struct gua_testing_trace {
             auto result = text(command, "outcome");
             require(is_outcome(result) && !step.ended, "invalid_end");
             append(step, "step.end", obj({{"outcome", str(result)}}));
-            if (result == "interrupted" || result == "unknown") issues.insert("uncertain-step-outcome");
+            if (result == "interrupted" || result == "unknown") issue("uncertain-step-outcome");
             step.ended = true;
             --unfinished;
         } else if (op == "correlate") {
@@ -371,7 +403,7 @@ extern "C" gua_testing_result_t* gua_testing_trace_write_v1(gua_testing_trace_t*
         require(trace != nullptr);
         try { return trace->write(parse(event_json)); }
         catch (...) {
-            if (!trace->closed && !trace->stopped) trace->issues.insert("capture-failed");
+            if (!trace->closed && !trace->stopped) trace->issue("capture-failed");
             throw;
         }
     });

@@ -1,4 +1,5 @@
 #include "stream.hpp"
+#include "observe_reply.hpp"
 #include "../../gua-ws-bridge/src/handshake.hpp"
 #include <array>
 #include <random>
@@ -332,6 +333,9 @@ public:
                     throw Failure{GUA_TESTING_REJECTED, "rejected"};
                 }
                 if (find(reply, "error")) invalid_reply();
+                try {
+                    observe_reply::verify(text(command, "type"), reply.at("result"));
+                } catch (const Failure&) { invalid_reply(); }
                 return reply.at("result");
             }
         } catch (const Failure& error) {

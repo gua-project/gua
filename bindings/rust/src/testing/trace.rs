@@ -84,6 +84,12 @@ impl Trace {
         )
         .map(drop)
     }
+    // Preserve the original capture error even if the bounded writer can
+    // only retain a quality issue. Never forward an arbitrary error string.
+    fn capture_failure(&mut self, step: &str, channel: &str, reason: &str) {
+        let _ = self
+            .write(json!({"op":"captureFailure","stepId":step,"channel":channel,"reason":reason}));
+    }
     /// Record an already received spatial result. Never re-run the queries.
     /// Only the host's completion states determine the outcome of this step.
     pub fn spatial_batch(
@@ -140,7 +146,16 @@ impl Trace {
         content: &Json,
         sensitive: bool,
     ) -> Result<()> {
-        self.write(json!({"op":"attach","stepId":step,"schema":schema,"content":content,"sensitive":sensitive})).map(drop)
+        let result = self.write(json!({"op":"attach","stepId":step,"schema":schema,"content":content,"sensitive":sensitive})).map(drop);
+        if result.is_err() {
+            let (channel, reason) = match schema {
+                "gua.spatial.batch.r1" => ("gua.spatial.batch.r1", "spatial-storage-omitted"),
+                "gua.trace.screenshot.v1" => ("screenshot", "screenshot-unavailable"),
+                _ => ("attachment", "attachment-unavailable"),
+            };
+            self.capture_failure(step, channel, reason);
+        }
+        result
     }
     pub fn flush(&mut self) -> Result<Json> {
         Ok(self.write(json!({"op":"flush"}))?.into_json())

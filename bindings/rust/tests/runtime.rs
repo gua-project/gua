@@ -26,6 +26,16 @@ fn transactional_frames_projection_and_queries() -> Result<()> {
     assert_eq!(before["nodes"][0]["state"]["checked"], false);
     assert_eq!(before["nodes"][0]["state"]["selectedIndex"], 0);
     assert!(before["nodes"][0]["state"].get("focused").is_none());
+    let force = [("state.focused", Field::Replace(Scalar::Bool(true)))];
+    let mut a = Node::new("a", "textbox", "A");
+    let mut b = Node::new("b", "textbox", "B");
+    a.policy.rules = &force;
+    b.policy.rules = &force;
+    let error = rt
+        .publish("two-player-focus", &[a, b])
+        .expect_err("native end rejected the projected frame");
+    assert_eq!(error.operation, "frame rejected");
+    assert_eq!(rt.tree()?, before);
     assert!(
         rt.publish(
             "bad",

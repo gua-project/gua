@@ -104,6 +104,30 @@ fn main() -> Result<()> {
             });
         }
         let connection = Client::network(endpoint, &key, tls, &wait);
+        if mode.starts_with("tls-subscribe") || mode.starts_with("tls-poll") {
+            let subscription = connection?.subscribe(&wait);
+            if mode.starts_with("tls-subscribe") {
+                assert!(
+                    matches!(subscription,Err(e) if e.code==status::UNCONFIRMED),
+                    "invalid subscription accepted"
+                );
+            } else {
+                let mut subscription = subscription?;
+                let error = subscription.poll(&wait).unwrap_err();
+                if mode == "tls-poll-reject" {
+                    assert_eq!(error.code, status::REJECTED);
+                    assert_eq!(subscription.poll(&wait)?["document"]["status"], "ok");
+                    subscription.close(&wait)?;
+                } else {
+                    assert_eq!(error.code, status::UNCONFIRMED);
+                    assert_eq!(
+                        subscription.poll(&wait).unwrap_err().code,
+                        status::DISCONNECTED
+                    );
+                }
+            }
+            return Ok(());
+        }
         if mode == "tls-ok" {
             assert_eq!(connection?.logs(&wait)?, json!([]));
         } else {
@@ -140,11 +164,11 @@ fn main() -> Result<()> {
         assert_eq!(e.code, status::DISCONNECTED);
         assert!(!format!("{e:?}").contains(&bad_key));
         let client = Client::network(endpoint, &key, NetworkSecurity::TrustedIsolatedLan, &wait)?;
-        return probe(client, &wait);
+        return probe(client, &wait, None);
     }
     let client = Client::loopback(args[1].parse().unwrap())?;
     if mode == "rust-game" {
-        return probe(client, &wait);
+        return probe(client, &wait, Some(args[1].parse().unwrap()));
     }
     if mode.starts_with("input-") {
         return input(&client, mode, &fs::read_to_string(&args[3])?, wait);
@@ -370,7 +394,7 @@ fn input(client: &Client, mode: &str, recording: &str, wait: Wait) -> Result<()>
     Ok(())
 }
 
-fn probe(client: Client, wait: &Wait) -> Result<()> {
+fn probe(client: Client, wait: &Wait, other_port: Option<u16>) -> Result<()> {
     let version = client.version(
         &[
             "virtual_clock_v1",
@@ -427,17 +451,24 @@ fn probe(client: Client, wait: &Wait) -> Result<()> {
     );
     client.clock(ClockCommand::Resume, wait)?;
     let observation = client.observe(wait)?;
-    let guard = DispatchGuard::observed(&observation, &client.tree(wait)?, Profile::Debug)?;
+    let tree = client.tree(wait)?;
+    let guard = DispatchGuard::observed(&observation, &tree, Profile::Debug)?;
+    assert!(
+        matches!(DispatchGuard::observed(&observation,&tree,Profile::Player),Err(e) if e.code==status::REJECTED)
+    );
     let start = Locator::id("start");
-    let mut wrong = guard.clone();
-    wrong.source_id = "different-host".into();
+    let mut observed_elsewhere = observation.clone();
+    observed_elsewhere["document"]["sourceId"] = "different-host".into();
+    let wrong = DispatchGuard::ui(&observed_elsewhere, Profile::Debug)?;
     let err = start
         .guarded(&client, Gesture::Click, &wrong, wait)
         .unwrap_err();
     assert_eq!((err.code, err.request_id), (status::REJECTED, 0));
     assert_eq!(err.details["error"], "source_mismatch");
-    let mut stale = guard.clone();
-    stale.revision += 1;
+    let mut changed = observation.clone();
+    changed["document"]["uiRevision"] = (tree["revision"].as_u64().unwrap() + 1).into();
+    assert!(DispatchGuard::observed(&changed, &tree, Profile::Debug).is_err());
+    let stale = DispatchGuard::ui(&changed, Profile::Debug)?;
     let err = start
         .guarded(&client, Gesture::Click, &stale, wait)
         .unwrap_err();
@@ -457,8 +488,14 @@ fn probe(client: Client, wait: &Wait) -> Result<()> {
     })?;
     let status = client.status(wait)?;
     assert_eq!(status["sessionEpoch"], 1);
-    let actions = client.input_actions(false, wait)?;
-    let input_guard = DispatchGuard::observed(&observation, &actions, Profile::Debug)?;
+    let (actions, input_guard) =
+        client.guarded_inputs(&observation, Profile::Debug, false, wait)?;
+    assert_eq!(actions["actions"].as_array().unwrap().len(), 1);
+    assert!(
+        start
+            .guarded(&client, Gesture::Click, &input_guard, wait)
+            .is_err()
+    );
     let map = client.find_inputs(
         &ActionSelector {
             id: Some("jump"),
@@ -474,6 +511,7 @@ fn probe(client: Client, wait: &Wait) -> Result<()> {
         ..Default::default()
     };
     let mut jump = Input::new(InputKind::Semantic, Operation::Press, "jump");
+    assert!(input_command(&jump, permissions, Some(&guard)).is_err());
     let denied = client
         .send_input(&jump, permissions, Some(&input_guard), wait)
         .unwrap_err();
@@ -494,8 +532,26 @@ fn probe(client: Client, wait: &Wait) -> Result<()> {
         world["objects"][0]["state"]["held"] == true
             && world["objects"][0]["state"]["jumped"] == true
     })?;
+    let other = other_port.map(Client::loopback).transpose()?;
+    if let Some(b) = &other {
+        let release = b.release_inputs(wait)?;
+        assert_eq!(release.request_id(), 3);
+        assert_eq!(release.details()["hostConfirmed"], true);
+        assert_eq!(b.input_state(wait)?["held"], json!([]));
+        let owner = client.input_state(wait)?;
+        assert_eq!(owner["held"].as_array().unwrap().len(), 1);
+        assert_eq!(owner["held"][0]["target"], "Space");
+        let frame = client.world(wait)?["frameSequence"].as_u64().unwrap();
+        let current = client.wait_for_world(wait, |world| {
+            world["frameSequence"].as_u64().unwrap() > frame
+        })?;
+        assert_eq!(
+            current["objects"][0]["state"]["held"], true,
+            "B released A's key"
+        );
+    }
     let release = client.release_inputs(wait)?;
-    assert_eq!(release.request_id(), 3);
+    assert_eq!(release.request_id(), if other.is_some() { 4 } else { 3 });
     assert_eq!(release.details()["hostConfirmed"], true);
     let mut capture = Recording::default();
     for (n, step) in [&jump, &key, &release].into_iter().enumerate() {
@@ -528,6 +584,14 @@ fn probe(client: Client, wait: &Wait) -> Result<()> {
         wait,
     )?;
     assert_eq!(reset["sessionEpoch"], 2);
+    let later = client.wait_for_ui(wait, |ui| ui["sessionEpoch"] == 2 && ui["screen"] == "game")?;
+    assert!(
+        matches!(DispatchGuard::observed(&observation,&later,Profile::Debug),Err(e) if e.code==status::REJECTED)
+    );
+    assert!(
+        matches!(client.guarded_inputs(&observation,Profile::Debug,false,wait),Err(e) if e.code==status::REJECTED)
+    );
+    assert_eq!(client.status(wait)?["pendingRequestCount"], 0);
     println!("CONFIRMED {}", action.request_id());
     Ok(())
 }

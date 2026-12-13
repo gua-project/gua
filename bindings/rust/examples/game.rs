@@ -4,7 +4,8 @@ use gua_sdk::{
     WorldObject,
 };
 use std::{
-    cell::Cell,
+    cell::RefCell,
+    collections::HashSet,
     rc::Rc,
     sync::mpsc,
     thread,
@@ -19,7 +20,9 @@ fn main() -> Result<()> {
     game.adapter_version("rust", env!("CARGO_PKG_VERSION"))?;
     let input_enabled = std::env::args().any(|s| s == "--input");
     let network = std::env::args().any(|s| s == "--network");
-    let held = Rc::new(Cell::new(false));
+    // Space is down while at least one owner is holding it. A second
+    // connection can only release its own input, including on disconnect.
+    let held = Rc::new(RefCell::new(HashSet::new()));
     let mut jumped = false;
     if input_enabled {
         // Virtual state in this game only. Never inject OS input.
@@ -30,7 +33,7 @@ fn main() -> Result<()> {
                 keyboard: true,
                 ..Default::default()
             },
-            move || neutral.set(false),
+            move || neutral.borrow_mut().clear(),
         )?;
         let mut jump = GameAction::new("jump", ValueType::Button);
         jump.requires_confirmation = true;
@@ -57,9 +60,13 @@ fn main() -> Result<()> {
             while let Some(input) = game.consume_input()? {
                 match (input.kind, input.operation, input.target.as_str()) {
                     (InputKind::Semantic, Operation::Press, "jump") => jumped = true,
-                    (InputKind::Keyboard, Operation::Down, "Space") => held.set(true),
+                    (InputKind::Keyboard, Operation::Down, "Space") => {
+                        held.borrow_mut().insert(input.owner);
+                    }
                     (InputKind::Keyboard, Operation::Up | Operation::Release, "Space")
-                    | (_, Operation::ReleaseAll, _) => held.set(false),
+                    | (_, Operation::ReleaseAll, _) => {
+                        held.borrow_mut().remove(&input.owner);
+                    }
                     _ => {
                         input.fail(-4)?;
                         continue;
@@ -82,7 +89,8 @@ fn main() -> Result<()> {
         hero.visible_to_player = true;
         hero.state.insert("playing", playing.into());
         hero.state.insert("jumped", jumped.into());
-        hero.state.insert("held", held.get().into());
+        hero.state
+            .insert("held", (!held.borrow().is_empty()).into());
         game.publish_world("arena", &[hero])?;
         if let Some(request) = request {
             let id = request.id();

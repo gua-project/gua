@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 
@@ -17,6 +18,45 @@ def read_text(stream):
     mask = stream.read(4)
     data = stream.read(size - 128)
     return bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+
+def observe(tls, stream, mode):
+    def exchange(request, result, *, rejected=False):
+        command = json.loads(read_text(stream))
+        assert command["type"] == request
+        if request in ("poll_observations", "unsubscribe_observations"):
+            assert command["subscriptionId"] == 17
+        body = {"id": command["id"], "ok": not rejected, "error" if rejected else "result": result}
+        data = json.dumps(body).encode()
+        length = bytes([len(data)]) if len(data) < 126 else b"\x7e" + struct.pack(">H", len(data))
+        tls.sendall(b"\x81" + length + data)
+
+    exchange("get_version", {"abiVersion": 1, "protocolSchemaVersion": "2", "capabilities": ["observe_v1"]})
+    meta = {"schemaVersion": 1, "sourceId": "host", "sessionEpoch": 1, "profile": "debug",
+            "sequence": 0, "revision": 0, "uiFrame": 1, "uiRevision": 1, "worldFrame": 0, "worldRevision": 0}
+    snapshot = {"document": dict(meta, kind="snapshot", entries=[]), "catalogs": []}
+    response = {"subscriptionId": 17, "snapshot": snapshot}
+    if mode == "tls-subscribe-id":
+        response["subscriptionId"] = 2**53
+    if mode == "tls-subscribe-empty":
+        response["snapshot"] = {}
+    exchange("subscribe_observations", response)
+    if mode.startswith("tls-poll"):
+        delta = {"document": dict(meta, kind="changes", status="ok", events=[]), "catalogs": []}
+        if mode == "tls-poll-reject":
+            exchange("poll_observations", "rejected", rejected=True)
+            exchange("poll_observations", delta)
+            exchange("unsubscribe_observations", None)
+        else:
+            if mode == "tls-poll-count":
+                delta["catalogs"].append({})
+            if mode == "tls-poll-host":
+                delta["document"]["sourceId"] = "other"
+            exchange("poll_observations", None if mode == "tls-poll-null" else delta)
+    try:
+        assert not stream.read(1), "unexpected retry on a lost cursor"
+    except (ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError):
+        pass
 
 
 def peer(tls, mode, secret):
@@ -40,6 +80,10 @@ def peer(tls, mode, secret):
         ack = {"tls-ok": b'{"type":"authenticated"}',
                "tls-bad-ack": b'{"type":"authenticated","other":true}',
                "tls-duplicate": b'{"type":"authenticated","type":"authenticated"}'}.get(mode)
+        if mode.startswith(("tls-subscribe", "tls-poll")):
+            ack = b'{"type":"authenticated"}'
+            tls.sendall(bytes([129, len(ack)]) + ack)
+            return observe(tls, stream, mode)
         if ack:
             tls.sendall(bytes([129, len(ack)]) + ack)
         if mode == "tls-ok":
@@ -66,7 +110,9 @@ def run(client, directory, native_tls):
     print(listener.stdout.decode().strip())
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(directory / "localhost.pem", directory / "localhost.key")
-    for mode in ("tls-untrusted", "tls-wrong-name", "tls-bad-ack", "tls-duplicate", "tls-cancel", "tls-ok"):
+    for mode in ("tls-untrusted", "tls-wrong-name", "tls-bad-ack", "tls-duplicate", "tls-cancel", "tls-ok",
+                 "tls-subscribe-empty", "tls-subscribe-id", "tls-poll-null", "tls-poll-count", "tls-poll-host",
+                 "tls-poll-reject"):
         key = secrets.token_hex(32)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))

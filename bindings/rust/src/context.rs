@@ -167,7 +167,7 @@ impl Context {
             None => version(),
         }
     }
-    pub fn status(&self) -> Result<Json> {
+    pub(crate) fn raw_status(&self) -> Result<gua_context_status_t> {
         let mut s = gua_context_status_t {
             struct_size: size_of::<gua_context_status_t>() as _,
             ..Default::default()
@@ -180,6 +180,10 @@ impl Context {
                 &mut s
             )
         })?;
+        Ok(s)
+    }
+    pub fn status(&self) -> Result<Json> {
+        let s = self.raw_status()?;
         Ok(json!({
             "sessionEpoch":s.session_epoch,"frameSequence":s.frame_sequence,"revision":s.revision,
             "nodeCount":s.node_count,"pendingRequestCount":s.pending_request_count,

@@ -260,6 +260,12 @@ absolute RGB deltas and opaque alpha. Masked pixels are black. A
 `baseline_missing` or `dimension_mismatch` result always fails comparison
 and has no diff bytes. Invalid buffers fail the operation itself.
 
+Observe replies on this path must follow [Observe transport](observe-transport-v1.md).
+Malformed success replies, including invalid subscription IDs and mismatched
+catalog counts, are unconfirmed and close the connection. An explicit rejection
+of a poll keeps the existing cursor. Disposing a token with an unconfirmed
+unsubscribe closes its owning connection.
+
 ## Trace
 
 `gua_testing_redact_v1` takes JSON and an optional array of secret strings.
@@ -310,10 +316,21 @@ decimal strings for `sessionEpoch` and `requestId`. Use the four outcomes
 | record | Supply `stepId`, an event `type` and JSON `data`. |
 | observe | Supply `stepId`, `channel`, `reason`, `availability`, `host` and optional `content` and `continuity` (default unverified). Host identifies `sourceId` and decimal string `sessionEpoch` with optional decimal string `frame` and `revision`. Returns `observationId`. |
 | attach | Supply `stepId`, a `schema` identifier and JSON `content`. |
+| captureFailure | Record failure to capture authorized data with `stepId`, `channel` and `reason`. This keeps an otherwise passing onFailure trace. |
 | primary | Fix the caller's `outcome` once. |
 | flush | Request a bounded checkpoint. |
 | complete | Finalize using `outcome` unless primary was set. |
 | status | Inspect the manifest including outcome, sequence and quality, also after completion. |
+
+`captureFailure` accepts only the channels `attachment`, `screenshot`, `tree`,
+`diagnostics`, `gua.spatial.batch.r1` and the fixed reasons `attachment-failed`,
+`attachment-unavailable`, `attachment-invalid`, `profile-mismatch`,
+`screenshot-unavailable`, `spatial-storage-omitted`, `diagnostics-failed`,
+`tree-failed`. It adds a quality issue and attempts a `capture.failure` event
+without increasing any limit, even after detail capture stopped. If the
+event cannot fit, the writer preserves step correlation in the bounded
+quality summary as described in [Trace v1](trace-v1.md). Preserve the
+original failure when reporting this additional diagnostic.
 
 The phase, record, observe and attach commands accept optional boolean
 `sensitive`. Recent retains a bounded step window. Streaming uses a bounded

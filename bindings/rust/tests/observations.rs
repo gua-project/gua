@@ -146,6 +146,63 @@ fn spatial_binding_consumes_exactly_two_correlated_requests_and_revokes_on_reset
 
 #[cfg(feature = "testing")]
 #[test]
+fn remote_subscription_keeps_both_enum_catalogs_and_reports_reset() -> Result<()> {
+    use gua_sdk::testing::*;
+    use std::{net::TcpListener, time::Duration};
+    let rt = Runtime::new()?;
+    rt.publish("game", &[Node::button("x", "X")])?;
+    let owner = rt.observe_owner(Source::Ui("x"))?;
+    let property = owner.property("phase", true, false)?;
+    let mut catalog = Catalog::parse(r#"{"schemaVersion":1,"enums":[]}"#)?;
+    catalog.register("game.Phase", &["First", "Last"])?;
+    let phase = |name| {
+        Value::parse(
+            &json!({"type":"enum","enumType":"game.Phase","value":name}).to_string(),
+            Some(&catalog),
+        )
+    };
+    let first = phase("First")?;
+    let last = phase("Last")?;
+    property.notify(&first)?;
+    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    rt.start_bridge(port)?;
+    let wait = Wait::new(Duration::from_secs(3));
+    let mut sub = Client::loopback(port)?.subscribe(&wait)?;
+    assert_eq!(
+        sub.initial["document"]["entries"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        sub.initial["document"]["entries"][0]["value"],
+        first.json()?
+    );
+    assert_eq!(
+        sub.initial["catalogs"],
+        json!([{"value": first.catalog()?}])
+    );
+    property.notify(&last)?;
+    let delta = sub.poll(&wait)?;
+    assert_eq!(delta["document"]["status"], "ok");
+    let events = delta["document"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "changed");
+    assert_eq!(events[0]["before"], first.json()?);
+    assert_eq!(events[0]["after"], last.json()?);
+    assert_eq!(
+        delta["catalogs"],
+        json!([{"before":first.catalog()?, "after":last.catalog()?}])
+    );
+    assert_eq!(sub.poll(&wait)?["document"]["events"], json!([]));
+    rt.reset(Reset::default())?;
+    let stale = sub.poll(&wait)?;
+    assert_eq!(stale["document"]["status"], "stale_session");
+    assert_eq!(stale["document"]["events"], json!([]));
+    sub.close(&wait)?;
+    Ok(())
+}
+
+#[cfg(feature = "testing")]
+#[test]
 fn spatial_loopback_batch_and_cancel_use_one_connection() -> Result<()> {
     use gua_sdk::testing::*;
     use std::{
