@@ -54,7 +54,16 @@ def peer(tls, mode, secret):
                 pass
 
 
-def run(client, directory):
+def run(client, directory, native_tls):
+    key = secrets.token_hex(32)
+    listener = subprocess.run([client, "--tls-listener", directory, native_tls],
+                              env=dict(os.environ, GUA_SAMPLE_NETWORK_KEY=key),
+                              capture_output=True, timeout=15)
+    if key.encode() in listener.stdout + listener.stderr:
+        raise AssertionError("listener exposed a key")
+    if listener.returncode:
+        raise RuntimeError(f"native TLS: {listener.stderr!r}")
+    print(listener.stdout.decode().strip())
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(directory / "localhost.pem", directory / "localhost.key")
     for mode in ("tls-untrusted", "tls-wrong-name", "tls-bad-ack", "tls-duplicate", "tls-cancel", "tls-ok"):
@@ -90,4 +99,4 @@ def run(client, directory):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], Path(sys.argv[2]))
+    run(sys.argv[1], Path(sys.argv[2]), sys.argv[3])

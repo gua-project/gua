@@ -8,6 +8,51 @@ mod execution_probe;
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args[1] == "--tls-listener" {
+        use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port();
+        let root = Path::new(&args[2]);
+        let cert = root.join("localhost.pem");
+        let private = root.join("localhost.key");
+        let key = std::env::var("GUA_SAMPLE_NETWORK_KEY").unwrap();
+        let game = gua_sdk::Runtime::new()?;
+        game.publish("secure", &[])?;
+        let start = game.start_network(
+            Ipv4Addr::LOCALHOST,
+            port,
+            &key,
+            Some((cert.to_str().unwrap(), private.to_str().unwrap())),
+        );
+        if args[3] == "disabled" {
+            assert!(start.is_err(), "listener did not reject unavailable TLS");
+            assert!(!game.bridge_running());
+            println!("Disabled native TLS refused to start the listener");
+            return Ok(());
+        }
+        assert_eq!(args[3], "enabled");
+        start?;
+        let ca = fs::read(root.join("ca.pem"))?;
+        let wait = Wait::new(Duration::from_secs(5));
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let connect = |name| {
+            Client::network(
+                address,
+                &key,
+                NetworkSecurity::Tls {
+                    server_name: name,
+                    ca_pem: Some(&ca),
+                },
+                &wait,
+            )
+        };
+        assert!(matches!(connect("127.0.0.1"),Err(e) if e.code==status::DISCONNECTED));
+        let verified = connect("localhost")?;
+        assert_eq!(verified.tree(&wait)?["screen"], "secure");
+        println!("Authenticated Rust client read the Rust Runtime over native TLS");
+        return Ok(());
+    }
     if args[1] == "--godot" {
         let wait = Wait::new(Duration::from_secs(15));
         let client =

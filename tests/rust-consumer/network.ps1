@@ -1,4 +1,5 @@
-param([string]$Python, [string]$Client, [string]$Work)
+param([string]$Python, [string]$Client, [string]$Work,
+    [ValidateSet('disabled','enabled')][string]$NativeTls = 'disabled')
 $ErrorActionPreference = 'Stop'
 # Ephemeral local test certificates. No system trust store or external service.
 $authority = [Security.Cryptography.RSA]::Create(2048)
@@ -18,7 +19,7 @@ try {
     $root.ExportCertificatePem() | Set-Content -Encoding ascii -LiteralPath (Join-Path $Work 'ca.pem')
     $cert.ExportCertificatePem() | Set-Content -Encoding ascii -LiteralPath (Join-Path $Work 'localhost.pem')
     $private.ExportPkcs8PrivateKeyPem() | Set-Content -Encoding ascii -LiteralPath (Join-Path $Work 'localhost.key')
-    & $Python -B (Join-Path $PSScriptRoot 'network.py') $Client $Work
+    & $Python -B (Join-Path $PSScriptRoot 'network.py') $Client $Work $NativeTls
     if ($LASTEXITCODE) { throw "Rust TLS probe failed ($LASTEXITCODE)" }
 } finally {
     $cert.Dispose()
