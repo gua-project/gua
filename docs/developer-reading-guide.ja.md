@@ -72,7 +72,7 @@ baseline欠落・明示承認・maskを扱います。
 
 以下はエンジンを起動せずに、ネイティブ実装、.NET API、実 WebSocket などを調べる手順です。
 Windows x64 の Developer PowerShell を開き、リポジトリのルートで実行します。
-Visual Studio の C++ 開発環境、Ninja、CMake 3.20 以上、.NET SDK 10.0.x、Bun 1.3.14、依存を取得できるネットワークが必要です。
+Visual Studio の C++ 開発環境、Ninja、CMake 3.20 以上、.NET SDK 10.0.x、Bun 1.4.5、依存を取得できるネットワークが必要です。
 Visual Studio プリセットを使う場合の条件は [ネイティブツールチェーン](native-toolchains.md) にあります。
 
 [CI設定](../.github/workflows/syntax-check.yml)にも、test project・native build・packageの準備例があります。

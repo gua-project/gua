@@ -154,7 +154,7 @@ owner専用の失敗結果 `Cancelled`（`-8`）を残します。poll/owner cle
 ### 前提環境と準備
 
 以下はWindows x64のMSVC開発環境用です。Visual StudioのC++ toolchain、
-CMake 3.20以上、Ninja、.NET SDK 10.0.x、Bun（CIのportable-nativeは1.3.14）、
+CMake 3.20以上、Ninja、.NET SDK 10.0.x、Bun（CIのportable-nativeは1.4.5）、
 依存取得用のネットワークが必要です。MSVCとNinjaを使えるDeveloper PowerShellで、
 checkoutしたリポジトリのrootから実行してください。Godot/Unityの起動は不要です。
 
