@@ -48,6 +48,32 @@ static std::string public_report(bool include_private)
     return lint_json(ctx.native_handle(), GUA_OBSERVATION_PROFILE_PLAYER);
 }
 
+static void focused_request_is_bound_to_the_authorized_input()
+{
+    Context ctx;
+    auto* core = ctx.native_handle();
+    const auto publish = [&](bool first, uint64_t generation) {
+        ctx.begin_frame("inputs");
+        ctx.node_v2("a", "textbox", "A", {}, {.focused = first, .lifetime = generation});
+        ctx.node_v2("b", "textbox", "B", {}, {.focused = !first, .lifetime = 3});
+        ctx.end_frame();
+    };
+    const gua_action_request_descriptor_t key{sizeof(key), GUA_ACTION_PRESS_KEY, nullptr, nullptr, 0, 0, 0, "A"};
+    for (bool move_focus : {true, false}) {
+        publish(true, 1);
+        uint64_t id = 0;
+        assert(gua_enqueue_action_for_profile(core, &key, GUA_OBSERVATION_PROFILE_PLAYER, &id) == GUA_ACTION_ACCEPTED && id);
+        publish(!move_focus, move_focus ? 1 : 2);
+        gua_action_request_t request{sizeof(request)};
+        assert(!gua_consume_next_action_request_v1(core, GUA_OBSERVATION_PROFILE_PLAYER, &request));
+        gua_event_v2_t result{sizeof(result)};
+        assert(gua_poll_event_v2_for_request_and_profile(core, id, GUA_OBSERVATION_PROFILE_PLAYER, &result));
+        assert(result.request_id == id && result.action == GUA_ACTION_PRESS_KEY && !result.node_id[0]);
+        assert(result.status == GUA_ACTION_STATUS_FAILED && result.error_code == GUA_ACTION_ERROR_NODE_NOT_FOUND);
+        assert(!gua_poll_event_v2_for_request_and_profile(core, id, GUA_OBSERVATION_PROFILE_PLAYER, &result));
+    }
+}
+
 int main()
 {
 #ifdef _MSC_VER
@@ -55,6 +81,7 @@ int main()
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     Context ctx;
+    focused_request_is_bound_to_the_authorized_input();
     assert(public_report(false) == public_report(true));
     auto* core = ctx.native_handle();
     frame(ctx, 2, false);

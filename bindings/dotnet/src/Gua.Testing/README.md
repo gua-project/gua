@@ -99,6 +99,10 @@ dialog.WaitForCount(0);
 各操作は要求 ID に対応する完了を待ちます。旧ホストでの拡張取得と操作は未対応です。
 `GetUiTreeJson()` は従来どおり v2 を返します。拡張状態を直接読む場合は
 `GetUiTreeV3Json()` を使います。
+`WaitUntilSelected` と `WaitForStateAsync` は対応するホストから v3 の状態を読み、
+旧ホストでは v2 を使います。展開状態を ID で待つ場合は
+`await GuaAssertions.WaitForStateAsync(context, folderId, node => node.Expanded == true)`
+と書けます。
 
 ## Virtual clock
 

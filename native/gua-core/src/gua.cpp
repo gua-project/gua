@@ -161,6 +161,9 @@ struct ActionRequest {
     unsigned long long guard_revision = 0;
     uint64_t lifetime = 0;
     int invalidated = 0;
+    // Player authorizes an implicit key against one focused binding. Keep the
+    // wire node_id empty for correlation, including failed completions.
+    std::string focused_id;
 };
 
 struct LogEntry {
@@ -734,7 +737,8 @@ std::vector<Node> project_nodes(const std::vector<Node>& nodes, int profile)
 }
 
 int action_authorization_error(
-    const std::vector<Node>& nodes, std::string_view node_id, int action, int observation_profile)
+    const std::vector<Node>& nodes, std::string_view node_id, int action, int observation_profile,
+    std::string* focused_id = nullptr)
 {
     const auto authorized = project_nodes(nodes, observation_profile);
     const Node* target = nullptr;
@@ -750,6 +754,7 @@ int action_authorization_error(
             target = &node;
         }
         if (target == nullptr) return GUA_ACTION_ERROR_NODE_NOT_FOUND;
+        if (focused_id != nullptr) *focused_id = target->id;
     } else {
         return GUA_ACTION_ACCEPTED;
     }
@@ -2164,11 +2169,14 @@ extern "C" int gua_end_frame_checked_v1(gua_context_t* ctx)
     // A removal or loss of access is terminal even if the owner reappears
     // before the pump gets to the request. Completion stays on the normal queue.
     for (auto& request : ctx->action_requests) {
-        if (!request.lifetime || request.invalidated) continue;
+        const bool implicit_key = !request.focused_id.empty();
+        if ((!request.lifetime && !implicit_key) || request.invalidated) continue;
         const auto& view = request.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER ? player_nodes : ctx->nodes;
-        const auto found = std::find_if(view.begin(), view.end(), [&](const Node& n) { return n.id == request.node_id; });
+        const auto& target_id = implicit_key ? request.focused_id : request.node_id;
+        const auto found = std::find_if(view.begin(), view.end(), [&](const Node& n) { return n.id == target_id; });
         if (found == view.end() || found->lifetime != request.lifetime || found->role != request.role ||
-            !same_ui_binding(ctx->staging_nodes, ctx->nodes, *found))
+            (implicit_key && (!(found->known_mask & GUA_NODE_KNOWN_FOCUSED) || !found->focused)) ||
+            (request.lifetime && !same_ui_binding(ctx->staging_nodes, ctx->nodes, *found)))
             request.invalidated = GUA_ACTION_ERROR_NODE_NOT_FOUND;
         else if (!found->visible) request.invalidated = GUA_ACTION_ERROR_HIDDEN;
         else if (!found->enabled) request.invalidated = GUA_ACTION_ERROR_DISABLED;
@@ -3283,7 +3291,8 @@ static int enqueue_action(gua_context_t* ctx, const gua_action_request_descripto
         if (node->role == "treeitem") value = node_id;
         else if (node->role != "listitem" && node->role != "tab") return GUA_ACTION_ERROR_INVALID_VALUE;
     }
-    const int authorization = action_authorization_error(ctx->nodes, node_id, descriptor->action, observation_profile);
+    std::string focused_id;
+    const int authorization = action_authorization_error(ctx->nodes, node_id, descriptor->action, observation_profile, &focused_id);
     if (authorization != GUA_ACTION_ACCEPTED) return authorization;
 
     if ((descriptor->action == GUA_ACTION_EXPAND || descriptor->action == GUA_ACTION_COLLAPSE) &&
@@ -3293,9 +3302,10 @@ static int enqueue_action(gua_context_t* ctx, const gua_action_request_descripto
     uint64_t lifetime = 0;
     AgentPolicy request_policy;
     std::string request_role;
-    if (!node_id.empty()) {
+    const auto& target_id = node_id.empty() ? focused_id : node_id;
+    if (!target_id.empty()) {
         const auto source = std::find_if(ctx->nodes.begin(), ctx->nodes.end(),
-            [&](const Node& node) { return node.id == node_id; });
+            [&](const Node& node) { return node.id == target_id; });
         if (source != ctx->nodes.end()) {
             if (source->role == "treeitem" && descriptor->action == GUA_ACTION_SELECT &&
                 !value.empty() && value != node_id) return GUA_ACTION_ERROR_INVALID_VALUE;
@@ -3308,7 +3318,7 @@ static int enqueue_action(gua_context_t* ctx, const gua_action_request_descripto
     ctx->action_requests.push_back(ActionRequest {
         request_id, descriptor->action, node_id, value, descriptor->delta_x, descriptor->delta_y,
         descriptor->bool_value, key, descriptor->modifiers, descriptor->sensitive != 0, descriptor->scroll_unit,
-        observation_profile, request_policy, request_role, ctx->session_epoch, owner_id, revision, lifetime
+        observation_profile, request_policy, request_role, ctx->session_epoch, owner_id, revision, lifetime, 0, std::move(focused_id)
     });
     if (owner_id != 0) ctx->owned_action_requests.emplace(request_id, owner_id);
     trace_phase(*ctx, "ui", 0, request_id, ctx->session_epoch, "enqueue",

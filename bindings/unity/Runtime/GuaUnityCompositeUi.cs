@@ -359,6 +359,11 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
             return GuaActionError.NodeNotFound;
         if (request.ObservationProfile == GuaObservationProfile.Player)
         {
+            // The core checked the published focus and its role preset. Do
+            // not redirect an implicit key after a preceding handler moves it.
+            if (request.Action == GuaActionType.PressKey && string.IsNullOrEmpty(request.NodeId) &&
+                (original.Node.Focused != true || node.Focused != true))
+                return GuaActionError.Unsupported;
             var parent = target;
             while (true)
             {

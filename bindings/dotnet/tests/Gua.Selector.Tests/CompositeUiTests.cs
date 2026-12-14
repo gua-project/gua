@@ -64,6 +64,18 @@ public sealed class CompositeUiTests
     }
 
     [Test]
+    public void SelectionWaitKeepsTreeItemIdentity()
+    {
+        using var context = new GuaContext();
+        context.BeginFrame("saves");
+        Publish(context.RegisterNode);
+        Assert.That(context.TryEndFrame(), Is.True);
+        var result = GuaAssertions.GetByRole(context, "treeitem", "Folder")
+            .WaitUntilSelected(false, TimeSpan.Zero).ToBeSelected(false).Snapshot;
+        Assert.That((result.Id, result.Role, result.Expanded), Is.EqualTo((Folder, "treeitem", false)));
+    }
+
+    [Test]
     public void ManagedDescriptorProjectsStateAndInvalidatesReplacedBinding()
     {
         using var context = new GuaContext();
@@ -144,6 +156,7 @@ public sealed class CompositeUiTests
         using var client = Connect(host);
         Assert.That(client.GetVersion().Capabilities, Does.Not.Contain("semantic_ui_tree_v3"));
         Assert.Throws<NotSupportedException>(() => client.GetUiTreeV3Json());
+        Assert.That(GuaAssertions.WaitForVisible(client, "ok", TimeSpan.Zero).Snapshot.SchemaVersion, Is.EqualTo(2));
         var failure = Assert.Throws<GuaActionException>(() => GuaAssertions.Query(client).ById("ok").Expand())!;
         Assert.That((failure.Kind, failure.Error, failure.RequestId), Is.EqualTo((GuaActionFailureKind.Rejected, GuaActionError.Unsupported, 0UL)));
         Assert.That(host.TryConsumeNextAction(out _), Is.False);
@@ -171,6 +184,10 @@ public sealed class CompositeUiTests
             "semantic_ui_tree_v3", "ui_tree_items_v1", "ui_popup_menu_v1", "ui_dialog_v1" }));
         using var old = JsonDocument.Parse(client.GetUiTreeJson());
         Assert.That(old.RootElement.GetProperty("schemaVersion").GetInt32(), Is.EqualTo(2));
+        var folder = await GuaAssertions.WaitForStateAsync(client, Folder, node => node.Expanded == false, timeout: TimeSpan.Zero);
+        Assert.That(folder.Snapshot.Role, Is.EqualTo("treeitem"));
+        var dialog = await GuaAssertions.WaitForStateAsync(client, "dialog", node => node.Modal == true, timeout: TimeSpan.Zero);
+        Assert.That(dialog.Snapshot.Modal, Is.True);
         var query = GuaAssertions.Query(client);
         Assert.That(client.EnqueueAction(new(GuaActionType.Expand, Folder, "toggle"), out var invalid),
             Is.EqualTo(GuaActionError.InvalidValue));

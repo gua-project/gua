@@ -62,6 +62,23 @@ public static partial class GuaUnityFixture
                 if (toolkit) RebuildTree();
                 else LayoutRows();
             });
+            if (toolkit)
+            {
+                var input = new TextField("Filter") { name = "Filter", delegatesFocus = false, focusable = true };
+                Position(input, 420, 10, 205, 24);
+                ((VisualElement)root).Add(input);
+                var keys = (Label)Make("Keys", root, "button keys=0", 420, 44, 200);
+                ((VButton)trigger).RegisterCallback<KeyDownEvent>(_ => keys.text = "button keys=1");
+                Make("Queue", root, "Queue keys", 420, 75, 105, () =>
+                {
+                    // Keep the original input focused while the client queues
+                    // two commands for the same frame.
+                    input.Focus();
+                    var adapter = Resources.FindObjectsOfTypeAll<GuaUnityRuntime>().Single(instance => instance.isActiveAndEnabled);
+                    adapter.enabled = false;
+                    adapter.StartCoroutine(Resume(adapter));
+                });
+            }
             BuildMenu();
             BuildDialogs();
             try { Register(trigger is UButton b ? b.transform : trigger, "standard", describeMenu).Dispose(); }
@@ -278,6 +295,12 @@ public static partial class GuaUnityFixture
 
         // Leave the bridge live while a request targeting the previous
         // publication queues. Reattach the same controls under a new owner.
+        private static IEnumerator Resume(GuaUnityRuntime adapter)
+        {
+            yield return new WaitForSecondsRealtime(1);
+            adapter.enabled = true;
+        }
+
         private void Rebind(bool confirmation)
         {
             var adapter = Resources.FindObjectsOfTypeAll<GuaUnityRuntime>().Single(instance => instance.isActiveAndEnabled);

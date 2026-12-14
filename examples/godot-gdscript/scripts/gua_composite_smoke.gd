@@ -192,6 +192,7 @@ func run(scene: SceneTree) -> String:
 	_verify_sensitive_input()
 	await _verify_reparent(scene)
 	await _verify_generated_ids(scene)
+	_verify_focus_binding()
 	var button: Button = sample.confirm.get_ok_button()
 	var original_connections := button.pressed.get_connections().size()
 	ui.dispose()
@@ -363,3 +364,32 @@ func _verify_generated_ids(scene: SceneTree) -> void:
 	panel.free()
 	menu.free()
 	ui.update("saves")
+
+
+func _verify_focus_binding() -> void:
+	var input := LineEdit.new()
+	input.set_meta(&"gua_id", "input")
+	sample.add_child(input)
+	var button := Button.new()
+	button.set_meta(&"gua_id", "other")
+	sample.add_child(button)
+	var delivered := []
+	button.gui_input.connect(func(event):
+		if event is InputEventKey:
+			delivered.append(event)
+	)
+	input.grab_focus()
+	ui.update("saves")
+	var allowed: Dictionary = ui.enqueue_player_action({"action": "press_key", "key": "A"})
+	check(allowed.error_code == 0 and allowed.request_id > 0, "implicit key on original input")
+	complete(allowed.request_id, "", "press_key")
+	var focus: Dictionary = ui.enqueue_player_action({"action": "focus", "node_id": "other"})
+	var key: Dictionary = ui.enqueue_player_action({"action": "press_key", "key": "A"})
+	check(focus.error_code == 0 and focus.request_id > 0 and key.error_code == 0 and key.request_id > focus.request_id,
+		"queue focus and implicit key: %s %s" % [focus, key])
+	complete(focus.request_id, "other", "focus")
+	check(button.has_focus(), "first request did not transfer focus")
+	complete(key.request_id, "", "press_key", -5)
+	check(delivered.is_empty(), "implicit Player key reached a different control")
+	input.queue_free()
+	button.queue_free()

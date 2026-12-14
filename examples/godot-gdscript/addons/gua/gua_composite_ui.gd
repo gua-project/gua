@@ -592,6 +592,8 @@ func apply(ui: RefCounted, id: String, target: Dictionary, request: Dictionary) 
 			return -2
 		if descriptor.agent_allowed_actions_set and not descriptor.agent_allowed_actions.has(request.action):
 			return -5
+		if request.action == "press_key" and str(request.node_id).is_empty() and not descriptor.get("focused", false):
+			return -5
 	if not descriptor.visible:
 		return -3
 	if not descriptor.enabled:

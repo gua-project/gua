@@ -105,6 +105,56 @@ public static partial class GuaAssertions
         throw new GuaAssertionException(message + suffix);
     }
 
+    private static GuaNodeSnapshot ReadNodeSnapshot(JsonElement node, JsonElement root)
+    {
+        var bounds = node.GetProperty("bounds");
+        float? Bound(string name) => bounds.TryGetProperty(name, out var value) ? value.GetSingle() : null;
+        var boundsX = Bound("x");
+        var boundsY = Bound("y");
+        var boundsWidth = Bound("w");
+        var boundsHeight = Bound("h");
+        var knownBounds = (boundsX.HasValue ? GuaBoundsKnownState.X : GuaBoundsKnownState.None) |
+            (boundsY.HasValue ? GuaBoundsKnownState.Y : GuaBoundsKnownState.None) |
+            (boundsWidth.HasValue ? GuaBoundsKnownState.Width : GuaBoundsKnownState.None) |
+            (boundsHeight.HasValue ? GuaBoundsKnownState.Height : GuaBoundsKnownState.None);
+        var actions = node.TryGetProperty("actions", out var actionValues) && actionValues.ValueKind == JsonValueKind.Array
+            ? actionValues.EnumerateArray().Select(action => action.GetString() ?? string.Empty).ToArray()
+            : [];
+        var hasState = node.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.Object;
+        bool? StateBoolean(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetBoolean() : null;
+        long? StateInt64(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetInt64() : null;
+        double? StateDouble(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetDouble() : null;
+        string? NodeString(string name) => node.TryGetProperty(name, out var value) ? value.GetString() : null;
+        string? NodeValue() => node.TryGetProperty("value", out var value) ? value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => value.GetRawText(),
+            JsonValueKind.Null => null,
+            _ => throw new JsonException("Gua node property 'value' must be a scalar value."),
+        } : null;
+        return new GuaNodeSnapshot(
+            node.GetProperty("id").GetString() ?? string.Empty,
+            node.GetProperty("role").GetString() ?? string.Empty,
+            NodeString("label") ?? string.Empty,
+            new GuaBounds(boundsX ?? 0, boundsY ?? 0, boundsWidth ?? 0, boundsHeight ?? 0),
+            node.GetProperty("visible").GetBoolean(), node.GetProperty("enabled").GetBoolean(), actions,
+            NodeString("parentId"), NodeString("text"), NodeValue(), StateBoolean("focused"), StateBoolean("hovered"),
+            StateBoolean("pressed"), StateBoolean("checked"), StateBoolean("selected"),
+            root.TryGetProperty("schemaVersion", out var schemaVersion) ? schemaVersion.GetInt32() : null,
+            RootUInt64(root, "sessionEpoch"), RootUInt64(root, "frameSequence"), RootUInt64(root, "revision"),
+            StateInt64("caretPosition"), StateInt64("selectionStart"), StateInt64("selectionEnd"),
+            StateDouble("scrollX"), StateDouble("scrollY"), StateDouble("scrollMaxX"), StateDouble("scrollMaxY"),
+            StateDouble("rangeValue"), StateDouble("rangeMin"), StateDouble("rangeMax"), StateInt64("selectedIndex"),
+            knownBounds, node.TryGetProperty("label", out _))
+        {
+            Expanded = StateBoolean("expanded"),
+            Modal = StateBoolean("modal"),
+            HasValue = node.TryGetProperty("value", out _),
+        };
+    }
+
+    private static ulong? RootUInt64(JsonElement root, string name) => root.TryGetProperty(name, out var value) ? value.GetUInt64() : null;
+
     internal static GuaNodeSnapshot? TryGetSnapshot(IGuaContext context, string id, string? uiTreeJson = null)
     {
         using var document = JsonDocument.Parse(uiTreeJson ?? context.GetUiTreeJson());
@@ -121,78 +171,7 @@ public static partial class GuaAssertions
                 continue;
             }
 
-            var bounds = node.GetProperty("bounds");
-            float? OptionalBound(string name) => bounds.TryGetProperty(name, out var coordinate) ? coordinate.GetSingle() : null;
-            var boundsX = OptionalBound("x");
-            var boundsY = OptionalBound("y");
-            var boundsWidth = OptionalBound("w");
-            var boundsHeight = OptionalBound("h");
-            var knownBounds = (boundsX.HasValue ? GuaBoundsKnownState.X : GuaBoundsKnownState.None) |
-                (boundsY.HasValue ? GuaBoundsKnownState.Y : GuaBoundsKnownState.None) |
-                (boundsWidth.HasValue ? GuaBoundsKnownState.Width : GuaBoundsKnownState.None) |
-                (boundsHeight.HasValue ? GuaBoundsKnownState.Height : GuaBoundsKnownState.None);
-            var actions = new List<string>();
-            if (node.TryGetProperty("actions", out var actionValues) && actionValues.ValueKind == JsonValueKind.Array)
-            {
-                actions.AddRange(actionValues.EnumerateArray().Select(action => action.GetString() ?? string.Empty));
-            }
-
-            JsonElement state = default;
-            var hasState = node.TryGetProperty("state", out state) && state.ValueKind == JsonValueKind.Object;
-            bool? OptionalBoolean(string name) => hasState && state.TryGetProperty(name, out var value)
-                ? value.GetBoolean()
-                : null;
-            long? OptionalStateInt64(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetInt64() : null;
-            double? OptionalStateDouble(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetDouble() : null;
-            string? OptionalString(string name) => node.TryGetProperty(name, out var value)
-                ? value.GetString()
-                : null;
-            string? OptionalScalar(string name) => node.TryGetProperty(name, out var value)
-                ? value.ValueKind switch
-                {
-                    JsonValueKind.String => value.GetString(),
-                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => value.GetRawText(),
-                    JsonValueKind.Null => null,
-                    _ => throw new JsonException($"Gua node property '{name}' must be a scalar value."),
-                }
-                : null;
-            ulong? OptionalRootUInt64(string name) => document.RootElement.TryGetProperty(name, out var value)
-                ? value.GetUInt64()
-                : null;
-
-            return new GuaNodeSnapshot(
-                Id: id,
-                Role: node.GetProperty("role").GetString() ?? string.Empty,
-                Label: OptionalString("label") ?? string.Empty,
-                Bounds: new GuaBounds(
-                    boundsX ?? 0,
-                    boundsY ?? 0,
-                    boundsWidth ?? 0,
-                    boundsHeight ?? 0),
-                Visible: node.GetProperty("visible").GetBoolean(),
-                Enabled: node.GetProperty("enabled").GetBoolean(),
-                Actions: actions,
-                ParentId: OptionalString("parentId"),
-                Text: OptionalString("text"),
-                Value: OptionalScalar("value"),
-                Focused: OptionalBoolean("focused"),
-                Hovered: OptionalBoolean("hovered"),
-                Pressed: OptionalBoolean("pressed"),
-                Checked: OptionalBoolean("checked"),
-                Selected: OptionalBoolean("selected"),
-                SchemaVersion: document.RootElement.TryGetProperty("schemaVersion", out var schemaVersion) ? schemaVersion.GetInt32() : null,
-                SessionEpoch: OptionalRootUInt64("sessionEpoch"),
-                FrameSequence: OptionalRootUInt64("frameSequence"),
-                Revision: OptionalRootUInt64("revision"),
-                CaretPosition: OptionalStateInt64("caretPosition"), SelectionStart: OptionalStateInt64("selectionStart"), SelectionEnd: OptionalStateInt64("selectionEnd"),
-                ScrollX: OptionalStateDouble("scrollX"), ScrollY: OptionalStateDouble("scrollY"), ScrollMaxX: OptionalStateDouble("scrollMaxX"), ScrollMaxY: OptionalStateDouble("scrollMaxY"),
-                RangeValue: OptionalStateDouble("rangeValue"), RangeMin: OptionalStateDouble("rangeMin"), RangeMax: OptionalStateDouble("rangeMax"), SelectedIndex: OptionalStateInt64("selectedIndex"),
-                KnownBounds: knownBounds, HasLabel: node.TryGetProperty("label", out _))
-            {
-                Expanded = OptionalBoolean("expanded"),
-                Modal = OptionalBoolean("modal"),
-                HasValue = node.TryGetProperty("value", out _),
-            };
+            return ReadNodeSnapshot(node, document.RootElement);
         }
 
         return null;
@@ -278,7 +257,7 @@ public static partial class GuaAssertions
         }
         while (stopwatch.Elapsed < limit);
 
-        var last = ReadWaitSnapshot(context);
+        var last = ReadWaitSnapshot(context.GetUiTreeJson());
         Fail(context, $"Timed out after {FormatTimeout(timeout)} (elapsed {stopwatch.Elapsed:g}) waiting for Gua node by {description}. Last frameSequence={Format(last.FrameSequence)}, revision={Format(last.Revision)}. {lastException?.Message}", initialUiTreeJson);
         throw new InvalidOperationException("Gua assertion failure handler returned unexpectedly.");
     }

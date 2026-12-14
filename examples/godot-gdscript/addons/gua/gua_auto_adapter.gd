@@ -85,6 +85,7 @@ const REQUIRED_CONTEXT_METHODS := [
 
 var composite := Ui.new()
 var bindings: Dictionary = {}
+var _published_focus_id := ""
 var _frame_valid := true
 var context: Object
 var root: Control
@@ -277,6 +278,7 @@ func update(screen: String) -> void:
 	composite.begin(root)
 	context.begin_frame(screen)
 	_frame_valid = true
+	_published_focus_id = ""
 	bindings.clear()
 	buttons_by_id.clear()
 	tabs_by_id.clear()
@@ -905,6 +907,8 @@ func _bind_node(descriptor: Dictionary, target: Dictionary) -> void:
 		push_error("Gua rejected UI binding: %s" % id)
 		return
 	bindings[id] = target
+	if descriptor.get("focused", false):
+		_published_focus_id = id
 
 
 func _collect_child(child: Node, parent_id: String) -> void:
@@ -1064,10 +1068,20 @@ func _dispatch_action_requests() -> void:
 func _dispatch_bound_action(id: String, action: String, request: Dictionary) -> int:
 	var target: Dictionary = bindings.get(id, {})
 	if id.is_empty() and action == "press_key":
-		var focused := root.get_viewport().gui_get_focus_owner()
-		if focused == null or not controls_by_id.values().has(focused):
-			return -2
-		target = {"host": focused}
+		if int(request.observation_profile) == 1:
+			# The core authorized the published focus. A preceding callback
+			# must not redirect an implicit Player key to another control.
+			id = _published_focus_id
+			target = bindings.get(id, {})
+			if not is_instance_valid(target.get("host")):
+				return -2
+			if target.get("kind") != "provider" and not _control_focused(target.host):
+				return -5
+		else:
+			var focused := root.get_viewport().gui_get_focus_owner()
+			if focused == null or not controls_by_id.values().has(focused):
+				return -2
+			target = {"host": focused}
 	if not is_instance_valid(target.get("host")):
 		return -2
 	var host: Node = target.host
