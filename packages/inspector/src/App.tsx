@@ -25,6 +25,7 @@ import {
   getSelectedNode,
   hasCompleteBounds,
   readSnapshot,
+  readCurrentUiTree,
   selectNode,
   updateInspectorState,
   worldObjectDepths,
@@ -188,9 +189,9 @@ export function GuaInspectorApp({ client }: GuaInspectorAppProps) {
   const selectedNode = getSelectedNode(state);
 
   const performAction = async (action: SemanticActionInput) => {
-    const before = await inspectorClient.getUiTree();
+    const before = await readCurrentUiTree(inspectorClient);
     const outcome = await inspectorClient.performAction(action);
-    const after = await inspectorClient.getUiTree();
+    const after = await readCurrentUiTree(inspectorClient);
     recorder.current.record(action, outcome, before.revision, outcome.completion?.revision ?? after.revision);
     await refresh();
     return outcome;
@@ -237,7 +238,7 @@ export function GuaInspectorApp({ client }: GuaInspectorAppProps) {
       }
       await replayRecording(
         lastRecording,
-        () => inspectorClient.getUiTree(),
+        () => readCurrentUiTree(inspectorClient),
         (action) => inspectorClient.performAction(action),
         parsedSecrets as Record<string, string>,
         (command) => inspectorClient.performGameInput(command),
@@ -564,7 +565,18 @@ function NodeDetailPanel({ node, onClick, onFocus, onAction }: NodeDetailPanelPr
         </button>
       </div>
       <div className="gua-action-editor">
-        {node.actions.includes("set_value") || node.actions.includes("select") ? (
+        {node.role === "treeitem" ? (
+          <div className="gua-command-row">
+            {node.actions.includes("select") ? (
+              <button type="button" disabled={!node.visible || !node.enabled}
+                onClick={() => onAction({ action: "select", nodeId: node.id, value: node.id })}>Select</button>
+            ) : null}
+            {(["expand", "collapse"] as const).filter(action => node.actions.includes(action)).map(action => (
+              <button type="button" key={action} disabled={!node.visible || !node.enabled}
+                onClick={() => onAction({ action, nodeId: node.id })}>{action === "expand" ? "Expand" : "Collapse"}</button>
+            ))}
+          </div>
+        ) : node.actions.includes("set_value") || node.actions.includes("select") ? (
           <>
             <input aria-label="Action value" value={value} onChange={(event) => setValue(event.currentTarget.value)} placeholder="value" />
             {node.actions.includes("set_value") ? (
@@ -816,6 +828,9 @@ function NodeFlags({ node }: { node: GuaNode }) {
       {!node.visible ? <span>hidden</span> : null}
       {!node.enabled ? <span>disabled</span> : null}
       {node.state?.focused === true ? <span>focused</span> : null}
+      {node.state?.selected === true ? <span>selected</span> : null}
+      {node.state?.expanded !== undefined ? <span>{node.state.expanded ? "expanded" : "collapsed"}</span> : null}
+      {node.state?.modal === true ? <span>modal</span> : null}
     </span>
   );
 }

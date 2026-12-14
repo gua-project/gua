@@ -153,6 +153,25 @@ impl Context {
             )
         })
     }
+    pub fn tree_v3(&self) -> Result<Json> {
+        read(|p, n| unsafe {
+            host_call!(
+                self,
+                gua_copy_ui_tree_v3_json,
+                gua_runtime_copy_ui_tree_v3_json,
+                p,
+                n
+            )
+        })
+    }
+    pub fn player_tree_v3(&self) -> Result<Json> {
+        read(|p, n| unsafe {
+            match self.runtime() {
+                Some(r) => gua_runtime_copy_player_ui_tree_v3_json(r, p, n),
+                None => gua_copy_ui_tree_v3_json_for_profile(self.raw(), 1, p, n),
+            }
+        })
+    }
     pub fn player_tree(&self) -> Result<Json> {
         read(|p, n| unsafe {
             match self.runtime() {
@@ -362,7 +381,28 @@ impl ScreenshotRequest<'_> {
     }
 }
 
+/// Groups that a runtime adapter can publish and dispatch. Each group also
+/// enables the explicit v3 snapshot. Local contexts can always read v3.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum UiFeature {
+    TreeV3 = GUA_UI_FEATURE_TREE_V3 as u32,
+    TreeItems = GUA_UI_FEATURE_TREE_ITEMS as u32,
+    PopupMenu = GUA_UI_FEATURE_POPUP_MENU as u32,
+    Dialog = GUA_UI_FEATURE_DIALOG as u32,
+}
+
 impl Runtime {
+    /// Advertise only the controls implemented by this host.
+    pub fn enable_ui_features(&self, features: &[UiFeature]) -> Result<()> {
+        let mask = features
+            .iter()
+            .fold(0, |mask, feature| mask | *feature as u32);
+        ok("enable UI features", unsafe {
+            gua_runtime_enable_composite_ui_v1(self.rt(), mask)
+        })
+    }
+
     pub fn new() -> Result<Self> {
         check_build()?;
         let rt = NonNull::new(unsafe { gua_runtime_create() })

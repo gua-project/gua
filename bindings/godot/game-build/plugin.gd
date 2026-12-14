@@ -101,7 +101,7 @@ func _prepare(target: String = "") -> bool:
 	guard = guard.replace("/*SOURCE*/", JSON.stringify(build.sourceCommit)).replace("/*BUILD*/", JSON.stringify(build.buildId))
 	guard = guard.replace("/*HOST*/", JSON.stringify("Linux" if linux else "Windows"))
 	_write(POLICY, guard)
-	for name: String in ["gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_spatial.gd"]:
+	for name: String in ["gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_composite_ui.gd", "gua_spatial.gd"]:
 		var path := "addons/gua/" + name
 		if not entries.has(path) or FileAccess.get_sha256(package + path) != entries[path]:
 			return false
@@ -141,7 +141,7 @@ func _prepare_web(mode: String) -> bool:
 	if build.get("configuration") != "Release" or build.get("remoteEnabled") != (mode != "off") or build.get("remotePermissionCeiling") != ceiling or build.get("flavor") != flavor:
 		push_error("Gua Web provider mode differs from the game setting.")
 		return false
-	var required: Array[String] = ["gua.wasm", "gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_spatial.gd"]
+	var required: Array[String] = ["gua.wasm", "gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_composite_ui.gd", "gua_spatial.gd"]
 	if mode != "off":
 		required.append("gua_webmcp_bridge.gd")
 	var entries: Dictionary = {}

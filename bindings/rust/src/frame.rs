@@ -149,7 +149,29 @@ pub struct Node<'a> {
     pub selected_index: Option<i64>,
     pub policy: Policy<'a>,
 }
+/// Optional v5 binding. Keep a nonzero lifetime for the same model object
+/// across publications, and change it when replacing that object or handler.
+/// None uses the role preset. An explicit empty slice is read-only.
+pub struct BoundNode<'a> {
+    pub node: Node<'a>,
+    pub lifetime: u64,
+    pub expanded: Option<bool>,
+    pub modal: Option<bool>,
+    pub actions: Option<&'a [Action]>,
+    pub bounds_unknown: bool,
+}
+
 impl<'a> Node<'a> {
+    pub fn bind(self, lifetime: u64) -> BoundNode<'a> {
+        BoundNode {
+            node: self,
+            lifetime,
+            expanded: None,
+            modal: None,
+            actions: None,
+            bounds_unknown: false,
+        }
+    }
     pub fn new(id: &'a str, role: &'a str, label: &'a str) -> Self {
         Self {
             id,
@@ -186,7 +208,7 @@ impl<'a> Node<'a> {
             ..Self::new(id, "text", text)
         }
     }
-    fn register(&self, ctx: &Context) -> Result<()> {
+    fn register(&self, ctx: &Context, binding: Option<&BoundNode<'_>>) -> Result<()> {
         let mut strings = Strings::default();
         let mut rules = Vec::new();
         let [x, y, w, h] = self.bounds;
@@ -220,6 +242,14 @@ impl<'a> Node<'a> {
             selection=>GUA_NODE_KNOWN_SELECTION, scroll=>GUA_NODE_KNOWN_SCROLL, scroll_max=>GUA_NODE_KNOWN_SCROLL_MAX,
             range_value=>GUA_NODE_KNOWN_RANGE_VALUE, range_min=>GUA_NODE_KNOWN_RANGE_MIN,
             range_max=>GUA_NODE_KNOWN_RANGE_MAX, selected_index=>GUA_NODE_KNOWN_SELECTED_INDEX);
+        if let Some(b) = binding {
+            if b.expanded.is_some() {
+                known_mask |= GUA_NODE_KNOWN_EXPANDED as u64;
+            }
+            if b.modal.is_some() {
+                known_mask |= GUA_NODE_KNOWN_MODAL as u64;
+            }
+        }
         let base = gua_node_descriptor_v2_t {
             struct_size: size_of::<gua_node_descriptor_v2_t>() as _,
             known_mask,
@@ -257,6 +287,38 @@ impl<'a> Node<'a> {
             },
             agent_policy: self.policy.encode(&mut strings, &mut rules)?,
         };
+        if let Some(b) = binding {
+            let mut mask = unsafe { gua_ui_action_preset_v1(base.role, known_mask) };
+            if let Some(actions) = b.actions {
+                let actions: Vec<i32> = actions.iter().map(|a| *a as i32).collect();
+                ok("compose UI actions", unsafe {
+                    gua_compose_ui_actions_v1(
+                        base.role,
+                        known_mask,
+                        actions.as_ptr(),
+                        count(actions.len())?,
+                        &mut mask,
+                    )
+                })?;
+            }
+            let extended = gua_node_descriptor_v5_t {
+                struct_size: size_of::<gua_node_descriptor_v5_t>() as _,
+                base: descriptor,
+                action_mask: mask,
+                lifetime: b.lifetime,
+                expanded: b.expanded.unwrap_or_default().into(),
+                modal: b.modal.unwrap_or_default().into(),
+                bounds_unknown: b.bounds_unknown.into(),
+            };
+            return ok("register bound UI node", unsafe {
+                host_call!(
+                    ctx,
+                    gua_register_node_v5,
+                    gua_runtime_register_node_v5,
+                    &extended
+                )
+            });
+        }
         ok("register UI node", unsafe {
             host_call!(
                 ctx,
@@ -424,10 +486,37 @@ impl Context {
         nodes: &[Node<'_>],
         observations: &[(&Property<'_>, &Value)],
     ) -> Result<()> {
+        self.publish_frame(screen, nodes.iter().map(|n| (n, None)), observations)
+    }
+    /// Publish one extended frame. A Runtime must first enable_ui_features.
+    pub fn publish_bound(
+        &self,
+        screen: &str,
+        nodes: &[BoundNode<'_>],
+        observations: &[(&Property<'_>, &Value)],
+    ) -> Result<()> {
+        self.publish_frame(
+            screen,
+            nodes.iter().map(|b| (&b.node, Some(b))),
+            observations,
+        )
+    }
+    fn publish_frame<'a, 'b: 'a>(
+        &self,
+        screen: &str,
+        nodes: impl Iterator<Item = (&'a Node<'b>, Option<&'a BoundNode<'b>>)> + Clone,
+        observations: &[(&Property<'_>, &Value)],
+    ) -> Result<()> {
         let screen = cstr(screen)?;
         let mut ids = HashSet::new();
-        if nodes.iter().filter(|n| n.focused == Some(true)).count() > 1
-            || nodes.iter().any(|n| n.id.is_empty() || !ids.insert(n.id))
+        if nodes
+            .clone()
+            .filter(|(n, _)| n.focused == Some(true))
+            .count()
+            > 1
+            || nodes
+                .clone()
+                .any(|(n, _)| n.id.is_empty() || !ids.insert(n.id))
         {
             return Err(Error::invalid(
                 "duplicate/empty node id or multiple focused nodes",
@@ -442,16 +531,20 @@ impl Context {
                 screen.as_ptr()
             )
         }
-        for node in nodes {
-            node.register(self)?;
+        for (node, binding) in nodes {
+            node.register(self, binding)?;
         }
         for (property, value) in observations {
             property.stage(self, value)?;
         }
-        unsafe { host_call!(self, gua_end_frame, gua_runtime_end_frame) }
-        // The legacy void end_frame may reject the *projected* tree even
-        // when all individual registrations succeeded. A reset may also
-        // have invalidated staging. Do not acknowledge either as published.
+        ok("publish UI frame", unsafe {
+            host_call!(
+                self,
+                gua_end_frame_checked_v1,
+                gua_runtime_end_frame_checked_v1
+            )
+        })?;
+        // A reset may have invalidated staging during frame construction.
         let current = self.raw_status()?;
         if current.session_epoch != previous.session_epoch
             || previous.frame_sequence.checked_add(1) != Some(current.frame_sequence)
@@ -594,5 +687,99 @@ impl Context {
                 Some(r) => gua_runtime_query_world_objects_v2_json(r, &q, p, n),
             }
         })?)
+    }
+}
+
+#[cfg(test)]
+mod composite_ui {
+    use crate::{Action, Context, Gesture, Node, Result, Runtime, UiFeature};
+
+    #[test]
+    fn bound_rows_preserve_legacy_shape_and_invalidate_replaced_targets() -> Result<()> {
+        let ctx = Context::new()?;
+        let mut row = Node::new("row", "treeitem", "Saves").bind(2);
+        row.node.parent = Some("tree");
+        row.node.selected = Some(false);
+        row.expanded = Some(false);
+        let mut frame = [Node::new("tree", "tree", "Folders").bind(1), row];
+        ctx.publish_bound("menu", &frame, &[])?;
+        let legacy = ctx.tree()?;
+        assert_eq!(legacy["schemaVersion"], 2);
+        assert!(legacy["nodes"][1]["state"].get("expanded").is_none());
+        assert_eq!(ctx.tree_v3()?["nodes"][1]["state"]["expanded"], false);
+        let id = ctx.enqueue(Some("row"), Gesture::Expand)?;
+        let request = ctx.consume_next()?.unwrap();
+        assert_eq!(
+            (request.id(), request.node(), request.action()),
+            (id, "row", Action::Expand)
+        );
+        request.succeed("")?;
+        let event = ctx.poll(Some(id))?.unwrap();
+        assert!(event.succeeded && event.action == Action::Expand);
+        let id = ctx.enqueue(Some("row"), Gesture::Collapse)?;
+        frame[1].lifetime += 1;
+        ctx.publish_bound("menu", &frame, &[])?;
+        assert!(ctx.consume_next()?.is_none());
+        let event = ctx.poll(Some(id))?.unwrap();
+        assert!(!event.succeeded && event.error == crate::ffi::GUA_ACTION_ERROR_NODE_NOT_FOUND);
+        assert!(ctx.poll(Some(id))?.is_none());
+        frame[1].actions = Some(&[Action::Select, Action::Select]);
+        assert!(ctx.publish_bound("menu", &frame, &[]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_requires_explicit_opt_in_and_projects_private_children() -> Result<()> {
+        let host = Runtime::new()?;
+        let mut modal = Node::new("confirm", "dialog", "Confirm").bind(1);
+        modal.modal = Some(true);
+        let mut cancel = Node::button("cancel", "Cancel").bind(2);
+        cancel.node.parent = Some("confirm");
+        cancel.node.policy.private = true;
+        let frame = [modal, cancel];
+        assert!(host.publish_bound("save", &frame, &[]).is_err());
+        assert!(host.enable_ui_features(&[]).is_err());
+        host.enable_ui_features(&[UiFeature::Dialog])?;
+        let version = host.version()?;
+        let capabilities = version["capabilities"].as_array().unwrap();
+        assert!(
+            capabilities
+                .iter()
+                .any(|feature| feature == "semantic_ui_tree_v3")
+        );
+        assert!(capabilities.iter().any(|feature| feature == "ui_dialog_v1"));
+        assert!(
+            !capabilities
+                .iter()
+                .any(|feature| feature == "ui_tree_items_v1")
+        );
+        host.publish_bound("save", &frame, &[])?;
+        assert_eq!(host.tree_v3()?["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(host.player_tree_v3()?["nodes"].as_array().unwrap().len(), 1);
+        Ok(())
+    }
+
+    #[cfg(feature = "testing")]
+    #[test]
+    fn typed_locator_resolves_branch_without_exposing_state_on_v2() -> Result<()> {
+        use crate::testing::{Client, Locator, Wait};
+        let ctx = Context::new()?;
+        let mut row = Node::new("row", "treeitem", "Saves").bind(2);
+        row.node.parent = Some("tree");
+        row.node.selected = Some(false);
+        row.expanded = Some(false);
+        ctx.publish_bound(
+            "save",
+            &[Node::new("tree", "tree", "Folders").bind(1), row],
+            &[],
+        )?;
+        let client = Client::local(&ctx)?;
+        let wait = Wait::default();
+        assert_eq!(client.tree_v3(&wait)?["schemaVersion"], 3);
+        let folder = Locator::role("treeitem")
+            .expanded(false)
+            .by_action(Action::Expand);
+        assert_eq!(folder.resolve(&client, &wait)?["id"], "row");
+        Ok(())
     }
 }

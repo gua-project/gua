@@ -29,7 +29,7 @@ foreach ($name in 'plugin.gd','export.gd','policy.gd.txt','native_guard.gd','web
 Set-Content -LiteralPath (Join-Path $addon 'editor/.gdignore') -Value ''
 Copy-Item $PolicyTemplate (Join-Path $addon 'editor/GodotPolicyTemplate.dll')
 @{schemaVersion=1;sha256=(Get-FileHash $PolicyTemplate).Hash.ToLowerInvariant();producerCommit=(& git -C $root rev-parse HEAD).Trim();producerHasUncommittedChanges=![string]::IsNullOrWhiteSpace([string](& git -C $root status --porcelain))}|ConvertTo-Json|Set-Content (Join-Path $addon 'editor/native-guard-template.json') -Encoding utf8NoBOM
-foreach ($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd') {
+foreach ($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd') {
     Copy-Item -LiteralPath (Join-Path $root "examples/godot-gdscript/addons/gua/$name") -Destination $addon
 }
 @'

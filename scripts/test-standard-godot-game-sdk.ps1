@@ -99,7 +99,7 @@ $addon = "$project/addons/gua"
 if ($LASTEXITCODE -or (Test-Path "$addon/.standard/active-descriptor.txt") -or (Get-Content $settings -Raw) -match '(?m)^GuaGamePolicy=') {
     throw 'Disabling Game Build did not restore the standard addon.'
 }
-foreach ($name in 'gua.gdextension','gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd','gua_webmcp_bridge.gd') {
+foreach ($name in 'gua.gdextension','gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd','gua_webmcp_bridge.gd') {
     $backup = if ($name -eq 'gua.gdextension') { 'descriptor.txt' } else { "$name.txt" }
     if ((Get-FileHash "$addon/$name").Hash -ne (Get-FileHash "$addon/.standard/$backup").Hash) {
         throw "Standard asset was not restored: $name"

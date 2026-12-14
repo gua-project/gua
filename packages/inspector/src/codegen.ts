@@ -39,14 +39,16 @@ export function generateNodeCode(node: GuaNode, locatorId = "id", sensitive = fa
     focus: "FocusAsync()",
     set_value: sensitive ? 'SetValueAsync(secretValue, sensitive: true)' : `SetValueAsync(${csharpString("")})`,
     set_checked: "SetCheckedAsync(true)",
-    select: `SelectAsync(${csharpString("")})`,
+    expand: "ExpandAsync()",
+    collapse: "CollapseAsync()",
+    select: node.role === "treeitem" ? "SelectAsync()" : `SelectAsync(${csharpString("")})`,
     scroll: "ScrollAsync(0f, 1f, unit: 1)",
     press_key: `PressKeyAsync(${csharpString("Enter")})`,
   };
   const actions = Object.keys(calls).filter((action) => node.actions.includes(action)).map((action) => ({
     id: action, label: action,
     code: prefix + (action === "set_value" && sensitive ? "// Supply secretValue from your test's secret provider.\n" : "") +
-      (["set_value", "select", "set_checked", "scroll", "press_key"].includes(action) ? "// Edit the action argument for your test.\n" : "") +
+      ((action === "select" && node.role !== "treeitem") || ["set_value", "set_checked", "scroll", "press_key"].includes(action) ? "// Edit the action argument for your test.\n" : "") +
       `await locator.${calls[action]};`,
   }));
   const states: CodeChoice[] = [];
@@ -55,6 +57,12 @@ export function generateNodeCode(node: GuaNode, locatorId = "id", sensitive = fa
     // host and can reject a transient state that the wait already observed.
     id, label: id, code: prefix + `var node = await locator.ResolveAsync();\nawait node.${wait};`,
   });
+  for (const [field, method] of [["expanded", "WhereExpanded"], ["modal", "WhereModal"]] as const) {
+    const state = node.state?.[field];
+    if (typeof state === "boolean") states.push({
+      id: field, label: field, code: prefix + "await locator." + method + "(" + state + ").ResolveAsync();",
+    });
+  }
   if (node.visible) add("visible", "WaitUntilVisibleAsync()");
   else states.push({ id: "visible", label: "visible",
     code: prefix + '// Hidden or removed; reject ambiguous matches before waiting on the ID.\nvar matches = locator.QueryAll();\nif (matches.Count > 1)\n    throw new GuaAssertionException("Hidden locator must match at most one node.");\nif (matches.Count == 1)\n    await GuaAssertions.WaitForHiddenAsync(context, matches[0].Id);',

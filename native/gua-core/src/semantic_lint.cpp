@@ -1,5 +1,6 @@
 #include "gua/semantic_lint.h"
 #include "value_json.hpp"
+#include "ui_capabilities.hpp"
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -69,7 +70,7 @@ std::string metadata(const json& tree, bool world) {
     for (const auto* name : {"schemaVersion", "sessionEpoch", "frameSequence", "revision"}) {
         const auto& value = tree.at(name);
         const auto number = metadata_integer(value);
-        if (std::string_view(name) == "schemaVersion" && number != (world ? "1" : "2")) fail(GUA_VALUE_STRUCTURE);
+        if (std::string_view(name) == "schemaVersion" && (world ? number != "1" : number != "2" && number != "3")) fail(GUA_VALUE_STRUCTURE);
         if (std::string_view(name) == "sessionEpoch" && number == "0") fail(GUA_VALUE_STRUCTURE);
         if (result.size() > 1) result += ',';
         result += quote(name) + ':' + number;
@@ -95,7 +96,8 @@ const std::vector<json>& entities(const json& tree, bool world) {
                 if (state->type != json::object) fail(GUA_VALUE_STRUCTURE);
                 for (const auto& [key, field] : state->fields) {
                     if (key == "value") continue;
-                    if (key == "focused" || key == "hovered" || key == "pressed" || key == "checked" || key == "selected") {
+                    if (key == "focused" || key == "hovered" || key == "pressed" || key == "checked" || key == "selected" ||
+                        key == "expanded" || key == "modal") {
                         if (field.type != json::boolean) fail(GUA_VALUE_STRUCTURE);
                     } else numeric(field);
                 }
@@ -152,20 +154,17 @@ bool one_of(const std::string& value, std::initializer_list<const char*> values)
     return false;
 }
 bool action_supported(const std::string& role, const std::string& action) {
-    if (action == "focus") return one_of(role, {"button", "checkbox", "radio", "tab", "textbox", "slider", "combobox", "list"});
-    if (action == "click") return one_of(role, {"button", "checkbox", "radio", "tab"});
-    if (action == "set_value") return one_of(role, {"textbox", "slider"});
-    if (action == "set_checked") return one_of(role, {"checkbox", "radio"});
-    if (action == "select") return one_of(role, {"combobox", "list", "listitem", "tablist", "tab"});
-    if (action == "scroll") return one_of(role, {"list", "scrollarea"});
-    return action == "press_key" && role == "textbox";
+    const auto allowed = gua_ui::preset(role, GUA_NODE_KNOWN_EXPANDED);
+    for (int i = GUA_ACTION_CLICK; i <= GUA_ACTION_COLLAPSE; ++i)
+        if (action == gua_ui::name(i)) return (allowed & gua_ui::bit(i)) != 0;
+    return false;
 }
 void semantics(const std::vector<json>& nodes, Findings& findings) {
     for (size_t i = 0; i < nodes.size(); ++i) {
         const auto& node = nodes[i]; const auto role = string(node, "role");
         const auto& actions = node.at("actions").items;
         const auto label = string(node, "label");
-        const bool interactive = !actions.empty() || one_of(role, {"button", "checkbox", "radio", "slider", "textbox", "list", "listitem", "menuitem", "combobox", "tablist", "tab", "scrollarea"});
+        const bool interactive = !actions.empty() || one_of(role, {"button", "checkbox", "radio", "slider", "textbox", "list", "listitem", "menuitem", "combobox", "tablist", "tab", "scrollarea", "tree", "treeitem"});
         if (interactive && label.find_first_not_of(" \t\r\n") == std::string::npos)
             findings.add("missing-accessible-name", "warning", false, i, node, "label", "Provide a nonblank accessible label for this interactive node.");
         for (size_t a = 0; a < actions.size(); ++a) if (!action_supported(role, actions[a].text))
@@ -176,11 +175,13 @@ void semantics(const std::vector<json>& nodes, Findings& findings) {
         for (const auto& [key, field] : state->fields) {
             (void)field;
             bool compatible = true;
-            if (key == "checked") compatible = one_of(role, {"checkbox", "radio"});
-            else if (key == "selected") compatible = one_of(role, {"listitem", "tab"});
+            if (key == "checked") compatible = one_of(role, {"checkbox", "radio", "menuitem"});
+            else if (key == "selected") compatible = one_of(role, {"listitem", "tab", "treeitem"});
+            else if (key == "expanded") compatible = role == "treeitem" && field.type == json::boolean;
+            else if (key == "modal") compatible = role == "dialog" && field.type == json::boolean;
             else if (key == "caretPosition" || key == "selectionStart" || key == "selectionEnd") compatible = role == "textbox";
             else if (key.starts_with("range")) compatible = role == "slider";
-            else if (key.starts_with("scroll")) compatible = one_of(role, {"list", "scrollarea"});
+            else if (key.starts_with("scroll")) compatible = one_of(role, {"list", "scrollarea", "tree"});
             else if (key == "selectedIndex") compatible = one_of(role, {"list", "combobox", "tablist"});
             if (!compatible) findings.add("role-state-contradiction", "error", false, i, node, "state." + key, "Publish this state only on a role that defines it.");
         }

@@ -27,7 +27,7 @@ test("Network authenticates each socket before reads, actions and snapshots", as
         const { id, type } = JSON.parse(String(data));
         events.push(type);
         if (reply === "disconnect") { ws.close(); return; }
-        const result = type === "get_logs" ? [] : type === "poll_events" ? { succeeded: true } : { requestId: 7 };
+        const result = type === "get_logs" ? [] : type === "poll_events" ? { requestId: 7, action: 1, nodeId: "play", succeeded: true, error: 0 } : { requestId: 7 };
         ws.send(JSON.stringify({ id, ok: true, result }));
       },
     },

@@ -15,6 +15,26 @@ It uses the C# addon in `addons/gua`, which wraps the shared native
 Inspector WebSocket server, so the C# sample does not ship a separate managed
 bridge implementation.
 
+## Shared composite UI scene
+
+For the same [save management scenario](../godot-gdscript/README.md#save-management-scene)
+in Godot .NET, first build this project and the Debug GDExtension, then run
+`./scripts/stage-dotnet-godot-composite-ui.ps1` from the repository root.
+The [C# loader](scripts/CompositeUi.cs) opens the shared scene using the
+packaged GDScript adapter in the staged project. This keeps one adapter and
+one bridge per game. The all-C# sample's original scene supports basic
+buttons and does not advertise the tree, popup or dialog features.
+
+```powershell
+$env:GUA_GODOT_COMPOSITE_PROJECT = "$PWD\build\dotnet-godot-composite"
+$env:GODOT_EXECUTABLE = $env:GODOT_DOTNET_EXECUTABLE
+dotnet test bindings/dotnet/tests/Gua.Godot.Visual.Integration.Tests --filter FullyQualifiedName~CompositeUi
+```
+
+Set `GODOT_DOTNET_EXECUTABLE` to Godot 4.7 .NET before running the example.
+This path was exercised on Windows x64 headless. Other platforms remain
+unverified for this scenario.
+
 Build the managed project:
 
 ```powershell

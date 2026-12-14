@@ -361,10 +361,54 @@ public sealed class GodotVisualIntegrationTests
         });
     }
 
-    private static string FindRepositoryRoot()
+    internal static string FindRepositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
             if (File.Exists(Path.Combine(directory.FullName, "CMakePresets.json"))) return directory.FullName;
         throw new DirectoryNotFoundException("Could not locate the Gua repository root from the test output directory.");
+    }
+}
+
+[NonParallelizable]
+public sealed class GodotCompositeUiTests
+{
+    [Test]
+    public void CompositeUiManagedButtonAdapter()
+    {
+        var executable = Environment.GetEnvironmentVariable("GODOT_DOTNET_EXECUTABLE");
+        if (string.IsNullOrEmpty(executable)) Assert.Ignore("Set GODOT_DOTNET_EXECUTABLE to test the managed adapter.");
+        using var host = GodotSceneTestHost.Load("res://Main.tscn", new GodotSceneTestHostOptions
+        {
+            GodotExecutablePath = executable,
+            ProjectPath = Path.Combine(GodotVisualIntegrationTests.FindRepositoryRoot(), "examples", "dotnet-godot"),
+            UseAvailableBridgePort = true, Headless = true,
+        });
+        Assert.That(host.Context.GetVersion().Capabilities, Does.Contain("semantic_ui_tree_v3").And.Not.Contain("ui_tree_items_v1"));
+        var query = Gua.Testing.GuaAssertions.Query(host.Context);
+        var button = query.ByRole("button", "Start Game");
+        Assert.That(button.Get().Snapshot.Actions, Is.EquivalentTo(new[] { "click" }));
+        var completion = button.Click(TimeSpan.FromSeconds(4));
+        Assert.That(completion.RequestId, Is.Positive);
+        Assert.That(completion.Succeeded, Is.True);
+        button.WhereVisible().WaitForCount(0, TimeSpan.FromSeconds(4));
+        Assert.That(host.Context.TryPollActionEvent(out _), Is.False);
+    }
+
+    [TestCase("debug")]
+    [TestCase("player")]
+    public void CompositeUi(string profile)
+    {
+        var executable = Environment.GetEnvironmentVariable("GODOT_EXECUTABLE");
+        if (string.IsNullOrEmpty(executable)) Assert.Ignore("Set GODOT_EXECUTABLE to run the Godot 4.7 composite UI fixture.");
+        var project = Environment.GetEnvironmentVariable("GUA_GODOT_COMPOSITE_PROJECT") ??
+            Path.Combine(GodotVisualIntegrationTests.FindRepositoryRoot(), "examples", "godot-gdscript");
+        using var host = GodotSceneTestHost.Load("res://CompositeUi.tscn", new GodotSceneTestHostOptions
+        {
+            GodotExecutablePath = executable,
+            ProjectPath = project,
+            UseAvailableBridgePort = true, Headless = true,
+            EnvironmentVariables = new Dictionary<string,string> { ["GUA_OBSERVATION_PROFILE"] = profile }
+        });
+        Gua.Integration.CompositeUiScenario.Run(host.Context, profile == "player", unity: false);
     }
 }

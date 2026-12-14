@@ -139,6 +139,7 @@ struct BridgeHandlers {
     std::function<std::string(unsigned long long owner_id, unsigned long long request_id)> poll_game_input_result_json;
     std::function<bool()> guarded_dispatch_supported;
     std::function<CommandResult(bool, unsigned long long, unsigned long long, unsigned long long, int)> poll_guarded_result;
+    std::function<std::string()> get_ui_tree_v3_json;
 };
 
 struct BridgeOptions {

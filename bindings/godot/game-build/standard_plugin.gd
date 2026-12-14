@@ -6,7 +6,7 @@ extends "res://addons/gua/editor/plugin.gd"
 const BACKUP := ROOT + ".standard/"
 const DESCRIPTOR := ROOT + "gua.gdextension"
 const ACTIVE := BACKUP + "active-descriptor.txt"
-const SCRIPTS := ["gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_spatial.gd", "gua_webmcp_bridge.gd"]
+const SCRIPTS := ["gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_composite_ui.gd", "gua_spatial.gd", "gua_webmcp_bridge.gd"]
 
 func _prepare(target: String = "") -> bool:
 	if OS.get_name() not in ["Windows", "Linux"] or ProjectSettings.has_setting("dotnet/project/assembly_name") or "C#" in ProjectSettings.get_setting("application/config/features", PackedStringArray()):

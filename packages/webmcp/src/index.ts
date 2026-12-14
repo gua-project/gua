@@ -1,3 +1,4 @@
+import { matchesUiCompletion } from "gua-value-tools";
 export * from "./tool-definitions.js";
 /** Built-in engine browser ports are PublicAgent/Player projections. r1 has no
  * browser privilege grant protocol; registering tool names cannot confer one. */
@@ -32,6 +33,8 @@ export interface GuaNodeState {
   pressed?: boolean;
   checked?: boolean;
   selected?: boolean;
+  expanded?: boolean;
+  modal?: boolean;
   caretPosition?: number;
   selectionStart?: number;
   selectionEnd?: number;
@@ -66,6 +69,7 @@ export interface GuaUiTree {
   screen: string;
   nodes: GuaNode[];
 }
+export interface GuaUiTreeV3 extends Omit<GuaUiTree, "schemaVersion"> { schemaVersion: 3 }
 export interface GuaScreenshot { dataUri: string; width: number; height: number }
 
 export const guaGameInputCapabilities = [
@@ -109,9 +113,9 @@ export type GuaGameInputRequest =
   | { type: "text_input"; text: string; sensitive?: boolean };
 export interface GuaGameInputCompletion { completed: true; requestId: number; succeeded: boolean; errorCode: number }
 
-export type GuaWebAction = "click" | "focus" | "set_value" | "set_checked" | "select" | "scroll" | "press_key";
+export type GuaWebAction = "click" | "focus" | "set_value" | "set_checked" | "select" | "scroll" | "press_key" | "expand" | "collapse";
 export type GuaWebActionRequest =
-  | { action: "click" | "focus"; nodeId: string }
+  | { action: "click" | "focus" | "expand" | "collapse"; nodeId: string }
   | { action: "set_value"; nodeId: string; value: string; sensitive?: boolean }
   | { action: "set_checked"; nodeId: string; checked: boolean }
   | { action: "select"; nodeId: string; value: string }
@@ -140,6 +144,8 @@ export interface GuaBrowserBridge {
   pollObservations?(subscriptionId: number, options?: GuaBridgeCallOptions): Promise<ObserveTransport>;
   unsubscribeObservations?(subscriptionId: number, options?: GuaBridgeCallOptions): Promise<void>;
   getUiTree(): Promise<GuaUiTree>;
+  getUiTreeV3?(): Promise<GuaUiTreeV3>;
+  readonly treeItems?: boolean;
   performAction(request: GuaWebActionRequest, options?: GuaBridgeCallOptions): Promise<GuaWebActionCompletion>;
   getScreenshot?(): Promise<GuaScreenshot>;
   getWorldObjectTree?(options?: GuaBridgeCallOptions): Promise<GuaWorldObjectTree>;
@@ -227,7 +233,12 @@ export async function registerGuaWebMcp(
   const gameInputTools = gameInputDefinitions(gameInputCapabilities, bridge);
   const definitions = [
     ...(bridge.getObserveSnapshot && bridge.subscribeObservations && bridge.pollObservations && bridge.unsubscribeObservations && bridge.disposeObservations ? observeTools : []),
-    ...guaWebMcpToolDefinitions.filter((definition) => definition.name !== "get_screenshot" || bridge.getScreenshot),
+    ...guaWebMcpToolDefinitions.filter(({ name }) => {
+      if (name === "get_screenshot") return !!bridge.getScreenshot;
+      if (name === "get_ui_tree_v3") return !!bridge.getUiTreeV3;
+      if (name === "expand" || name === "collapse") return !!bridge.getUiTreeV3 && bridge.treeItems === true;
+      return true;
+    }),
     ...(bridge.getWorldObjectTree ? worldObservationTools.filter((definition) => definition.name === "get_world_object_tree") : []),
     ...(bridge.findWorldObjects ? worldObservationTools.filter((definition) => definition.name !== "get_world_object_tree") : []),
     ...gameInputTools,
@@ -320,6 +331,11 @@ async function executeTool(
       if (!result) throw new GuaWebError("engine_unsupported", "The engine bridge does not support observations.");
       try { return await withTimeout(result, defaultTimeoutMs, signal, "Timed out reading observations."); }
       finally { signal?.removeEventListener("abort", relay); controller.abort(); }
+    }
+    if (name === "get_ui_tree_v3") {
+      rejectUnknownArguments(input, new Set());
+      if (!bridge.getUiTreeV3) throw new GuaWebError("engine_unsupported", "The bridge does not support UI Tree v3.");
+      return await withTimeout(bridge.getUiTreeV3(), defaultTimeoutMs, signal, "Timed out reading UI Tree v3.");
     }
     if (name === "get_ui_tree") {
       return await withTimeout(
@@ -431,7 +447,8 @@ async function executeTool(
       signal,
       `Timed out waiting for ${request.action} host completion.`,
     );
-    if (!completion || !Number.isInteger(completion.requestId) || completion.requestId < 1) {
+    if (!completion || !Number.isSafeInteger(completion.requestId) || completion.requestId < 1 ||
+        !matchesUiCompletion(request, completion, request.action === "expand" || request.action === "collapse")) {
       throw new GuaWebError("invalid_request", "The engine bridge returned no request-correlated completion.");
     }
     if (!completion.succeeded) {
@@ -562,8 +579,12 @@ async function validateAction(
   signal?: AbortSignal,
 ): Promise<void> {
   if (request.action === "press_key" && !request.nodeId) return;
-  const tree = await withTimeout(
-    bridge.getUiTree(),
+  const expansion = request.action === "expand" || request.action === "collapse";
+  if (expansion && (!bridge.getUiTreeV3 || !bridge.treeItems))
+    throw new GuaWebError("engine_unsupported", "The bridge does not support tree items.");
+  const extended = expansion || request.action === "select" || request.action === "scroll";
+  const tree = await withTimeout<GuaUiTree | GuaUiTreeV3>(
+    extended && bridge.getUiTreeV3 ? bridge.getUiTreeV3() : bridge.getUiTree(),
     timeoutMs,
     signal,
     "Timed out reading the current Gua semantic UI tree before dispatch.",
@@ -582,8 +603,8 @@ async function waitForNode(bridge: GuaBrowserBridge, nodeId: string, timeoutMs: 
   do {
     throwIfAborted(signal);
     const remainingMs = Math.max(0, deadline - performance.now());
-    const tree = await withTimeout(
-      bridge.getUiTree(),
+    const tree = await withTimeout<GuaUiTree | GuaUiTreeV3>(
+      bridge.getUiTreeV3 ? bridge.getUiTreeV3() : bridge.getUiTree(),
       remainingMs,
       signal,
       `Timed out waiting for Gua node: ${nodeId}`,
@@ -599,6 +620,10 @@ async function waitForNode(bridge: GuaBrowserBridge, nodeId: string, timeoutMs: 
 function actionRequest(name: string, input: Record<string, unknown>): GuaWebActionRequest {
   const action = name.replace(/_node$/, "") as GuaWebAction;
   switch (action) {
+    case "expand":
+    case "collapse":
+      rejectUnknownArguments(input, new Set(["nodeId"]));
+      return { action, nodeId: requiredString(input, "nodeId") };
     case "click":
     case "focus":
       return { action, nodeId: requiredString(input, "nodeId") };

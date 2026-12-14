@@ -86,7 +86,7 @@ struct Command {
     bool game_input_metadata_get_valid = true;
     bool guarded = false;
     bool guard_valid = false;
-    bool guard_payload_valid = true;
+    bool payload_valid = true;
     bool guard_transport_valid = false;
     unsigned long long expected_revision = 0;
     int expected_profile = -1;
@@ -836,7 +836,8 @@ Command parse_command(std::string_view json)
                 using gua_value_detail::json;
                 auto require = [&](const char* name, json::kind type, bool nonempty = false) {
                     const auto& value = root.at(name);
-                    if (value.type != type || (nonempty && value.text.empty()))
+                    if (value.type != type || (nonempty && value.text.empty()) ||
+                        (std::string_view(name) == "nodeId" && value.text.find('\0') != std::string::npos))
                         throw std::runtime_error("invalid_request");
                 };
                 auto present = [&](const char* name) { return root.fields.contains(name); };
@@ -852,7 +853,7 @@ Command parse_command(std::string_view json)
                     }
                 };
                 const auto& verb = command.type;
-                if (verb == "click_node" || verb == "focus_node") { allow({"nodeId","requestId"}); require("nodeId",json::string,true); }
+                if (verb == "click_node" || verb == "focus_node" || verb == "expand" || verb == "collapse") { allow({"nodeId","requestId"}); require("nodeId",json::string,true); }
                 else if (verb == "set_value" || verb == "select") {
                     if (verb == "set_value") allow({"nodeId","value","sensitive","requestId"}); else allow({"nodeId","value","requestId"});
                     require("nodeId",json::string,true); require("value",json::string,verb == "select");
@@ -899,7 +900,7 @@ Command parse_command(std::string_view json)
                     command.modifiers = static_cast<unsigned int>(modifiers);
                 }
                 if (present("requestId") && number("requestId") == 0) throw std::runtime_error("invalid_request");
-            } catch (...) { command.guard_payload_valid = false; }
+            } catch (...) { command.payload_valid = false; }
         }
         catch (...) { command.guard_valid = false; }
     }
@@ -908,6 +909,34 @@ Command parse_command(std::string_view json)
     if (command.type == "get_observe_snapshot" || command.type == "subscribe_observations" ||
         command.type == "poll_observations" || command.type == "unsubscribe_observations" || command.type == "semantic_lint") return command;
     if (!command.guarded) command.id = json_int_field(json, "id").value_or(0);
+    if (!command.guarded && (command.type == "expand" || command.type == "collapse" || command.type == "get_ui_tree_v3")) {
+        // New commands have no legacy payload defaults. In particular an
+        // unexpected checked=false must not be interpreted as a valid expand.
+        try {
+            const auto root = gua_value_detail::parser(json).parse();
+            const bool read = command.type == "get_ui_tree_v3";
+            for (const auto& [key, value] : root.fields) {
+                if (key == "type" || key == "id" || (!read && key == "nodeId")) continue;
+                if (!read && (key == "requestId" || key == "timeoutMs")) {
+                    uint64_t n{};
+                    const auto end = value.text.data() + value.text.size();
+                    const auto parsed = std::from_chars(value.text.data(), end, n);
+                    if (value.type == gua_value_detail::json::number && parsed.ec == std::errc() &&
+                        parsed.ptr == end && (n || key == "timeoutMs")) continue;
+                }
+                command.payload_valid = false;
+            }
+            if (root.at("type").type != gua_value_detail::json::string || root.at("type").text != command.type)
+                command.payload_valid = false;
+            if (!read) {
+                const auto& id = root.at("nodeId");
+                if (id.type != gua_value_detail::json::string || id.text.empty() || id.text.find('\0') != std::string::npos)
+                    command.payload_valid = false;
+                command.node_id = id.text;
+            }
+        } catch (...) { command.payload_valid = false; }
+        return command;
+    }
     command.node_id = json_string_field(json, "nodeId").value_or("");
     command.key = json_string_field(json, "key").value_or("");
     command.selector.id = json_string_field(json, "selectorId").value_or("");
@@ -1432,7 +1461,7 @@ private:
             if (command.guarded && !command.guard_transport_valid) return error_response(0, "invalid_request");
             if (command.guarded && (!command.guard_valid || game_input_owner_id == 0))
                 return error_response(command.id, "invalid_guard");
-            if (command.guarded && !command.guard_payload_valid)
+            if (!command.payload_valid)
                 return error_response(command.id, "invalid_request");
             if (command.guarded && (!handlers_.guarded_dispatch_supported || !handlers_.guarded_dispatch_supported()))
                 return error_response(command.id, "unsupported");
@@ -1451,7 +1480,7 @@ private:
             }
             if (command.guarded && command.type != "click_node" && command.type != "focus_node" &&
                 command.type != "set_value" && command.type != "set_checked" && command.type != "select" &&
-                command.type != "scroll" && command.type != "press_key" &&
+                command.type != "scroll" && command.type != "press_key" && command.type != "expand" && command.type != "collapse" &&
                 command.type != "press_game_input_action" && command.type != "set_game_input_action" &&
                 command.type != "release_game_input_action" && command.type != "key_down" && command.type != "key_up" &&
                 command.type != "press_physical_key" && command.type != "pointer_move" && command.type != "pointer_wheel" &&
@@ -1528,6 +1557,10 @@ private:
                 if (!handlers_.semantic_lint) return error_response(response_id, "semantic_lint is not supported by this bridge");
                 const auto result = handlers_.semantic_lint(include_world);
                 return result.ok ? ok_response(response_id, result.json) : error_response(response_id, result.error);
+            }
+            if (command.type == "get_ui_tree_v3") {
+                const auto result = handlers_.get_ui_tree_v3_json ? handlers_.get_ui_tree_v3_json() : std::string{};
+                return result.empty() ? error_response(command.id, "unsupported") : ok_response(command.id, result);
             }
             if (command.type == "get_ui_tree") {
                 return ok_response(command.id, handlers_.get_ui_tree_json());
@@ -1698,7 +1731,8 @@ private:
                     : error_response(command.id, "Gua game input rejected: " + std::string(game_input_error_name(request_id)));
             }
             if (handlers_.enqueue_action && (command.type == "click_node" || command.type == "focus_node" || command.type == "press_key" ||
-                command.type == "set_value" || command.type == "set_checked" || command.type == "select" || command.type == "scroll")) {
+                command.type == "set_value" || command.type == "set_checked" || command.type == "select" || command.type == "scroll" ||
+                command.type == "expand" || command.type == "collapse")) {
                 if (command.guarded && guarded_requests.size() >= 256) return error_response(command.id, "guarded_request_limit");
                 const long long request_id = handlers_.enqueue_action(gua::ws::ActionCommand {
                     command.type, command.node_id, command.value, command.delta_x, command.delta_y, command.bool_value,

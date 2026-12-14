@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { readFileSync } from "node:fs";
 import { spatialTools, spatialBatchArguments, type GuaSpatialAdvertisement, type GuaSpatialBatch, type GuaSpatialBatchResult } from "gua-world-tools";
 import { isSpatialBatchResult } from "./spatial-result.js";
-import { ObserveWireRejectionError, decodeObserveWireResponse, observeTools, observeSubscriptionId, parseObserveTransport } from "gua-value-tools";
+import { matchesUiCompletion, ObserveWireRejectionError, decodeObserveWireResponse, observeTools, observeSubscriptionId, parseObserveTransport } from "gua-value-tools";
 
 import {
   guaPhysicalKeyboardCodes,
@@ -60,6 +60,9 @@ interface GuaNodeState {
   hovered?: boolean;
   pressed?: boolean;
   checked?: boolean;
+  selected?: boolean;
+  expanded?: boolean;
+  modal?: boolean;
   value?: number | string | boolean | null;
 }
 
@@ -76,6 +79,7 @@ interface GuaNode {
 }
 
 interface GuaUiTree {
+  schemaVersion?: 2 | 3;
   sessionEpoch?: number;
   frameSequence?: number;
   revision?: number;
@@ -168,6 +172,9 @@ export const guaMcpTools = [
   "get_spatial_info", "query_spatial_batch",
   "get_observe_snapshot", "subscribe_observations", "poll_observations", "unsubscribe_observations",
   "get_ui_tree",
+  "get_ui_tree_v3",
+  "expand",
+  "collapse",
   "get_world_object_tree",
   "find_world_objects",
   "wait_for_world_object",
@@ -563,6 +570,13 @@ async function executeTool(
     }
     case "get_ui_tree":
       return bridge.getUiTree();
+    case "get_ui_tree_v3":
+      if (Object.keys(args).length) throw new Error("invalid_request");
+      return bridge.getUiTreeV3(signal);
+    case "expand":
+    case "collapse":
+      if (Object.keys(args).some(key => key !== "nodeId")) throw new Error("invalid_request");
+      return performAndRecord(bridge, automation, { action: name, nodeId: readStringArg(args, "nodeId") }, 10000, signal);
     case "get_world_object_tree":
       return bridge.getWorldObjectTree();
     case "find_world_objects":
@@ -833,21 +847,33 @@ async function performAndRecord(
   timeoutMs = 10000,
   signal?: AbortSignal,
 ): Promise<{ ok: true; requestId?: number; completion?: GuaActionEvent }> {
+  const expansion = input.action === "expand" || input.action === "collapse";
   let before: GuaUiTree;
-  try { before = await bridge.getUiTree(); }
+  let submit: (onSent: (socket: WebSocket, id: number) => void) => Promise<GuaActionReceipt | null>;
+  try {
+    if (expansion) {
+      const pending = await bridge.prepareTreeAction(input, signal);
+      before = pending.tree;
+      submit = pending.submit;
+    } else {
+      before = await bridge.getUiTree();
+      submit = onSent => bridge.performAction(input, onSent);
+    }
+  }
   catch (error) {
-    if (error instanceof RpcFailure) throw error;
+    if (error instanceof RpcFailure || error instanceof BridgeRejectionError) throw error;
     throw new GuaActionOutcomeError("before_send", false);
   }
   throwIfAborted(signal);
   let sent: { socket: WebSocket; id: number } | undefined;
   let receipt: GuaActionReceipt | null;
   try {
-    receipt = await bridge.performAction(input, (socket, id) => { sent = { socket, id }; });
+    receipt = await submit((socket, id) => { sent = { socket, id }; });
   } catch (error) {
     if (error instanceof BridgeRejectionError || error instanceof RpcFailure) throw error;
     throw new GuaActionOutcomeError(sent ? "awaiting_receipt" : "before_send", sent !== undefined, undefined, sent?.id);
   }
+  if (expansion && receipt === null) throw new GuaActionOutcomeError("awaiting_receipt", true, undefined, sent?.id);
   if (receipt !== null && (!isRecord(receipt) || !Number.isSafeInteger(receipt.requestId) || receipt.requestId <= 0)) {
     throw new GuaActionOutcomeError("awaiting_receipt", true, undefined, sent?.id);
   }
@@ -856,6 +882,9 @@ async function performAndRecord(
   try {
     completion = receipt === null ? undefined : await bridge.waitForAction(receipt.requestId, timeoutMs, sent?.socket);
     if (completion === undefined) after = await bridge.getUiTree(sent?.socket);
+    else if (!matchesUiCompletion(input, completion, expansion) ||
+        (before.sessionEpoch !== undefined && completion.sessionEpoch !== undefined && completion.sessionEpoch !== before.sessionEpoch))
+      throw new Error("Mismatched Gua action completion.");
   } catch (error) {
     if (error instanceof RpcFailure) throw error;
     throw new GuaActionOutcomeError(receipt === null ? "awaiting_observation" : "awaiting_completion", true, receipt?.requestId, sent?.id);
@@ -954,7 +983,7 @@ async function resolveTarget(bridge: GuaBridgeClient, step: RecordingStep): Prom
   const target = step.target as NonNullable<RecordingStep["target"]>;
   if (target.currentFocus === true) return undefined;
   if (target.id !== undefined) return target.id;
-  const tree = await bridge.getUiTree();
+  const tree = target.role === "tree" || target.role === "treeitem" ? await bridge.getUiTreeV3() : await bridge.getUiTree();
   const candidates = tree.nodes.filter((node) => node.role === target.role &&
     (target.name === undefined || node.label === target.name) &&
     (target.scope === undefined || isDescendantOf(node, target.scope, tree.nodes)));
@@ -966,7 +995,7 @@ async function resolveTarget(bridge: GuaBridgeClient, step: RecordingStep): Prom
 
 function isDescendantOf(node: GuaNode, scopeId: string, nodes: GuaNode[]): boolean {
   let parentId = node.parentId;
-  while (parentId !== undefined) {
+  for (let depth = 0; parentId !== undefined && depth < nodes.length; ++depth) {
     if (parentId === scopeId) return true;
     parentId = nodes.find((candidate) => candidate.id === parentId)?.parentId;
   }
@@ -1015,6 +1044,7 @@ function actionCommandType(action: RecordedAction): BridgeCommandInput["type"] {
     case "set_checked": return "set_checked";
     case "select": return "select";
     case "scroll": return "scroll";
+    case "expand": case "collapse": return action;
     case "press_key": return "press_key";
     case "game_input": throw new Error("game_input uses its recorded operation directly.");
   }
@@ -1165,6 +1195,32 @@ export class GuaBridgeClient {
     return this.request<GuaUiTree>({ type: "get_ui_tree" }, this.requestTimeoutMs, undefined, ownerSocket);
   }
 
+  async getUiTreeV3(signal?: AbortSignal): Promise<GuaUiTree> {
+    return (await this.extendedSnapshot(false, signal)).tree;
+  }
+
+  // Never reconnect between observing an item and dispatching to its ID.
+  async prepareTreeAction(input: SemanticActionInput, signal?: AbortSignal) {
+    if (input.action !== "expand" && input.action !== "collapse") throw new Error("Expected a tree item action.");
+    if (!input.nodeId || input.value !== undefined || input.checked !== undefined || input.key !== undefined ||
+        input.sensitive || input.deltaX || input.deltaY || input.modifiers || input.scrollUnit)
+      throw new Error("Branch commands require only a nodeId.");
+    const { tree, socket } = await this.extendedSnapshot(true, signal);
+    return { tree, submit: (onSent?: (socket: WebSocket, id: number) => void) =>
+      this.sendAction({ action: input.action, nodeId: input.nodeId }, onSent, socket, signal) };
+  }
+
+  private async extendedSnapshot(requireItems: boolean, signal?: AbortSignal) {
+    const socket = await this.connectForRequest("get_version", this.requestTimeoutMs, signal);
+    const version = await this.request<{ capabilities?: string[] }>({ type: "get_version" }, this.requestTimeoutMs, signal, socket);
+    if (!Array.isArray(version?.capabilities) || !version.capabilities.includes("semantic_ui_tree_v3") ||
+        (requireItems && !version.capabilities.includes("ui_tree_items_v1")))
+      throw new BridgeRejectionError("unsupported: UI Tree v3 is unavailable.");
+    const tree = await this.request<GuaUiTree>({ type: "get_ui_tree_v3" }, this.requestTimeoutMs, signal, socket);
+    if (tree.schemaVersion !== 3 || !Array.isArray(tree.nodes)) throw new Error("Expected a UI Tree v3 snapshot.");
+    return { tree, socket };
+  }
+
   async getWorldObjectTree(): Promise<GuaWorldObjectTree> {
     return this.request<GuaWorldObjectTree>({ type: "get_world_object_tree" });
   }
@@ -1282,6 +1338,13 @@ export class GuaBridgeClient {
   }
 
   async performAction(input: SemanticActionInput, onSent?: (socket: WebSocket, id: number) => void): Promise<GuaActionReceipt | null> {
+    if (input.action === "expand" || input.action === "collapse")
+      return (await this.prepareTreeAction(input)).submit(onSent);
+    return this.sendAction(input, onSent);
+  }
+
+  private sendAction(input: SemanticActionInput, onSent?: (socket: WebSocket, id: number) => void,
+    socket?: WebSocket, signal?: AbortSignal): Promise<GuaActionReceipt | null> {
     const type = actionCommandType(input.action);
     return this.request<GuaActionReceipt | null>(compactResult({
       type,
@@ -1294,7 +1357,7 @@ export class GuaBridgeClient {
       deltaY: input.deltaY,
       scrollUnit: input.scrollUnit,
       sensitive: input.sensitive,
-    }) as BridgeCommandInput, this.requestTimeoutMs, undefined, undefined, onSent);
+    }) as BridgeCommandInput, this.requestTimeoutMs, signal, socket, onSent);
   }
 
   async waitForAction(requestId: number, timeoutMs: number, ownerSocket = this.socket): Promise<GuaActionEvent> {
@@ -1576,7 +1639,7 @@ type BridgeCommandInput =
   | { type: "poll_spatial_batch" | "cancel_spatial_batch"; batchId: number }
   | { type: "get_version" | "get_observe_snapshot" | "subscribe_observations" }
   | { type: "poll_observations" | "unsubscribe_observations"; subscriptionId: number }
-  | { type: "get_ui_tree" }
+  | { type: "get_ui_tree" | "get_ui_tree_v3" }
   | { type: "get_world_object_tree" }
   | { type: "query_world_objects"; worldId?: string; kind?: string; label?: string; tag?: string; parentId?: string; directChild?: number; visibleToPlayer?: number; active?: number; stateKey?: string; stateType?: number; stateString?: string; stateNumber?: number; stateBool?: boolean; relativeToObjectId?: string; maxDistance?: number; limit?: number }
   | { type: "get_logs" }
@@ -1592,7 +1655,7 @@ type BridgeCommandInput =
   | { type: "clock_install"; initialTimeMs?: number; stepMs?: number }
   | { type: "clock_run_for"; durationMs: number; stepMs?: number }
   | {
-      type: "click_node" | "focus_node" | "set_value" | "set_checked" | "select" | "scroll" | "press_key";
+      type: "click_node" | "focus_node" | "set_value" | "set_checked" | "select" | "scroll" | "press_key" | "expand" | "collapse";
       nodeId?: string;
       value?: string;
       checked?: boolean;

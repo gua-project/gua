@@ -25,7 +25,7 @@
   },
   "additionalProperties": false,
   "$defs": {
-    "action": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"] },
+    "action": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse"] },
     "request": { "type": "object", "required": ["requestId", "action", "nodeId", "value", "sensitive"], "properties": { "requestId": { "type": "integer", "minimum": 1 }, "action": { "$ref": "#/$defs/action" }, "nodeId": { "type": "string" }, "value": { "type": "string" }, "sensitive": { "type": "boolean" } }, "additionalProperties": false },
     "history": {
       "type": "object",

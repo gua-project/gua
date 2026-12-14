@@ -38,7 +38,7 @@ foreach($case in @(@{mode='off';flavor='shipping';remote='OFF'},@{mode='testing'
     if(!(Test-Path $wasm)){throw 'Missing Web GDE side module.'}
     Copy-Item $wasm (Join-Path $dest 'gua.wasm')
     $members=@('gua.wasm')
-    foreach($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd') {Copy-Item (Join-Path $root "examples/godot-gdscript/addons/gua/$name") $dest;$members+=$name}
+    foreach($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd') {Copy-Item (Join-Path $root "examples/godot-gdscript/addons/gua/$name") $dest;$members+=$name}
     if($case.remote -eq 'ON'){Copy-Item (Join-Path $root 'examples/godot-gdscript/addons/gua/gua_webmcp_bridge.gd') $dest;$members+='gua_webmcp_bridge.gd'}
     foreach($name in $members){$files.Add(@{path=$name;sha256=(Get-FileHash (Join-Path $dest $name)).Hash.ToLowerInvariant()})}
     @{schemaVersion=1;engineBuildKind='release';build=$identity;files=$files}|ConvertTo-Json -Depth 12|Set-Content (Join-Path $dest 'gua-build-manifest.json') -Encoding utf8NoBOM

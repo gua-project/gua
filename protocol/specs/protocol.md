@@ -61,10 +61,13 @@ accepts commands that interact with nodes in that tree.
 ## UI Tree
 
 A UI tree response describes one frame or snapshot of runtime UI state.
+The [composite UI contract](composite-ui.md) defines the opt-in v3 read,
+role and action table, binding lifetime, tree items, menus and dialogs.
+The ordinary `get_ui_tree` read continues to return v2.
 
 - `screen`: logical screen name, such as `title` or `settings`
 - `nodes`: flat list of semantic UI nodes
-- `schemaVersion`: currently `2`
+- `schemaVersion`: `2` for the original read, `3` for `get_ui_tree_v3`
 - `frameSequence`: increments once for every completed host frame
 - `revision`: increments only when the semantic screen or node content changes
 - `sessionEpoch`: identifies the current test-isolation session and increments after every successful context reset
@@ -92,7 +95,8 @@ staged frame with multiple focused nodes. Sensitive controls continue to omit te
 `frameSequence` and `revision` have different purposes. Rebuilding the same
 semantic tree in consecutive frames increments `frameSequence` but leaves
 `revision` unchanged. Changing the screen, node membership, hierarchy, bounds,
-text, value, state, or actions increments `revision` at `end_frame`.
+text, value, state, actions or a published binding generation increments
+`revision` at `end_frame`.
 
 Frame construction is transactional. `begin_frame` creates a private staging
 frame, registration functions update only that staging frame, and `end_frame`
@@ -232,6 +236,9 @@ and later engine adapters own the engine-specific reflection details.
 | Godot `ItemList` | `list` + `listitem` children | stable derived child id, parentId, text, selected |
 | Godot `TabContainer` | `tablist` + `tab` children | stable derived child id, parentId, text, selected |
 | Godot `ScrollContainer` | `scrollarea` | bounds, visible, enabled, scroll action |
+| Godot `Tree`, UI Toolkit `TreeView`, custom tree | `tree` + `treeitem` | model key, hierarchy, selected, expanded on branches |
+| Godot `MenuButton` / `PopupMenu`, registered runtime menu | `menu` + `menuitem` | owner, commands, submenus, enabled, checked when known |
+| Godot `AcceptDialog` / `ConfirmationDialog`, registered overlay | `dialog` + `text` and `button` | title, body, known modal state, actual buttons |
 
 ## Semantic selectors
 
@@ -407,6 +414,9 @@ Initial command types:
 - `select`
 - `scroll`
 
+The [negotiated UI extension](composite-ui.md) adds `get_ui_tree_v3` and
+the branch commands `expand` and `collapse`.
+
 ### Semantic game actions and raw input (v1)
 
 `game-input-actions.schema.json` describes the host-registered action map. It
@@ -512,7 +522,7 @@ Semantic actions follow `enqueue -> consume -> host action -> observed event`. E
 
 The core captures `sessionEpoch`, `frameSequence`, and `revision` when the adapter emits completion; additive v3 event APIs and remote responses preserve that metadata even when polled later. Callers must still wait for the expected semantic state: action completion proves host processing, while `WaitForStateAsync` repeatedly obtains fresh snapshots until its predicate succeeds.
 
-The v1 action names map directly to the additive C ABI action enum: `click`, `focus`, `set_value`, `set_checked`, `select`, `scroll`, and `press_key`. Enqueue validation distinguishes `node_not_found`, `hidden`, `disabled`, `unsupported`, and `invalid_value`. Existing click functions remain compatibility wrappers over the generic queue.
+The v1 action names map directly to the additive C ABI action enum: `click`, `focus`, `set_value`, `set_checked`, `select`, `scroll`, and `press_key`. Opt-in tree adapters also accept `expand` and `collapse`. Enqueue validation distinguishes `node_not_found`, `hidden`, `disabled`, `unsupported`, and `invalid_value`. Existing click functions remain compatibility wrappers over the generic queue.
 
 A caller that abandons an accepted action may cancel it by request ID while it
 is still queued. Cancellation returns `cancelled`, `not_found`, or `in_flight`;
@@ -631,7 +641,9 @@ package can be launched with `bunx gui-mcp@latest mcp`.
 
 MCP tools:
 
-- `get_ui_tree`: returns the current semantic UI tree
+- `get_ui_tree`: returns the current v2 semantic UI tree
+- `get_ui_tree_v3` returns the negotiated extended tree
+- `expand` and `collapse` request the target state of a tree branch
 - `get_world_object_tree`, `find_world_objects`, `wait_for_world_object`: observe the host-authorized World Object Tree
 - `click_node`, `focus_node`, `set_value`, `set_checked`, `select`, `scroll`, `press_key`: invoke protocol v1 semantic actions
 - `wait_for_node`: polls `get_ui_tree` until a node id appears
@@ -664,7 +676,8 @@ block; browser serialization remains a transport detail.
 
 The browser-safe surface shares the base tool names and semantics for
 `get_ui_tree`, v1 semantic actions, `wait_for_node`, and optional
-`get_screenshot` with `gui-mcp`. When the engine reports an initialized game
+`get_screenshot` with `gui-mcp`. A v3 port adds `get_ui_tree_v3` and
+a tree-capable v3 port also adds `expand` and `collapse`. When the engine reports an initialized game
 input pump and cleanup route, it also exposes the Issue 77 Semantic Game Action
 and Raw Input tools matching the active capability set. Transport-specific definitions may add
 requirements that do not cross the browser boundary; for example, `gui-mcp`

@@ -20,11 +20,30 @@ Json read(gua_testing_client& client, std::string_view type, const Budget& budge
     auto* ctx = client.context;
     return capture([&](char* data, int n) {
         if (type == "get_ui_tree") return gua_copy_ui_tree_json(ctx, data, n);
+        if (type == "get_ui_tree_v3") return gua_copy_ui_tree_v3_json(ctx, data, n);
         if (type == "get_world_object_tree") return gua_copy_world_object_tree_json(ctx, GUA_OBSERVATION_PROFILE_DEBUG, data, n);
         if (type == "get_diagnostics") return gua_copy_diagnostics_json(ctx, data, n);
         if (type == "get_screenshot") return gua_copy_screenshot_json(ctx, data, n);
         invalid("invalid_read");
     }, budget);
+}
+
+bool supports_composite_ui(gua_testing_client& client, const Budget& budget, std::string_view feature = {})
+{
+    if (!client.remote) return true;
+    try {
+        const auto version = read(client, "get_version", budget);
+        const auto& features = field(version, "capabilities", Json::array).items;
+        const auto supports = [&](std::string_view name) {
+            return std::any_of(features.begin(), features.end(), [&](const Json& item) {
+                return of(item, Json::string).text == name;
+            });
+        };
+        return supports("semantic_ui_tree_v3") && (feature.empty() || supports(feature));
+    } catch (const Failure& failure) {
+        if (failure.code != GUA_TESTING_UNSUPPORTED) throw;
+        return false;
+    }
 }
 
 // Flatten the public protocol selector once for the Core and bridge descriptors.
@@ -97,7 +116,7 @@ void validate_arguments(const Json& arguments, int action, bool guarded)
         break;
     case GUA_ACTION_SELECT:
         allow(arguments, {"value"});
-        require(!text(arguments, "value").empty(), "missing_value");
+        if (find(arguments, "value")) require(!text(arguments, "value").empty(), "missing_value");
         break;
     case GUA_ACTION_SET_CHECKED:
         allow(arguments, {"checked"});
@@ -127,6 +146,8 @@ struct Operation {
     uint64_t request = 0, epoch = 0, revision = 0, frame = 0;
     int action = 0, host_error = 0;
     std::string node, screen;
+    const char* ui_command = "get_ui_tree";
+    bool select_item = false;
     bool sent = false, confirmed = false;
     std::optional<DispatchGuard> guard;
 
@@ -154,10 +175,24 @@ struct Operation {
     Json resolve_nodes(const Json& selector, const Json& filter, std::string_view op)
     {
         for (;;) {
-            auto before = read(client, "get_ui_tree", budget);
+            auto before = read(client, ui_command, budget);
             observe(before);
             auto query = query_nodes(client, selector, budget);
-            auto after = read(client, "get_ui_tree", budget);
+            // An ID, text or pattern lookup can discover a row without a
+            // role filter. Resolve it against a fresh pair of full snapshots.
+            if (std::string_view(ui_command) == "get_ui_tree" && flag(query, "valid")) {
+                const auto& matches = field(query, "matches", Json::array).items;
+                if (std::any_of(matches.begin(), matches.end(), [](const Json& match) {
+                        const auto role = text(match, "role");
+                        return role == "tree" || role == "treeitem";
+                    })) {
+                    if (!supports_composite_ui(client, budget, "ui_tree_items_v1"))
+                        throw Failure{GUA_TESTING_UNSUPPORTED, "ui_tree_v3_unavailable"};
+                    ui_command = "get_ui_tree_v3";
+                    continue;
+                }
+            }
+            auto after = read(client, ui_command, budget);
             observe(after);
             auto decision = resolve(before, query, after, filter);
             budget.check();
@@ -168,7 +203,14 @@ struct Operation {
             if (flag(payload, "stable")) {
                 node = ids.size() == 1 ? ids.front().text : "";
                 if (op == "query" || (op == "hidden" ? !flag(payload, "visible") : decision.status == GUA_TESTING_OK)) {
-                    if (op == "act") return {};
+                    if (op == "act") {
+                        if (select_item) {
+                            const auto& nodes = after.at("nodes").items;
+                            const auto item = std::find_if(nodes.begin(), nodes.end(), [&](const Json& n) { return text(n, "id") == node; });
+                            require(item != nodes.end() && text(*item, "role") == "treeitem", "missing_value");
+                        }
+                        return {};
+                    }
                     auto result = summary();
                     if (op == "query" || op == "resolve") {
                         // Return this same completed frame. A fourth read could associate
@@ -304,10 +346,12 @@ struct Operation {
     {
         allow(command, {"op", "selector", "filter", "action", "arguments", "timeoutMs", "pollMs", "currentFocus", "guard"});
         const auto op = text(command, "op");
-        if (op == "tree" || op == "world" || op == "diagnostics" || op == "screenshot") {
+        if (op == "tree" || op == "tree_v3" || op == "world" || op == "diagnostics" || op == "screenshot") {
             allow(command, {"op", "timeoutMs", "pollMs"});
             stage = "observation";
-            auto result = read(client, op == "tree" ? "get_ui_tree" : op == "world" ? "get_world_object_tree" :
+            if (op == "tree_v3" && !supports_composite_ui(client, budget))
+                throw Failure{GUA_TESTING_UNSUPPORTED, "ui_tree_v3_unavailable"};
+            auto result = read(client, op == "tree_v3" ? "get_ui_tree_v3" : op == "tree" ? "get_ui_tree" : op == "world" ? "get_world_object_tree" :
                 op == "diagnostics" ? "get_diagnostics" : "get_screenshot", budget);
             budget.check();
             of(result, Json::object);
@@ -325,7 +369,7 @@ struct Operation {
             action = action_type(text(command, "action"));
             if (!focused) filter.fields["action"] = num(action);
         }
-        const Json args = find(command, "arguments") ? field(command, "arguments", Json::object) : obj();
+        Json args = find(command, "arguments") ? field(command, "arguments", Json::object) : obj();
         if (dispatch) {
             validate_arguments(args, action, find(command, "guard") != nullptr);
             if (auto* expected = find(command, "guard")) guard = verify_guard(client, *expected, budget);
@@ -337,9 +381,23 @@ struct Operation {
         } else {
             auto selector = compile_selector(field(command, "selector", Json::object));
             require(op != "hidden" || filter.fields.empty(), "invalid_hidden_filter");
+            select_item = dispatch && action == GUA_ACTION_SELECT && !find(args, "value");
+            const auto role = text(selector, "role");
+            const auto by_action = text(filter, "byAction");
+            const bool extended = role == "tree" || role == "treeitem" || action >= GUA_ACTION_EXPAND ||
+                select_item || by_action == "expand" || by_action == "collapse" || find(filter, "expanded") || find(filter, "modal");
+            if (extended) {
+                const auto feature = find(filter, "modal") ? "ui_dialog_v1" : "ui_tree_items_v1";
+                if (!supports_composite_ui(client, budget, feature))
+                    throw Failure{GUA_TESTING_UNSUPPORTED, "ui_tree_v3_unavailable"};
+                ui_command = "get_ui_tree_v3";
+            }
             auto resolved = resolve_nodes(selector, filter, op);
             if (!dispatch) return ok(resolved);
+            const auto resolved_id = node;
             resolve_nodes(selector, filter, op);
+            if (node != resolved_id) throw Failure{GUA_TESTING_REJECTED, "target_changed", GUA_ACTION_ERROR_NODE_NOT_FOUND};
+            if (select_item) args.fields["value"] = str(node);
         }
         enqueue(args, focused);
         return begin_only ? ok(summary()) : finish(args, focused, false);
@@ -518,7 +576,7 @@ gua_testing_result_t* gua_testing_next_event_v1(gua_testing_client_t* client, co
                       "sessionEpoch", "frameSequence", "revision"});
         auto action = numeric<int>(event.at("action"));
         const bool success = field(event, "succeeded", Json::boolean).text == "true";
-        require(action >= GUA_ACTION_CLICK && action <= GUA_ACTION_PRESS_KEY &&
+        require(action >= GUA_ACTION_CLICK && action <= GUA_ACTION_COLLAPSE &&
             success == (numeric<int>(event.at("error")) == 0), "invalid_event");
         for (auto key : {"requestId", "sessionEpoch", "frameSequence", "revision"}) numeric<uint64_t>(event.at(key));
         field(event, "nodeId", Json::string);

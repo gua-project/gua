@@ -24,6 +24,16 @@ public sealed class GuaRecorder
         RecordAsync(GuaRecordedAction.click, target, waitCondition: waitCondition, timeout: timeout,
             pollInterval: pollInterval, cancellationToken: cancellationToken);
 
+    public Task<GuaActionEvent> ExpandAsync(GuaRecordingTarget target, string? waitCondition = null,
+        TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        RecordAsync(GuaRecordedAction.expand, target, waitCondition: waitCondition, timeout: timeout,
+            pollInterval: pollInterval, cancellationToken: cancellationToken);
+
+    public Task<GuaActionEvent> CollapseAsync(GuaRecordingTarget target, string? waitCondition = null,
+        TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        RecordAsync(GuaRecordedAction.collapse, target, waitCondition: waitCondition, timeout: timeout,
+            pollInterval: pollInterval, cancellationToken: cancellationToken);
+
     public Task<GuaActionEvent> FocusAsync(GuaRecordingTarget target, string? waitCondition = null,
         TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
         RecordAsync(GuaRecordedAction.focus, target, waitCondition: waitCondition, timeout: timeout,

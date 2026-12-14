@@ -11,7 +11,7 @@ using UnityEngine.UIElements;
 using GuaUnityWorldObject = Gua.Unity.GuaWorldObject;
 using Object = UnityEngine.Object;
 
-public static class GuaUnityFixture
+public static partial class GuaUnityFixture
 {
     private static readonly Color Background = new(0.30f, 0.30f, 0.30f, 1f);
     private static readonly Color ButtonNormal = new(0.16f, 0.16f, 0.16f, 1f);
@@ -74,6 +74,14 @@ public static class GuaUnityFixture
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1280, 720);
         scaler.matchWidthOrHeight = 0.5f;
+
+        var composite = Environment.GetEnvironmentVariable("GUA_COMPOSITE_UI");
+        if (composite is "toolkit" or "ugui")
+        {
+            canvasObject.GetComponent<GuaScreen>().Value = "saves";
+            _ = new SaveFixture(canvas, composite == "toolkit");
+            return;
+        }
 
         var background = Rect("Background", canvasObject.transform, Vector2.zero, new Vector2(1280, 720));
         Stretch(background);

@@ -60,6 +60,14 @@ impl Locator {
         self.filter["checked"] = value.into();
         self
     }
+    pub fn expanded(mut self, value: bool) -> Self {
+        self.filter["expanded"] = value.into();
+        self
+    }
+    pub fn modal(mut self, value: bool) -> Self {
+        self.filter["modal"] = value.into();
+        self
+    }
     pub fn selected(mut self, value: bool) -> Self {
         self.filter["selected"] = value.into();
         self
@@ -144,7 +152,7 @@ impl Locator {
         let mut command = self.command("act");
         command["action"] = gesture.action().name().into();
         command["arguments"] = match gesture {
-            Gesture::Click | Gesture::Focus => json!({}),
+            Gesture::Click | Gesture::Focus | Gesture::Expand | Gesture::Collapse => json!({}),
             Gesture::SetValue { value, sensitive } => json!({"value":value,"sensitive":sensitive}),
             Gesture::SetChecked(checked) => json!({"checked":checked}),
             Gesture::Select(value) => json!({"value":value}),
@@ -160,6 +168,18 @@ impl Locator {
     }
     pub fn act_async(&self, client: &Client, gesture: Gesture<'_>, wait: &Wait) -> Result<Pending> {
         client.execute_async(self.action_command(gesture), wait)
+    }
+    pub fn expand(&self, client: &Client, wait: &Wait) -> Result<Report> {
+        self.act(client, Gesture::Expand, wait)
+    }
+    pub fn collapse(&self, client: &Client, wait: &Wait) -> Result<Report> {
+        self.act(client, Gesture::Collapse, wait)
+    }
+    /// Resolve a treeitem and select that same ID. Other roles require a value.
+    pub fn select_item(&self, client: &Client, wait: &Wait) -> Result<Report> {
+        let mut command = self.command("act");
+        command["action"] = Action::Select.name().into();
+        client.execute(command, wait)
     }
     pub fn click(&self, client: &Client, wait: &Wait) -> Result<Report> {
         self.act(client, Gesture::Click, wait)

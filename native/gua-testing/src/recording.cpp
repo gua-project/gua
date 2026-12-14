@@ -212,7 +212,8 @@ Json recorded_action(const Json& result, const Json& args, uint64_t pre_revision
         {"sensitive", result.at("sensitive")}, {"target", target}});
     if (!flag(result, "sensitive")) {
         if (action == GUA_ACTION_SET_CHECKED) step.fields["value"] = str(args.at("checked").text);
-        if (action == GUA_ACTION_SELECT || action == GUA_ACTION_SET_VALUE) step.fields["value"] = args.at("value");
+        if (action == GUA_ACTION_SELECT && !find(args, "value")) step.fields["value"] = result.at("nodeId");
+        else if (action == GUA_ACTION_SELECT || action == GUA_ACTION_SET_VALUE) step.fields["value"] = args.at("value");
         if (action == GUA_ACTION_PRESS_KEY) {
             step.fields["value"] = args.at("key");
             step.fields["modifiers"] = num(get<unsigned>(args, "modifiers"));

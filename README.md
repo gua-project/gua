@@ -152,6 +152,19 @@ x64, Linux x64, Intel macOS, and Apple Silicon macOS with Mono; IL2CPP, Unity
 IMGUI, and EditorWindow automation are not supported. See [Unity 6 desktop Mono](#unity-6-desktop-mono)
 for installation and verification details.
 
+## Trees, runtime menus and dialogs
+
+Open a folder, select a save, choose Delete in a submenu and cancel or confirm
+inside the front dialog. Godot `Tree`, `PopupMenu`, `AcceptDialog` and
+UI Toolkit `TreeView` are collected automatically. Custom Unity menus,
+overlays and uGUI trees use optional providers with existing game controls.
+See the [supported actions and compatibility table](protocol/specs/composite-ui.md),
+[shared C# scenario](bindings/dotnet/tests/CompositeUiScenario.cs),
+[Godot scene](examples/godot-gdscript/README.md#save-management-scene) and
+[Unity fixture](examples/unity-smoke/README.md#save-management-fixture).
+The original `get_ui_tree` returns v2. Use the negotiated `get_ui_tree_v3`
+for branch and modal state.
+
 ## NuGet Packages
 
 See the [external distribution contract](docs/distribution-contract.md) for pinned

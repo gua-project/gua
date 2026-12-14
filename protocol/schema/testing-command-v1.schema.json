@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["op"],
   "properties": {
-    "op": { "enum": ["tree", "world", "diagnostics", "screenshot", "query", "resolve", "hidden", "actionable", "act", "game_input", "release_inputs"] },
+    "op": { "enum": ["tree", "tree_v3", "world", "diagnostics", "screenshot", "query", "resolve", "hidden", "actionable", "act", "game_input", "release_inputs"] },
     "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 2147483647, "default": 1000 },
     "pollMs": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 10 },
     "selector": { "$ref": "selector.schema.json" },
@@ -16,6 +16,8 @@
       "additionalProperties": false,
       "properties": {
         "focused": { "type": "boolean" },
+        "expanded": { "type": "boolean" },
+        "modal": { "type": "boolean" },
         "selected": { "type": "boolean" },
         "checked": { "type": "boolean" },
         "byAction": { "type": "string" },
@@ -39,12 +41,12 @@
     "operation": { "enum": ["press_game_input_action", "set_game_input_action", "release_game_input_action",
       "key_down", "key_up", "press_physical_key", "pointer_move", "pointer_button_down", "pointer_button_up",
       "pointer_wheel", "gamepad_button_down", "gamepad_button_up", "set_gamepad_axis", "reset_gamepad", "text_input"] },
-    "action": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"] },
+    "action": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse"] },
     "arguments": { "type": "object" }
   },
   "allOf": [
     {
-      "if": { "properties": { "op": { "enum": ["tree", "world", "diagnostics", "screenshot", "game_input", "release_inputs"] } } },
+      "if": { "properties": { "op": { "enum": ["tree", "tree_v3", "world", "diagnostics", "screenshot", "game_input", "release_inputs"] } } },
       "then": { "properties": { "selector": false, "filter": false } },
       "else": {
         "if": { "required": ["currentFocus"], "properties": { "currentFocus": { "const": true } } },
@@ -80,15 +82,15 @@
       "if": { "properties": { "op": { "const": "act" } } },
       "then": {
         "oneOf": [
-          { "properties": { "action": { "enum": ["click", "focus"] }, "arguments": { "maxProperties": 0 } } },
+          { "properties": { "action": { "enum": ["click", "focus", "expand", "collapse"] }, "arguments": { "maxProperties": 0 } } },
           { "required": ["arguments"], "properties": {
             "action": { "const": "set_value" },
             "arguments": { "required": ["value"], "additionalProperties": false,
               "properties": { "value": { "type": "string" }, "sensitive": { "type": "boolean" } } }
           } },
-          { "required": ["arguments"], "properties": {
+          { "properties": {
             "action": { "const": "select" },
-            "arguments": { "required": ["value"], "additionalProperties": false,
+            "arguments": { "additionalProperties": false,
               "properties": { "value": { "type": "string", "minLength": 1 } } }
           } },
           { "required": ["arguments"], "properties": {

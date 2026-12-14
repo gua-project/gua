@@ -1,0 +1,110 @@
+import { expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { resolve } from "node:path";
+import { WebSocketInspectorClient } from "../../packages/inspector/src/core";
+import { GuaBridgeClient, replayRecording } from "../../packages/mcp/src/index";
+import type { RecordingStep } from "../../packages/mcp/src/automation";
+
+const executable = process.env.GODOT_EXECUTABLE;
+const project = resolve(import.meta.dir, "../../examples/godot-gdscript");
+
+test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and host completions", async () => {
+  const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = String(reservation.port);
+  reservation.stop(true);
+  const url = "ws://127.0.0.1:" + port;
+  const host = spawn(executable!, ["--headless", "--path", project, "--quit-after", "2200", "res://CompositeUi.tscn"], {
+    windowsHide: true, env: { ...process.env, GUA_BRIDGE_PORT: port }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  for (const stream of [host.stdout, host.stderr]) stream.on("data", data => { output += data; });
+  const inspector = new WebSocketInspectorClient(url, 3000);
+  const mcp = new GuaBridgeClient(url, 3000);
+  const receipts = new Set<number>();
+  const confirmed = (id?: number) => {
+    expect(id).toBeGreaterThan(0);
+    expect(receipts.has(id!)).toBe(false);
+    receipts.add(id!);
+  };
+  try {
+    const started = performance.now();
+    while (!output.includes("Gua Inspector bridge listening on " + url)) {
+      if (host.exitCode !== null || performance.now() - started > 8000) throw new Error(output);
+      await Bun.sleep(25);
+    }
+    expect((await inspector.getUiTree()).schemaVersion).toBe(2);
+    const snapshot = await inspector.readCurrentUiTree();
+    expect(snapshot.schemaVersion).toBe(3);
+    const rows = snapshot.nodes.filter(n => n.role === "treeitem" && n.label === "Folder");
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    expect(row.state?.expanded).toBe(false);
+    // Bypass the typed clients. A default-valued extra field is still an
+    // invalid branch request and must not run a listener or allocate a receipt.
+    const raw = new WebSocket(url);
+    try {
+      const reply = await new Promise<unknown>((resolve, reject) => {
+        raw.onopen = () => raw.send(JSON.stringify({ id: 31, type: "expand", nodeId: row.id, checked: false }));
+        raw.onerror = () => reject(new Error("Raw bridge connection failed"));
+        raw.onmessage = event => {
+          const response = JSON.parse(String(event.data));
+          if (response.id === 31) resolve(response);
+        };
+      });
+      expect(reply).toEqual({ id: 31, ok: false, error: "invalid_request" });
+      expect((await inspector.getUiTreeV3()).nodes.find(n => n.id === row.id)?.state?.expanded).toBe(false);
+    } finally {
+      raw.close();
+    }
+    confirmed((await inspector.performAction({ action: "expand", nodeId: row.id })).requestId);
+    const opened = await mcp.getUiTreeV3();
+    const match = opened.nodes.filter(n => n.parentId === row.id && n.label === "Save 7");
+    expect(match).toHaveLength(1);
+    const slot = match[0]!.id;
+    const replay = async (...commands: Pick<RecordingStep, "action" | "target" | "value">[]) => {
+      const steps = commands.map((command, index) => ({ ...command, relativeMilliseconds: 0,
+        preRevision: 0, postRevision: 0, requestId: 101 + index, sensitive: false }));
+      const result = await replayRecording({ schemaVersion: 1, steps }, mcp, {}, "prefer_conditions", 3000);
+      expect(result.ok).toBe(true);
+      expect(result.steps).toHaveLength(steps.length);
+      result.steps.forEach((step, i) => {
+        expect(step.index).toBe(i);
+        expect(step.action).toBe(steps[i]!.action);
+        confirmed(step.requestId);
+      });
+    };
+    const folder = { role: "treeitem", name: "Folder" };
+    await replay({ action: "collapse", target: folder }, { action: "expand", target: folder },
+      { action: "select", target: { role: "treeitem", name: "Save 7", scope: row.id }, value: slot },
+      { action: "click", target: { role: "button", name: "Actions" } },
+      { action: "click", target: { role: "menuitem", name: "More" } },
+      { action: "click", target: { role: "menuitem", name: "Delete" } });
+    const overlay = await inspector.getUiTreeV3();
+    const dialogs = overlay.nodes.filter(n => n.role === "dialog" && n.visible);
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]!.state?.modal).toBe(true);
+    // The hidden nested dialog has a second Cancel. A descendant query
+    // must reject ambiguity rather than guessing which callback to run.
+    const owner = dialogs[0]!.id;
+    await expect(replay({ action: "click", target: { role: "button", name: "Cancel", scope: owner } }))
+      .rejects.toThrow("matched 2 nodes");
+    const cancel = overlay.nodes.filter(n => n.parentId === owner && n.label === "Cancel" && n.visible);
+    expect(cancel).toHaveLength(1);
+    await replay({ action: "click", target: { id: cancel[0]!.id } });
+    expect(receipts.size).toBe(8);
+    const result = await mcp.getUiTreeV3();
+    expect(result.nodes.filter(n => n.id === slot && n.state?.selected)).toHaveLength(1);
+    expect(result.nodes.some(n => n.text?.includes("delete=1 cancel=1 ok=0 top=0 disabled=0 saves=2"))).toBe(true);
+    expect(result.nodes.some(n => n.role === "dialog" && n.visible)).toBe(false);
+    expect(output).not.toContain("SCRIPT ERROR");
+  } finally {
+    inspector.close();
+    mcp.close();
+    if (host.exitCode === null && host.signalCode === null) {
+      const exit = once(host, "exit");
+      host.kill();
+      await exit;
+    }
+  }
+}, 25000);

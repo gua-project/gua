@@ -1,0 +1,23 @@
+{
+  "legacy": {
+    "schemaVersion": 2, "sessionEpoch": 1, "frameSequence": 7, "revision": 3, "screen": "saves",
+    "nodes": [
+      { "id": "saves", "role": "panel", "visible": true, "enabled": true, "bounds": {}, "actions": [] },
+      { "id": "confirm", "role": "dialog", "visible": false, "enabled": true, "bounds": {}, "actions": [] }
+    ]
+  },
+  "extended": {
+    "schemaVersion": 3, "sessionEpoch": 1, "frameSequence": 7, "revision": 3, "screen": "saves",
+    "nodes": [
+      { "id": "saves", "role": "tree", "visible": true, "enabled": true, "bounds": {}, "actions": ["scroll"] },
+      { "id": "saves/item/a~1b", "parentId": "saves", "role": "treeitem", "label": "Folder", "visible": true, "enabled": true, "bounds": { "x": 0, "y": 0, "w": 120, "h": 20 }, "state": { "selected": false, "expanded": false }, "actions": ["select", "expand", "collapse"] },
+      { "id": "saves/item/file", "parentId": "saves/item/a~1b", "role": "treeitem", "label": "Save", "visible": false, "enabled": true, "bounds": {}, "state": { "selected": true }, "actions": ["select"] },
+      { "id": "options", "role": "menu", "visible": true, "enabled": true, "bounds": {}, "actions": [] },
+      { "id": "options/item/11", "parentId": "options", "role": "menuitem", "visible": true, "enabled": true, "bounds": {}, "state": { "checked": false }, "actions": ["click"] },
+      { "id": "confirm", "role": "dialog", "visible": false, "enabled": true, "bounds": {}, "state": { "modal": true }, "actions": [] }
+    ]
+  },
+  "request": { "type": "expand", "nodeId": "saves/item/a~1b" },
+  "accepted": { "requestId": 17 },
+  "event": { "type": "expand", "timestampMs": 15, "requestId": 17, "nodeId": "saves/item/a~1b", "status": "succeeded" }
+}

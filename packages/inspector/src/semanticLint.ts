@@ -16,7 +16,7 @@ export interface SemanticLintReport {
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 function metadata(value: unknown, world: boolean): value is LintTreeMetadata {
-  return object(value) && value.schemaVersion === (world ? 1 : 2) && count(value.sessionEpoch) && value.sessionEpoch > 0 &&
+  return object(value) && (world ? value.schemaVersion === 1 : value.schemaVersion === 2 || value.schemaVersion === 3) && count(value.sessionEpoch) && value.sessionEpoch > 0 &&
     count(value.frameSequence) && count(value.revision) && typeof value[world ? "scene" : "screen"] === "string";
 }
 export function parseSemanticLintReport(value: unknown): SemanticLintReport {

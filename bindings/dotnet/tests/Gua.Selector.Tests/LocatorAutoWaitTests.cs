@@ -501,7 +501,7 @@ public sealed class LocatorAutoWaitTests
     [Test]
     public async Task AllActionsReturnObservedCompletionWithoutGuessingPostconditions()
     {
-        var context = new Fixture { Actions = ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"] };
+        var context = new Fixture { Actions = ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse"] };
         var query = GuaAssertions.Query(context).ByRole("button");
         await query.ClickAsync();
         query.Focus();
@@ -510,6 +510,8 @@ public sealed class LocatorAutoWaitTests
         await query.SelectAsync("option");
         query.Scroll(1, 2, 1);
         await query.PressKeyAsync("Enter", 2);
+        await query.ExpandAsync();
+        query.Collapse();
         Assert.That(context.Sent.Select(r => r.Action), Is.EqualTo(Enum.GetValues<GuaActionType>()));
         Assert.That(context.Sent[2].Sensitive, Is.True);
         Assert.That(context.Sent[3].BoolValue, Is.True);
@@ -559,12 +561,14 @@ public sealed class LocatorAutoWaitTests
             OnQuery?.Invoke(++QueryCount);
             return new(true, Ids.Select(id => new GuaNodeQueryMatch(id, "button", "Test", null)).ToArray());
         }
-        public string GetUiTreeJson()
+        public string GetUiTreeJson() => Tree(2);
+        public string GetUiTreeV3Json() => Tree(3);
+        private string Tree(int schemaVersion)
         {
             OnSnapshot?.Invoke(++_snapshots);
             return JsonSerializer.Serialize(new
         {
-            schemaVersion = 2, sessionEpoch = Epoch, frameSequence = QueryCount, revision = 1, screen = "fixture",
+            schemaVersion, sessionEpoch = Epoch, frameSequence = QueryCount, revision = 1, screen = "fixture",
             nodes = Ids.Select(id => new { id, role = "button", label = "Test", value = Value, visible = Visible, enabled = Enabled,
                 bounds = new { x = 0, y = 0, w = 1, h = 1 }, actions = Actions }),
             });

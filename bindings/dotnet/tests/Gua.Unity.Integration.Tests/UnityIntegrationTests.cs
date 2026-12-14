@@ -9,6 +9,28 @@ namespace Gua.Unity.Integration.Tests;
 [TestFixture]
 public sealed class UnityIntegrationTests
 {
+    [TestCase("toolkit", "debug")]
+    [TestCase("ugui", "debug")]
+    [TestCase("toolkit", "player")]
+    [TestCase("ugui", "player")]
+    [NonParallelizable]
+    public void CompositeUi(string adapter, string profile)
+    {
+        var player = Environment.GetEnvironmentVariable("GUA_UNITY_PLAYER");
+        var scene = Environment.GetEnvironmentVariable("GUA_UNITY_SCENE");
+        var editor = string.IsNullOrWhiteSpace(player);
+        if (editor && string.IsNullOrWhiteSpace(scene)) Assert.Ignore("Set GUA_UNITY_PLAYER or GUA_UNITY_SCENE.");
+        var options = new UnitySceneTestHostOptions
+        {
+            AdditionalArguments = editor ? ["-batchmode", "-nographics"] : [],
+            EnvironmentVariables = new Dictionary<string, string> {
+                ["GUA_COMPOSITE_UI"] = adapter, ["GUA_OBSERVATION_PROFILE"] = profile
+            }
+        };
+        using var host = editor ? UnitySceneTestHost.LoadEditor(scene!, options) : UnitySceneTestHost.LoadPlayer(player!, options);
+        Gua.Integration.CompositeUiScenario.Run(host.Context, profile == "player", unity: true);
+    }
+
     [TestCase("1", "debug")]
     [TestCase("1.5", "debug")]
     [TestCase("2", "debug")]

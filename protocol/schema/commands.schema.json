@@ -45,7 +45,7 @@
       "required": ["type"],
       "additionalProperties": false,
       "properties": {
-        "type": { "const": "get_ui_tree" }
+        "type": { "enum": ["get_ui_tree", "get_ui_tree_v3"] }
       }
     },
     "getWorldObjectTree": {
@@ -95,7 +95,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["get_node", "click_node", "focus_node", "wait_for_node"]
+          "enum": ["get_node", "click_node", "focus_node", "expand", "collapse", "wait_for_node"]
         },
         "nodeId": { "type": "string", "minLength": 1 },
         "timeoutMs": { "type": "integer", "minimum": 0 },

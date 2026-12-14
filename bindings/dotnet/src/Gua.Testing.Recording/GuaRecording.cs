@@ -7,7 +7,7 @@ using Gua.Testing;
 namespace Gua.Testing.Recording;
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
-public enum GuaRecordedAction { click, focus, set_value, set_checked, select, scroll, press_key }
+public enum GuaRecordedAction { click, focus, set_value, set_checked, select, scroll, press_key, expand, collapse }
 
 public sealed record GuaRecordingTarget(
     string? Id = null,

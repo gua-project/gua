@@ -40,6 +40,29 @@ The fixture verifies adapter version reporting, automatic UI reflection,
 request-correlated action completion after Unity listeners run, and rendered
 PNG capture. Generated Unity directories, plug-ins, TMP Essential Resources,
 players, packages, and logs stay out of git.
+## Save management fixture
+
+Run `dotnet test bindings/dotnet/tests/Gua.Unity.Integration.Tests --filter FullyQualifiedName~CompositeUi`
+with either host setting above. The test selects `GUA_COMPOSITE_UI=toolkit`
+or `ugui` and both Debug and Player observation profiles. The
+[fixture](Assets/GuaCompositeFixture.cs) uses the UI Toolkit `TreeView`
+controller's data IDs across recycling and reordering. The uGUI sample
+registers a tree using `GuaUiNode.Tree` and `GuaUiNode.TreeItem`.
+
+Both menus and modal overlays are owned by the game. Register the existing
+`VisualElement` or `Transform` container with `GuaUnityAdapterRegistry.RegisterProvider`.
+Describe the current subtree with `Menu`, `MenuItem`, `Dialog`, `Body`
+and `Button`. Existing game buttons retain their real listeners. Keep the
+returned registration alive until teardown and call `Dispose()`. Use a new
+`Instance` reference when an overlay or command is replaced in place.
+Direct-child scope separates duplicate OK buttons. Covered, disabled and
+private controls are checked again before callbacks.
+
+See the [action table](../../protocol/specs/composite-ui.md) and
+[shared scenario](../../bindings/dotnet/tests/CompositeUiScenario.cs).
+This flow was exercised in Windows x64 batch Play Mode and a desktop Mono
+Player on Unity 6000.5.3f1. Linux, macOS, mobile and WebGL are unverified.
+
 # Game input fixture
 
 The project uses Unity Input System 1.20.0 with both input backends enabled.

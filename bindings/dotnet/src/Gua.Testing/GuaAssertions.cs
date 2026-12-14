@@ -189,6 +189,8 @@ public static partial class GuaAssertions
                 RangeValue: OptionalStateDouble("rangeValue"), RangeMin: OptionalStateDouble("rangeMin"), RangeMax: OptionalStateDouble("rangeMax"), SelectedIndex: OptionalStateInt64("selectedIndex"),
                 KnownBounds: knownBounds, HasLabel: node.TryGetProperty("label", out _))
             {
+                Expanded = OptionalBoolean("expanded"),
+                Modal = OptionalBoolean("modal"),
                 HasValue = node.TryGetProperty("value", out _),
             };
         }
@@ -294,11 +296,13 @@ public sealed class GuaNodeExpectation
     private readonly string _description;
     private GuaNodeSnapshot? _retainedSnapshot;
 
-    internal GuaNodeExpectation(IGuaContext context, string id, string description)
+    private readonly bool _extended;
+    internal GuaNodeExpectation(IGuaContext context, string id, string description, bool extended = false)
     {
         _context = context;
         _id = id;
         _description = description;
+        _extended = extended;
     }
 
     public string Id => _id;
@@ -308,7 +312,7 @@ public sealed class GuaNodeExpectation
     /// <summary>Discards the retained wait snapshot and captures the node from the latest published frame.</summary>
     public GuaNodeExpectation Refresh()
     {
-        _retainedSnapshot = GuaAssertions.TryGetSnapshot(_context, _id);
+        _retainedSnapshot = ReadSnapshot();
         if (_retainedSnapshot is null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} to exist after refresh. {GuaAssertions.DescribeTree(_context)}");
@@ -324,7 +328,7 @@ public sealed class GuaNodeExpectation
 
     public GuaNodeExpectation NotToExist()
     {
-        if (GuaAssertions.TryGetSnapshot(_context, _id) is not null)
+        if (ReadSnapshot() is not null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} not to exist. {GuaAssertions.DescribeTree(_context)}");
         }
@@ -414,6 +418,8 @@ public sealed class GuaNodeExpectation
     }
 
     public GuaNodeExpectation ToBeFocused(bool expected = true) => AssertOptionalState("focused", GetSnapshotOrFail().Focused, expected);
+    public GuaNodeExpectation ToBeExpanded(bool expected = true) => AssertOptionalState("expanded", GetExtendedSnapshot().Expanded, expected);
+    public GuaNodeExpectation ToBeModal(bool expected = true) => AssertOptionalState("modal", GetExtendedSnapshot().Modal, expected);
     public GuaNodeExpectation ToBeSelected(bool expected = true) => AssertOptionalState("selected", GetSnapshotOrFail().Selected, expected);
     public GuaNodeExpectation ToBeChecked(bool expected = true) => AssertOptionalState("checked", GetSnapshotOrFail().Checked, expected);
 
@@ -480,6 +486,16 @@ public sealed class GuaNodeExpectation
     public ulong SetChecked(bool value) =>
         Enqueue(new GuaActionRequest(GuaActionType.SetChecked, _id, BoolValue: value), "set_checked");
 
+    public ulong Expand() => Enqueue(new(GuaActionType.Expand, _id), "expand");
+    public ulong Collapse() => Enqueue(new(GuaActionType.Collapse, _id), "collapse");
+    private string TreeItemId()
+    {
+        if (GetExtendedSnapshot().Role != "treeitem")
+            throw new InvalidOperationException("Select without a value requires a treeitem.");
+        return _id;
+    }
+
+    public ulong Select() => Select(TreeItemId());
     public ulong Select(string value) =>
         Enqueue(new GuaActionRequest(GuaActionType.Select, _id, Value: value), "select");
 
@@ -493,6 +509,9 @@ public sealed class GuaNodeExpectation
     public GuaActionEvent ClickAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Click, _id), timeout, pollInterval);
     public GuaActionEvent SetValueAndWait(string value, bool sensitive = false, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.SetValue, _id, Value: value, Sensitive: sensitive), timeout, pollInterval);
     public GuaActionEvent SetCheckedAndWait(bool value, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.SetChecked, _id, BoolValue: value), timeout, pollInterval);
+    public GuaActionEvent ExpandAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Expand, _id), timeout, pollInterval);
+    public GuaActionEvent CollapseAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Collapse, _id), timeout, pollInterval);
+    public GuaActionEvent SelectAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => SelectAndWait(TreeItemId(), timeout, pollInterval);
     public GuaActionEvent SelectAndWait(string value, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Select, _id, Value: value), timeout, pollInterval);
     public GuaActionEvent ScrollAndWait(float deltaX, float deltaY, int unit = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Scroll, _id, DeltaX: deltaX, DeltaY: deltaY, ScrollUnit: unit), timeout, pollInterval);
     public GuaActionEvent PressKeyAndWait(string key, uint modifiers = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.PressKey, _id, Key: key, Modifiers: modifiers), timeout, pollInterval);
@@ -501,6 +520,9 @@ public sealed class GuaNodeExpectation
     public Task<GuaActionEvent> ClickAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Click, _id), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> SetValueAsync(string value, bool sensitive = false, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.SetValue, _id, Value: value, Sensitive: sensitive), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> SetCheckedAsync(bool value, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.SetChecked, _id, BoolValue: value), timeout, pollInterval, cancellationToken);
+    public Task<GuaActionEvent> ExpandAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Expand, _id), timeout, pollInterval, cancellationToken);
+    public Task<GuaActionEvent> CollapseAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Collapse, _id), timeout, pollInterval, cancellationToken);
+    public Task<GuaActionEvent> SelectAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => SelectAsync(TreeItemId(), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> SelectAsync(string value, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Select, _id, Value: value), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> ScrollAsync(float deltaX, float deltaY, int unit = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Scroll, _id, DeltaX: deltaX, DeltaY: deltaY, ScrollUnit: unit), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> PressKeyAsync(string key, uint modifiers = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.PressKey, _id, Key: key, Modifiers: modifiers), timeout, pollInterval, cancellationToken);
@@ -587,7 +609,7 @@ public sealed class GuaNodeExpectation
 
     internal GuaNodeExpectation RequireExistingSnapshot()
     {
-        _retainedSnapshot = GuaAssertions.TryGetSnapshot(_context, _id);
+        _retainedSnapshot = ReadSnapshot();
         if (_retainedSnapshot is null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} to exist. {GuaAssertions.DescribeTree(_context)}");
@@ -595,9 +617,15 @@ public sealed class GuaNodeExpectation
         return this;
     }
 
+    private GuaNodeSnapshot? ReadSnapshot() =>
+        GuaAssertions.TryGetSnapshot(_context, _id, _extended ? _context.GetUiTreeV3Json() : null);
+
+    private GuaNodeSnapshot GetExtendedSnapshot() =>
+        _extended ? GetSnapshotOrFail() : new GuaNodeExpectation(_context, _id, _description, extended: true).Snapshot;
+
     private GuaNodeSnapshot GetSnapshotOrFail()
     {
-        var snapshot = _retainedSnapshot ?? GuaAssertions.TryGetSnapshot(_context, _id);
+        var snapshot = _retainedSnapshot ?? ReadSnapshot();
         if (snapshot is null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} to exist. {GuaAssertions.DescribeTree(_context)}");

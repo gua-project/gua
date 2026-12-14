@@ -88,7 +88,7 @@ mergeInto(LibraryManager.library, {
       }
     };
     globalThis.__guaUnityWebPort = {
-      capabilities: ['observe_v1'],
+      capabilities: ['observe_v1', 'semantic_ui_tree_v3', 'ui_tree_items_v1', 'ui_popup_menu_v1', 'ui_dialog_v1'],
       __guaOwnerId: ownerId,
       invoke(command, options) {
         if (state.disposed) return Promise.reject({ code: 'engine_unsupported', message: 'The Unity WebGL Gua runtime is unavailable.' });
