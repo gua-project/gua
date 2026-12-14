@@ -11,19 +11,25 @@ var _previous: Dictionary = {}
 var _current: Dictionary = {}
 var _generation := 0
 var _modal_roots: Array[Control] = []
+const SENSITIVE_ITEMS := &"_gua_sensitive_items"
 
 
 static func escape_key(key: Variant) -> String:
 	return str(key).replace("~", "~0").replace("/", "~1")
 
 
+# Fit before storing a binding, deriving children or connecting signals.
+# The C request/result buffers have room for 127 UTF-8 bytes plus NUL.
+static func fit_id(id: String) -> String:
+	return id if id.to_utf8_buffer().size() < 128 else "id/" + id.sha256_text()
+
+
 static func item_id(owner: String, key: Variant) -> String:
-	var id := owner + "/item/" + escape_key(key)
-	return id if id.to_utf8_buffer().size() < 128 else "item/" + id.sha256_text()
+	return fit_id(owner + "/item/" + escape_key(key))
 
 
 static func window_id(root: Control, window: Window) -> String:
-	return str(window.get_meta(&"gua_id", root.get_path_to(window)))
+	return fit_id(str(window.get_meta(&"gua_id", root.get_path_to(window))))
 
 
 static func visible(host: Node) -> bool:
@@ -236,6 +242,17 @@ func collect_tree(ui: RefCounted, tree: Tree, owner: String) -> void:
 		_collect_row(ui, tree, root, owner, owner)
 
 
+# A callback earlier in the same drain can move a live item, change the
+# parent's key, or replace the hidden root without publishing a new frame.
+static func _row_identity(tree: Tree, item: TreeItem) -> Array:
+	var path := [tree.hide_root]
+	while item != null:
+		path.append(item.get_instance_id())
+		path.append(_row_key(item))
+		item = item.get_parent()
+	return path
+
+
 func _collect_row(ui: RefCounted, tree: Tree, item: TreeItem, owner: String, parent: String) -> void:
 	var key := _row_key(item)
 	var id := item_id(owner, key)
@@ -258,7 +275,7 @@ func _collect_row(ui: RefCounted, tree: Tree, item: TreeItem, owner: String, par
 		"visible": bounds.has_area(), "enabled": ui._control_enabled(tree) and not actions.is_empty(),
 		"bounds": bounds, "bounds_unknown": not bounds.has_area(),
 	})
-	ui._bind_node(descriptor, {"kind": "row", "host": tree, "item": item, "key": key, "identity": item.get_instance_id()})
+	ui._bind_node(descriptor, {"kind": "row", "host": tree, "item": item, "identity": _row_identity(tree, item)})
 	for child in item.get_children():
 		_collect_row(ui, tree, child, owner, id)
 
@@ -268,7 +285,7 @@ func _apply_row(target: Dictionary, request: Dictionary) -> int:
 	if not is_instance_valid(target.item):
 		return -2
 	var item: TreeItem = target.item
-	if item.get_tree() != tree or _row_key(item) != target.key:
+	if item.get_tree() != tree or _row_identity(tree, item) != target.identity:
 		return -2
 	if int(request.observation_profile) == 1:
 		var ancestor := item
@@ -329,7 +346,7 @@ func popup(ui: RefCounted, menu: PopupMenu, id: String, parent: String) -> void:
 			"identity": tracked.model})
 		var submenu := menu.get_item_submenu_node(i)
 		if submenu != null:
-			popup(ui, submenu, item + "/menu", item)
+			popup(ui, submenu, fit_id(item + "/menu"), item)
 
 
 func _menu_error(target: Dictionary, request: Dictionary) -> int:
@@ -513,11 +530,18 @@ func _flatten(host: Control, owner: String, model: Variant, parent: String, rows
 	for field in ["expanded", "selected", "checked", "modal", "text", "value", "focused", "range_value", "range_min", "range_max"]:
 		if model.has(field):
 			descriptor[field] = model[field]
+	# Logical fields on the same panel can be sensitive independently.
+	var field_key := "" if root else str(model.key)
+	var sensitive: bool = control.get_meta(&"gua_sensitive", false) or host.get_meta(SENSITIVE_ITEMS, {}).has(field_key)
+	if sensitive:
+		descriptor.label = id
+		for field in ["text", "value", "range_value"]:
+			descriptor.erase(field)
 	# One handler may replace an owner before the next request in this
 	# frame. Carry the ancestor generations into the live comparison too.
 	var identity: Array = [] if root else rows[parent].identity
 	rows[id] = {"descriptor": descriptor, "handlers": handlers, "button": control if button_target else null,
-		"physical": control if control != host else null,
+		"physical": control if control != host else null, "field_key": field_key, "sensitive": sensitive,
 		"identity": identity + [control.get_instance_id(), model.get("lifetime", 1), model.role, parent]}
 	var policy := _policy(host)
 	if descriptor.get("agent_exposure") == "private":
@@ -578,5 +602,16 @@ func apply(ui: RefCounted, id: String, target: Dictionary, request: Dictionary) 
 		return ui._click_button(row.button, id)
 	if request.action in ["expand", "collapse"] and descriptor.get("expanded") == (request.action == "expand"):
 		return 0
+	if request.action == "set_value" and request.get("sensitive", false):
+		# Mark before calling game code, which can publish or unregister immediately.
+		var fields: Dictionary = host.get_meta(SENSITIVE_ITEMS, {})
+		fields[row.field_key] = true
+		host.set_meta(SENSITIVE_ITEMS, fields)
+		if row.physical != null:
+			row.physical.set_meta(&"gua_sensitive", true)
+		elif row.field_key.is_empty():
+			host.set_meta(&"gua_sensitive", true)
+	if row.sensitive:
+		request.sensitive = true
 	var applied: Variant = row.handlers[request.action].call(request)
 	return -5 if applied is bool and not applied else 0

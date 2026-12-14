@@ -59,6 +59,7 @@ async function installGodotWebPort(
   cancelled: string[],
   options: {
     cancellationResult?: number;
+    enqueueAction?: () => string;
     pollAction?: (requestId: string) => string;
     enqueueGameInput?: (request: string) => string;
     pollGameInput?: (requestId: string) => string;
@@ -79,7 +80,7 @@ async function installGodotWebPort(
   godotGlobals.__guaGodotGetTree = godotCallback(() => JSON.stringify({ screen: "title", nodes: [] }));
   godotGlobals.__guaGodotGetWorldTree = godotCallback(() => JSON.stringify({ schemaVersion: 1, sessionEpoch: 1, frameSequence: 1, revision: 1, scene: "level", objects: [] }));
   godotGlobals.__guaGodotQueryWorld = godotCallback(() => JSON.stringify({ valid: true, matches: [] }));
-  godotGlobals.__guaGodotEnqueueAction = godotCallback(() => JSON.stringify({ requestId: 17 }));
+  godotGlobals.__guaGodotEnqueueAction = godotCallback(options.enqueueAction ?? (() => JSON.stringify({ requestId: 17 })));
   godotGlobals.__guaGodotPollAction = godotCallback(options.pollAction ?? (() => "null"));
   godotGlobals.__guaGodotCancelAction = godotCallback((requestId) => { cancelled.push(requestId); return options.cancellationResult ?? 1; });
   godotGlobals.__guaGodotGetGameInputCapabilities = godotCallback(() => JSON.stringify(["raw_keyboard_input_v1"]));
@@ -102,6 +103,17 @@ async function installGodotWebPort(
 }
 
 describe("Godot Web same-page port", () => {
+  test("rejects malformed selections and branch actions before dispatch", async () => {
+    let sent = 0;
+    const port = await installGodotWebPort([], { enqueueAction: () => { sent++; return JSON.stringify({ requestId: 17 }); } });
+    for (const request of [
+      { action: "select", nodeId: "row" }, { action: "select", nodeId: "row", value: false },
+      { action: "select", nodeId: "row", value: "row\0suffix" }, { action: "expand", nodeId: "row\0suffix" },
+      { action: "expand", nodeId: "row", checked: false }, { action: "collapse", nodeId: "row", value: "" },
+    ]) await expect(port.invoke({ type: "perform_action", request }, { timeoutMs: 100 })).rejects.toMatchObject({ code: "invalid_request" });
+    expect(sent).toBe(0);
+  });
+
   test("v2 discovery rejects extra fields before host dispatch while preserving v1 calls", async () => {
     let calls = 0;
     const response = () => { calls++; return JSON.stringify({ schemaVersion: 2, actions: [] }); };

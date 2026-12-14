@@ -1035,6 +1035,20 @@ Command parse_command(std::string_view json)
     command.game_input_metadata_get_valid = command.type != "get_game_input_actions_v2" ||
         json_has_only_top_level_fields(json, metadata_get_fields);
     command.value = json_string_field(json, "value").value_or("");
+    if (command.type == "select") {
+        // Local tree-item selection can default to the target ID. A remote
+        // select must supply both strings. Keep legacy clients' extra fields.
+        try {
+            const auto root = gua_value_detail::parser(json).parse();
+            for (const auto* field : {"nodeId", "value"}) {
+                const auto& value = root.at(field);
+                if (value.type != gua_value_detail::json::string || value.text.empty() ||
+                    value.text.find('\0') != std::string::npos) command.payload_valid = false;
+            }
+            command.node_id = root.at("nodeId").text;
+            command.value = root.at("value").text;
+        } catch (...) { command.payload_valid = false; }
+    }
     command.delta_x = static_cast<float>(json_number_field(json, "deltaX").value_or(0));
     command.delta_y = static_cast<float>(json_number_field(json, "deltaY").value_or(0));
     command.bool_value = json_bool_field(json, "checked");

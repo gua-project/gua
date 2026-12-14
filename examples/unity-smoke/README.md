@@ -40,6 +40,7 @@ The fixture verifies adapter version reporting, automatic UI reflection,
 request-correlated action completion after Unity listeners run, and rendered
 PNG capture. Generated Unity directories, plug-ins, TMP Essential Resources,
 players, packages, and logs stay out of git.
+
 ## Save management fixture
 
 Run `dotnet test bindings/dotnet/tests/Gua.Unity.Integration.Tests --filter FullyQualifiedName~CompositeUi`
@@ -61,7 +62,9 @@ private controls are checked again before callbacks.
 See the [action table](../../protocol/specs/composite-ui.md) and
 [shared scenario](../../bindings/dotnet/tests/CompositeUiScenario.cs).
 This flow was exercised in Windows x64 batch Play Mode and a desktop Mono
-Player on Unity 6000.5.3f1. Linux, macOS, mobile and WebGL are unverified.
+Player on Unity 6000.5.3f1. A WebGL fixture selected the same two modes at
+startup and exercised the WebMCP tools in headless Chrome on Windows with a
+test tool registry. Linux, macOS and mobile remain unverified.
 
 # Game input fixture
 

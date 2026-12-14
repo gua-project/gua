@@ -6,6 +6,7 @@
 int main(void) {
 #ifdef _MSC_VER
     _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     gua_context_t* ctx = gua_create_context();
     const int actions[] = {GUA_ACTION_SELECT, GUA_ACTION_EXPAND, GUA_ACTION_COLLAPSE};

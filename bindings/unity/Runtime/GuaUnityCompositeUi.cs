@@ -267,7 +267,8 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
     {
         VisualElement element => VisualRole(element) == "panel",
         Transform transform => transform.GetComponent<Selectable>() == null &&
-            transform.GetComponent<UnityEngine.UI.Text>() == null && transform.GetComponent<ScrollRect>() == null,
+            transform.GetComponent<UnityEngine.UI.Text>() == null && transform.GetComponent<ScrollRect>() == null &&
+            !GuaUnityAdapterRegistry.TryDescribe(transform, out _, out _, out _, out _),
         _ => false,
     };
 

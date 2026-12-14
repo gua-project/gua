@@ -95,6 +95,15 @@ try {
     }
     const std::string mode = argv[2];
     const auto client = Client::loopback(static_cast<uint16_t>(std::stoi(argv[1])));
+    if (mode.starts_with("tree-")) {
+        const bool read = mode == "tree-version";
+        auto result = read ? client.tree_v3() : client.by_id("start").expand();
+        check(result.status() == GUA_TESTING_UNCONFIRMED && result.request_id() == 0 &&
+            result.json().find("\"error\":\"invalid_response\"") != std::string::npos &&
+            result.json().find(read ? "\"stage\":\"observation\"" : "\"stage\":\"actionability\"") != std::string::npos &&
+            result.json().find("\"sideEffectsUnknown\":false") != std::string::npos, "malformed v3 response");
+        return 0;
+    }
     if (mode.starts_with("input-")) {
         check(argc == 4, "missing mixed recording");
         std::ifstream input(argv[3], std::ios::binary);

@@ -42,8 +42,12 @@ For custom panels, [the smoke test](scripts/gua_composite_smoke.gd) shows
 stale requests, permissions and signal cleanup in Godot 4.7.
 See the [action table](../../protocol/specs/composite-ui.md) and
 [shared scenario](../../bindings/dotnet/tests/CompositeUiScenario.cs).
-The composite scenario has run on Windows x64 headless. Linux, macOS,
-mobile and Web exports remain unverified for this scenario.
+On Windows x64, set `GODOT_EXECUTABLE` to the Godot 4.7 console executable
+and run `bun test ./tests/composite-ui/engine.test.ts` from the repository
+root to exercise Inspector and MCP. Set `GUA_COMPOSITE_GODOT_PLAYER` to a
+desktop export with the save scene as its main scene to exercise the packaged player.
+The Web export was tested in headless Chrome on Windows with a test WebMCP
+registry. Linux, macOS and mobile remain unverified for this scenario.
 
 ## Opt-in visual capture
 

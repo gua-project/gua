@@ -92,6 +92,15 @@ mergeInto(LibraryManager.library, {
       __guaOwnerId: ownerId,
       invoke(command, options) {
         if (state.disposed) return Promise.reject({ code: 'engine_unsupported', message: 'The Unity WebGL Gua runtime is unavailable.' });
+        if (command.type === 'perform_action' && command.request && ['select', 'expand', 'collapse'].includes(command.request.action)) {
+          const request = command.request;
+          const select = request.action === 'select';
+          const valid = value => typeof value === 'string' && value.length > 0 && !value.includes(String.fromCharCode(0));
+          if (!valid(request.nodeId) || (select && !valid(request.value)) ||
+              Object.keys(request).some(key => key !== 'action' && key !== 'nodeId' && !(select && key === 'value'))) {
+            return Promise.reject({ code: 'invalid_request', message: 'Invalid selection or branch request.' });
+          }
+        }
         if (command.type === 'get_game_input_actions_v2' || command.type === 'find_game_input_actions_v2') {
           const allowed = command.type === 'get_game_input_actions_v2' ? ['type'] :
             ['type', 'id', 'query', 'valueType', 'active', 'context', 'category', 'tags', 'limit'];

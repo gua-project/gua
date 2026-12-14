@@ -923,7 +923,7 @@ func _collect_child(child: Node, parent_id: String) -> void:
 
 
 func _collect_control(control: Control, parent_id: String, id_override := "") -> void:
-	var id := id_override if not id_override.is_empty() else _control_id(control)
+	var id := Ui.fit_id(id_override if not id_override.is_empty() else _control_id(control))
 	if composite.collect_provider(self, control, id, parent_id):
 		return
 	var role := _control_role(control)
@@ -993,7 +993,7 @@ func _collect_control(control: Control, parent_id: String, id_override := "") ->
 	if control is Tree:
 		composite.collect_tree(self, control, id)
 	if control is MenuButton:
-		composite.popup(self, control.get_popup(), id + "/menu", id)
+		composite.popup(self, control.get_popup(), Ui.fit_id(id + "/menu"), id)
 
 	for child in control.get_children():
 		_collect_child(child, id)
@@ -1002,7 +1002,7 @@ func _collect_control(control: Control, parent_id: String, id_override := "") ->
 func _collect_item_list_items(item_list: ItemList, parent_id: String) -> void:
 	for index in range(item_list.item_count):
 		var label := item_list.get_item_text(index)
-		var id := "%s$item:%d" % [parent_id, index]
+		var id := Ui.fit_id("%s$item:%d" % [parent_id, index])
 		list_items_by_id[id] = {"list": item_list, "index": index}
 		_bind_node({
 			"id": id,
@@ -1024,7 +1024,7 @@ func _collect_item_list_items(item_list: ItemList, parent_id: String) -> void:
 func _collect_tab_items(tab_container: TabContainer, parent_id: String) -> void:
 	for index in range(tab_container.get_tab_count()):
 		var label := tab_container.get_tab_title(index)
-		var id := "%s$tab:%d" % [parent_id, index]
+		var id := Ui.fit_id("%s$tab:%d" % [parent_id, index])
 		tabs_by_id[id] = {"container": tab_container, "index": index}
 		_bind_node({
 			"id": id,

@@ -141,6 +141,15 @@ func attach(gua_adapter: RefCounted) -> bool:
       if (requestedTimeoutMs !== undefined && (!Number.isInteger(requestedTimeoutMs) || requestedTimeoutMs < 0 || requestedTimeoutMs > 2147483647)) {
         throw engineError('invalid_request', 'Godot Web timeoutMs must be an integer from 0 to 2147483647.');
       }
+      if (command.type === 'perform_action' && command.request && ['select', 'expand', 'collapse'].includes(command.request.action)) {
+        const request = command.request;
+        const select = request.action === 'select';
+        const valid = value => typeof value === 'string' && value.length > 0 && !value.includes(String.fromCharCode(0));
+        if (!valid(request.nodeId) || (select && !valid(request.value)) ||
+            Object.keys(request).some(key => key !== 'action' && key !== 'nodeId' && !(select && key === 'value'))) {
+          throw engineError('invalid_request', 'Invalid selection or branch request.');
+        }
+      }
       if (command.type === 'get_ui_tree' || command.type === 'get_ui_tree_v3') {
         const tree = JSON.parse(callGodot(getTree, command.type));
         if (tree && tree.code) throw engineError(tree.code, tree.message || 'The Godot Gua adapter is unavailable.');

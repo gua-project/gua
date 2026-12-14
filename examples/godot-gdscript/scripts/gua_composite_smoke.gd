@@ -189,6 +189,9 @@ func run(scene: SceneTree) -> String:
 	check(sample.callbacks.delete == 2, "one callback per activation")
 	await _verify_dialog_replacement(scene)
 	_verify_providers()
+	_verify_sensitive_input()
+	await _verify_reparent(scene)
+	await _verify_generated_ids(scene)
 	var button: Button = sample.confirm.get_ok_button()
 	var original_connections := button.pressed.get_connections().size()
 	ui.dispose()
@@ -273,3 +276,90 @@ func _verify_providers() -> void:
 	host.free()
 	complete(stale, "Provider/item/leaf", "select", -2)
 	check(provider_clicks == 1 and not snapshot().has("Provider"), "stale provider dispatched")
+
+
+func _verify_sensitive_input() -> void:
+	var host := Panel.new()
+	host.name = "Fields"
+	sample.add_child(host)
+	var field := {"value": ""}
+	var describe := func(): return {"role": "panel", "items": [
+		{"key": "pin", "role": "textbox", "label": field.value, "text": field.value, "value": field.value,
+			"actions": {"set_value": func(request): field.value = request.value}},
+		{"key": "info", "role": "text", "text": "Public"}]}
+	check(ui.register_ui_provider(host, describe), "custom input registration")
+	ui.update("saves")
+	var secret := "synthetic-test-value"
+	act("set_value", "Fields/item/pin", {"value": secret, "sensitive": true})
+	check(field.value == secret, "custom input did not receive sensitive data")
+	for json in [ui.get_ui_tree_json(), ui.get_ui_tree_v3_json(), ui.get_player_ui_tree_v3_json()]:
+		check(not json.contains(secret), "custom input disclosed a sensitive value")
+	check(snapshot(true)["Fields/item/info"].text == "Public", "redacted unrelated field")
+	host.free()
+
+
+func _verify_reparent(scene: SceneTree) -> void:
+	var tree := Tree.new()
+	tree.name = "Moving"
+	tree.position = Vector2(350, 150)
+	tree.size = Vector2(200, 120)
+	tree.hide_root = true
+	tree.select_mode = Tree.SELECT_ROW
+	sample.add_child(tree)
+	var model := tree.create_item()
+	var left: TreeItem = sample._row(model, "left", "Group")
+	var right: TreeItem = sample._row(model, "right", "Group")
+	var leaf: TreeItem = sample._row(left, "leaf", "Leaf")
+	var calls := []
+	tree.item_selected.connect(func(): calls.append(tree.get_selected()))
+	var move := Button.new()
+	move.name = "Move"
+	move.pressed.connect(func():
+		left.remove_child(leaf)
+		right.add_child(leaf))
+	sample.add_child(move)
+	await scene.process_frame
+	await scene.process_frame
+	ui.update("saves")
+	var change_parent := enqueue("click", "Move")
+	var stale := enqueue("select", "Moving/item/leaf")
+	complete(change_parent, "Move", "click")
+	complete(stale, "Moving/item/leaf", "select", -2)
+	check(calls.is_empty() and snapshot()["Moving/item/leaf"].parentId == "Moving/item/right",
+		"queued selection followed a reparented TreeItem")
+	act("select", "Moving/item/leaf")
+	check(calls == [leaf], "live selection after reparent")
+	tree.free()
+	move.free()
+
+
+func _verify_generated_ids(scene: SceneTree) -> void:
+	var panel := Panel.new()
+	panel.name = "保存画面".repeat(12)
+	sample.add_child(panel)
+	var long_button := Button.new()
+	long_button.name = "Open"
+	long_button.text = "Long path button"
+	panel.add_child(long_button)
+	var menu := MenuButton.new()
+	menu.name = "項".repeat(41)
+	menu.get_popup().add_item("Entry", 9)
+	sample.add_child(menu)
+	var calls := []
+	long_button.pressed.connect(func(): calls.append("long"))
+	sample.get_node("Reorder").pressed.connect(func(): calls.append("normal"), CONNECT_ONE_SHOT)
+	await scene.process_frame
+	ui.update("saves")
+	var nodes := snapshot()
+	var long_nodes := nodes.values().filter(func(n): return n.get("label") == "Long path button")
+	var menus := nodes.values().filter(func(n): return n.get("parentId") == menu.name and n.role == "menu")
+	check(long_nodes.size() == 1 and menus.size() == 1, "long path or derived menu ID broke publication")
+	if long_nodes.size() == 1:
+		var button: Dictionary = long_nodes[0]
+		check(button.id.to_utf8_buffer().size() < 128 and nodes.has(button.parentId), "long path parent")
+		act("click", button.id)
+	act("click", "Reorder")
+	check(calls == ["long", "normal"], "long path blocked unrelated clicks")
+	panel.free()
+	menu.free()
+	ui.update("saves")

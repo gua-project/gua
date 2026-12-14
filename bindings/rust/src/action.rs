@@ -263,7 +263,8 @@ impl Context {
         let received = unsafe {
             match self.runtime() {
                 Some(r) => gua_runtime_consume_next_action_request_v1(r, &mut d),
-                None => gua_consume_next_action_request_v1(self.raw(), self.profile() as _, &mut d),
+                // Local consumers cannot attest to a guarded connection's profile.
+                None => gua_consume_next_action_request_v1(self.raw(), -1, &mut d),
             }
         };
         if received == 0 {

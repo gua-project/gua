@@ -1835,14 +1835,18 @@ std::string build_ui_tree_json(const gua_context_t& ctx)
         ",\"revision\":" + std::to_string(ctx.revision) + "," + semantic;
 }
 
-std::string build_ui_tree_json(const gua_context_t& ctx, int profile, bool extended = false)
+std::string projected_ui_tree_json(const gua_context_t& ctx, int profile, const std::vector<Node>& nodes, bool extended)
 {
-    const auto nodes = project_nodes(ctx.nodes, profile);
     std::string semantic = build_semantic_snapshot_json(ctx.screen, nodes, profile == GUA_OBSERVATION_PROFILE_PLAYER, extended);
     semantic.erase(semantic.begin());
     return std::string(extended ? "{\"schemaVersion\":3" : "{\"schemaVersion\":2") + ",\"sessionEpoch\":" + std::to_string(ctx.session_epoch) +
         ",\"frameSequence\":" + std::to_string(ctx.frame_sequence) +
         ",\"revision\":" + std::to_string(profile == GUA_OBSERVATION_PROFILE_PLAYER ? ctx.player_revision : ctx.revision) + "," + semantic;
+}
+
+std::string build_ui_tree_json(const gua_context_t& ctx, int profile, bool extended = false)
+{
+    return projected_ui_tree_json(ctx, profile, project_nodes(ctx.nodes, profile), extended);
 }
 
 void fill_reset_summary(const gua_context_t& ctx, gua_reset_report_t& report)
@@ -2417,8 +2421,9 @@ extern "C" int gua_semantic_lint_analyze(gua_context_t* ctx, const gua_semantic_
     try {
         const std::lock_guard lock(ctx->mutex);
         const auto profile = options->observation_profile;
-        const bool extended = std::any_of(ctx->nodes.begin(), ctx->nodes.end(), [](const Node& n) { return n.lifetime != 0; });
-        const auto ui = build_ui_tree_json(*ctx, profile, extended);
+        const auto nodes = project_nodes(ctx->nodes, profile);
+        const bool extended = std::any_of(nodes.begin(), nodes.end(), [](const Node& n) { return n.lifetime != 0; });
+        const auto ui = projected_ui_tree_json(*ctx, profile, nodes, extended);
         const auto world = options->include_world ? build_world_tree_json(ctx->world_scene, ctx->world_objects, ctx->session_epoch,
             ctx->world_frame_sequence, profile == GUA_OBSERVATION_PROFILE_PLAYER ? ctx->player_world_revision : ctx->world_revision, profile) : "";
         return gua_semantic_lint_analyze_snapshots(ui.c_str(), options->include_world ? world.c_str() : nullptr, profile, out_report);
@@ -3380,9 +3385,10 @@ static int consume_ui_request(gua_context_t* ctx, int action, const char* node_i
 {
 #if GUA_COMPILED_PLAYER_ONLY
     if (current_profile == GUA_OBSERVATION_PROFILE_DEBUG) return 0;
-    current_profile=GUA_OBSERVATION_PROFILE_PLAYER;
 #endif
-
+    // Legacy targeted consumption rejects a guard with unknown authority by
+    // completing it as stale. The FIFO accepts only known profiles or -1.
+    if (next && current_profile != -1 && !gua_build_profile_allowed(current_profile)) return 0;
     if (ctx == nullptr || out_request == nullptr || out_request->struct_size < sizeof(gua_action_request_t)) return 0;
     const std::string target = node_id != nullptr ? node_id : "";
     const std::lock_guard lock(ctx->mutex);

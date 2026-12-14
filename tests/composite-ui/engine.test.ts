@@ -6,7 +6,8 @@ import { WebSocketInspectorClient } from "../../packages/inspector/src/core";
 import { GuaBridgeClient, replayRecording } from "../../packages/mcp/src/index";
 import type { RecordingStep } from "../../packages/mcp/src/automation";
 
-const executable = process.env.GODOT_EXECUTABLE;
+const player = process.env.GUA_COMPOSITE_GODOT_PLAYER;
+const executable = player || process.env.GODOT_EXECUTABLE;
 const project = resolve(import.meta.dir, "../../examples/godot-gdscript");
 
 test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and host completions", async () => {
@@ -14,7 +15,8 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
   const port = String(reservation.port);
   reservation.stop(true);
   const url = "ws://127.0.0.1:" + port;
-  const host = spawn(executable!, ["--headless", "--path", project, "--quit-after", "2200", "res://CompositeUi.tscn"], {
+  const source = player ? [] : ["--path", project, "res://CompositeUi.tscn"];
+  const host = spawn(executable!, ["--headless", "--disable-crash-handler", "--quit-after", "2200", ...source], {
     windowsHide: true, env: { ...process.env, GUA_BRIDGE_PORT: port }, stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -44,16 +46,32 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
     // invalid branch request and must not run a listener or allocate a receipt.
     const raw = new WebSocket(url);
     try {
-      const reply = await new Promise<unknown>((resolve, reject) => {
-        raw.onopen = () => raw.send(JSON.stringify({ id: 31, type: "expand", nodeId: row.id, checked: false }));
-        raw.onerror = () => reject(new Error("Raw bridge connection failed"));
-        raw.onmessage = event => {
-          const response = JSON.parse(String(event.data));
-          if (response.id === 31) resolve(response);
-        };
-      });
-      expect(reply).toEqual({ id: 31, ok: false, error: "invalid_request" });
-      expect((await inspector.getUiTreeV3()).nodes.find(n => n.id === row.id)?.state?.expanded).toBe(false);
+      await once(raw, "open");
+      const invalid = [
+        { type: "expand", nodeId: row.id, checked: false },
+        { type: "select", nodeId: row.id },
+        { type: "select", nodeId: row.id, value: false },
+        { type: "select", nodeId: row.id, value: "" },
+        { type: "select", nodeId: row.id, value: row.id + "\0suffix" },
+        { type: "select", nodeId: row.id + "\0suffix", value: row.id },
+        { type: "guarded_select", nodeId: row.id, value: row.id + "\0suffix", expectedProfile: 0,
+          expectedRevision: snapshot.revision, expectedSessionEpoch: snapshot.sessionEpoch },
+      ];
+      for (const [i, command] of invalid.entries()) {
+        const id = 31 + i;
+        const reply = await new Promise<unknown>((resolve, reject) => {
+          raw.onerror = () => reject(new Error("Raw bridge connection failed"));
+          raw.onmessage = event => {
+            const response = JSON.parse(String(event.data));
+            if (response.id === id) resolve(response);
+          };
+          raw.send(JSON.stringify({ id, ...command }));
+        });
+        expect(reply).toEqual({ id, ok: false, error: "invalid_request" });
+      }
+      const unchanged = await inspector.getUiTreeV3();
+      expect(unchanged.nodes.find(n => n.id === row.id)?.state).toMatchObject({ expanded: false, selected: false });
+      expect(unchanged.nodes.some(n => n.text?.includes("fold=0 select=0"))).toBe(true);
     } finally {
       raw.close();
     }

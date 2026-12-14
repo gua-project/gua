@@ -148,5 +148,7 @@ MCP と WebMCP は `expand` と `collapse`、選択は既存の `select` を使�
 Windows x64 で Godot 4.7 のヘッドレス実行、Godot .NET から同じアドオンを読み込む経路、
 Unity 6000.5.3f1 のバッチ Play Mode とデスクトップ Mono Player を検証しました。
 実験用の Godot C# 単独アダプターはボタン操作を対象とします。
-Linux、macOS、モバイル、Godot Web、Unity WebGL の実エンジンではこのシナリオを未検証です。
-WebMCP のポート単体試験と実ブラウザーの検証は区別しています。
+Windows 上のヘッドレス Chrome では、Godot Web と Unity WebGL の UI Toolkit・uGUI で
+この保存画面を実行しました。テスト用の `modelContext` に WebMCP ツールを登録し、
+Player の表示と、展開・選択・取消・確定を含む 13 件の操作完了を確認しました。
+ブラウザー標準のツール登録、Linux、macOS、モバイルは未検証です。

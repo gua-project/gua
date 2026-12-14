@@ -150,7 +150,15 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
         return ReadCopiedJson(JsonSource.UiTree, _handle);
     }
 
-    public string GetUiTreeV3Json() => GetUiTreeV3Json(GuaObservationProfile.Debug);
+    public string GetUiTreeV3Json()
+    {
+        lock (ObserveGate)
+        {
+            ThrowIfDisposed();
+            return ReadCopiedJson(JsonSource.UiTreeV3, _handle);
+        }
+    }
+
     public string GetUiTreeV3Json(GuaObservationProfile profile)
     {
         lock (ObserveGate)
@@ -554,12 +562,12 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
     }
 
     public bool TryConsumeAction(GuaActionType action, string? nodeId, out GuaActionRequest request)
-        => Consume(action, nodeId, GuaObservationProfile.Debug, out request);
+        => Consume(action, nodeId, null, out request);
 
-    public bool TryConsumeNextAction(out GuaActionRequest request, GuaObservationProfile profile = GuaObservationProfile.Debug)
+    public bool TryConsumeNextAction(out GuaActionRequest request, GuaObservationProfile? profile = null)
         => Consume(null, null, profile, out request);
 
-    private bool Consume(GuaActionType? action, string? nodeId, GuaObservationProfile profile, out GuaActionRequest request)
+    private bool Consume(GuaActionType? action, string? nodeId, GuaObservationProfile? profile, out GuaActionRequest request)
     {
         ThrowIfDisposed();
         unsafe
@@ -567,7 +575,7 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
             Native.GuaNativeActionRequest nativeRequest = new() { StructSize = (uint)sizeof(Native.GuaNativeActionRequest) };
             var consumed = action.HasValue
                 ? Native.gua_consume_action_request(_handle, (int)action.Value, nodeId, &nativeRequest)
-                : Native.gua_consume_next_action_request_v1(_handle, (int)profile, &nativeRequest);
+                : Native.gua_consume_next_action_request_v1(_handle, (int?)profile ?? -1, &nativeRequest);
             if (consumed == 0)
             {
                 request = default;
@@ -718,6 +726,7 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
         return source switch
         {
             JsonSource.UiTree => Native.gua_copy_ui_tree_json(handle, buffer, bufferSize),
+            JsonSource.UiTreeV3 => Native.gua_copy_ui_tree_v3_json(handle, buffer, bufferSize),
             JsonSource.Logs => Native.gua_copy_logs_json(handle, buffer, bufferSize),
             JsonSource.Screenshot => Native.gua_copy_screenshot_json(handle, buffer, bufferSize),
             JsonSource.Diagnostics => Native.gua_copy_diagnostics_json(handle, buffer, bufferSize),
@@ -729,6 +738,7 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
     private enum JsonSource
     {
         UiTree,
+        UiTreeV3,
         Logs,
         Screenshot,
         Diagnostics,

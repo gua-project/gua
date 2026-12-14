@@ -132,7 +132,7 @@ internal static class CompositeUiScenario
         pin.Get().ToBeChecked(false);
         if (unity)
         {
-            Counts("duplicate=1", "standard=1");
+            Counts("duplicate=1", "standard=1", "adapter=1");
             CheckPrivate(menuId + "/item/internal", "Private command");
             Replace(menu.ByRole("menuitem", "Rebind"), pin, 1);
             Counts("pin=0");

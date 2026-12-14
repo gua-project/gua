@@ -24,7 +24,7 @@ public static partial class GuaUnityFixture
         private readonly HashSet<int> expanded = new();
         private int selected = -1, offset;
         private int folds, selections, pins, commands, cancelled, confirmed, topClicks, disabled, replaced;
-        private bool reversed, pinned, duplicateRejected, standardRejected;
+        private bool reversed, pinned, duplicateRejected, standardRejected, adapterRejected;
         private object result, counters, menu, submenu, dialog, details;
         private object menuSession, dialogSession;
         private IDisposable menuRegistration, dialogRegistration;
@@ -68,6 +68,12 @@ public static partial class GuaUnityFixture
             catch (InvalidOperationException) { standardRejected = true; }
             try { Register(menu, "duplicate", describeMenu).Dispose(); }
             catch (InvalidOperationException) { duplicateRejected = true; }
+            // An existing IGuaUnityControlAdapter can own a Transform without
+            // a built-in Selectable. Providers cannot displace its policy.
+            var legacy = new GameObject("Legacy owner", typeof(RectTransform), typeof(GuaUnityThrowingControl));
+            try { Register(legacy.transform, "legacy", describeMenu).Dispose(); }
+            catch (InvalidOperationException) { adapterRejected = true; }
+            finally { UnityEngine.Object.Destroy(legacy); }
             Status();
         }
 
@@ -311,7 +317,7 @@ public static partial class GuaUnityFixture
                 else ((UnityEngine.UI.Text)control).text = text;
             }
             if (message != null) Write(result, message);
-            Write(counters, $"fold={folds} select={selections} pin={pins} delete={commands} cancel={cancelled} ok={confirmed} top={topClicks} disabled={disabled} saves={saves.Count} rebound={replaced} duplicate={(duplicateRejected ? 1 : 0)} standard={(standardRejected ? 1 : 0)}");
+            Write(counters, $"fold={folds} select={selections} pin={pins} delete={commands} cancel={cancelled} ok={confirmed} top={topClicks} disabled={disabled} saves={saves.Count} rebound={replaced} duplicate={(duplicateRejected ? 1 : 0)} standard={(standardRejected ? 1 : 0)} adapter={(adapterRejected ? 1 : 0)}");
         }
 
         private static void Show(object panel, bool visible)

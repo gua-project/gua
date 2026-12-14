@@ -37,6 +37,33 @@ public sealed class CompositeUiTests
     }
 
     [Test]
+    public void LocalDefaultsRespectCompiledProfile()
+    {
+        using var context = new GuaContext();
+        context.BeginFrame("saves");
+        Publish(context.RegisterNode);
+        Assert.That(context.TryEndFrame(), Is.True);
+        var debug = context.GetUiTreeJson().Contains("Secret", StringComparison.Ordinal);
+        if (Environment.GetEnvironmentVariable("GUA_EXPECT_PLAYER_ONLY") == "1")
+            Assert.That(debug, Is.False, "Player-only build leaked a private node");
+        var profile = debug ? GuaObservationProfile.Debug : GuaObservationProfile.Player;
+        Assert.That(context.GetUiTreeV3Json(), Is.EqualTo(context.GetUiTreeV3Json(profile)));
+        Assert.That(context.EnqueueAction(new(GuaActionType.Expand, Folder), out var id), Is.EqualTo(GuaActionError.None));
+        Assert.That(id, Is.Positive);
+        if (!debug)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => context.GetUiTreeV3Json(GuaObservationProfile.Debug));
+            Assert.That(context.TryConsumeNextAction(out _, GuaObservationProfile.Debug), Is.False);
+        }
+        Assert.That(context.TryConsumeNextAction(out var request), Is.True);
+        Assert.That((request.RequestId, request.Action, request.NodeId), Is.EqualTo((id, GuaActionType.Expand, Folder)));
+        Assert.That(context.EmitActionResult(new(id, request.Action, true, GuaActionError.None, Folder, "", false)), Is.True);
+        Assert.That(context.TryPollActionEvent(id, out var receipt), Is.True);
+        Assert.That((receipt.RequestId, receipt.Succeeded), Is.EqualTo((id, true)));
+        Assert.That(context.TryPollActionEvent(id, out _), Is.False);
+    }
+
+    [Test]
     public void ManagedDescriptorProjectsStateAndInvalidatesReplacedBinding()
     {
         using var context = new GuaContext();

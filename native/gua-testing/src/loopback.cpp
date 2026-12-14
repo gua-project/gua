@@ -335,7 +335,12 @@ public:
                 }
                 if (find(reply, "error")) invalid_reply();
                 try {
-                    subscriptions.verify(command, reply.at("result"));
+                    const auto& result = reply.at("result");
+                    if (text(command, "type") == "get_ui_tree_v3") {
+                        if (numeric<int>(result.at("schemaVersion")) != 3) invalid_reply();
+                        field(result, "nodes", Json::array);
+                    }
+                    subscriptions.verify(command, result);
                 } catch (const Failure&) { invalid_reply(); }
                 return reply.at("result");
             }

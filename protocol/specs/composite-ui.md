@@ -121,6 +121,9 @@ completed snapshot intact.
 
 The adapter checks the target on enqueue and again at consumption.
 `gua_consume_next_action_request_v1` drains the accepted queue in order.
+Pass the authoritative profile for guarded requests. A standalone local
+consumer can pass `-1` for ordinary requests without claiming a connection
+profile. An unscoped consumer cannot execute guarded requests.
 Do not run a second per-control dispatch loop. Live host identity, policy,
 visibility, enabled state, occlusion and support must still match before
 invoking a handler. Recheck after earlier callbacks in the same frame.

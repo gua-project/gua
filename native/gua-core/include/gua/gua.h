@@ -717,6 +717,8 @@ int gua_cancel_action_request(gua_context_t* ctx, uint64_t request_id);
 /* Returns the captured GUA_OBSERVATION_PROFILE_* value, or -1 when the request is unknown. */
 int gua_get_action_request_observation_profile(gua_context_t* ctx, uint64_t request_id);
 int gua_consume_action_request(gua_context_t* ctx, int action, const char* node_id, gua_action_request_t* out_request);
+/* FIFO variant. Pass the host profile, or -1 for unscoped local consumption.
+ * Guarded requests always require the authoritative current profile. */
 int gua_consume_next_action_request_v1(gua_context_t* ctx, int current_profile, gua_action_request_t* out_request);
 int gua_emit_action_result(gua_context_t* ctx, const gua_action_result_t* result);
 int gua_poll_event_v2(gua_context_t* ctx, gua_event_v2_t* out_event);

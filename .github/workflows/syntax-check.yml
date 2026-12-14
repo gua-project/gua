@@ -149,6 +149,14 @@ jobs:
             $global:LASTEXITCODE = 0
           }
 
+      - name: Exercise composite controls via the Godot adapter, Inspector and MCP
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: |
+          $env:GODOT_EXECUTABLE = (Resolve-Path '.godot-editor/Godot_v4.7-stable_win64_console.exe').Path
+          ./scripts/run-godot-smoke.ps1
+          bun test ./tests/composite-ui/engine.test.ts
+
       - name: Run external-control smoke against desktop Release
         shell: pwsh
         run: |

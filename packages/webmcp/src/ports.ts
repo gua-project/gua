@@ -295,7 +295,7 @@ function hasOnlyProperties(record: Record<string, unknown>, allowed: Set<string>
 }
 
 function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
+  return typeof value === "string" && value.length > 0 && !value.includes("\0");
 }
 
 function isOptionalNonEmptyString(value: unknown): boolean {

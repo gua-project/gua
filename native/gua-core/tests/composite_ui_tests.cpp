@@ -24,12 +24,38 @@ static void frame(Context& ctx, uint64_t lifetime, bool expanded, bool restricte
     ctx.end_frame();
 }
 
+static std::string lint_json(gua_context_t* core, int profile)
+{
+    gua_semantic_lint_options_v1_t options{sizeof(options), profile, 0};
+    gua_semantic_lint_report_t* report = nullptr;
+    assert(gua_semantic_lint_analyze(core, &options, &report) == 0);
+    const int length = gua_semantic_lint_report_copy_json(report, nullptr, 0);
+    std::string lint(static_cast<size_t>(length), '\0');
+    assert(length > 0 && gua_semantic_lint_report_copy_json(report, lint.data(), length) == length);
+    gua_semantic_lint_report_destroy(report);
+    return lint;
+}
+
+static std::string public_report(bool include_private)
+{
+    Context ctx;
+    ctx.begin_frame("mixed");
+    ctx.node_v2("button", "button", "Public", {}, {});
+    if (include_private)
+        ctx.node_v2("secret", "dialog", "Hidden", {}, {.modal = true, .lifetime = 1},
+            true, true, {AgentExposure::private_});
+    ctx.end_frame();
+    return lint_json(ctx.native_handle(), GUA_OBSERVATION_PROFILE_PLAYER);
+}
+
 int main()
 {
 #ifdef _MSC_VER
     _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     Context ctx;
+    assert(public_report(false) == public_report(true));
     auto* core = ctx.native_handle();
     frame(ctx, 2, false);
     const auto legacy = ctx.ui_tree_json();
@@ -50,7 +76,8 @@ int main()
     assert(enqueue(ActionType::expand, "branch", ObservationProfile::player) == GUA_ACTION_ACCEPTED);
     gua_action_request_t allowed{sizeof(allowed)};
     assert(!gua_consume_next_action_request_v1(core, 0, &allowed));
-    assert(gua_consume_next_action_request_v1(core, 1, &allowed) && allowed.request_id == id);
+    assert(!gua_consume_next_action_request_v1(core, 2, &allowed));
+    assert(gua_consume_next_action_request_v1(core, -1, &allowed) && allowed.request_id == id);
     assert(ctx.emit_action_result({id, ActionType::expand, GUA_ACTION_STATUS_SUCCEEDED, 0, "branch"}));
     ActionEvent completed;
     assert(ctx.poll_action_event(id, completed) && completed.request_id == id);
@@ -104,12 +131,5 @@ int main()
     frame(ctx, 0, true);
     frame(ctx, 8, true);
     failed_once(GUA_ACTION_ERROR_NODE_NOT_FOUND, 0);
-    gua_semantic_lint_options_v1_t options{sizeof(options), 0, 0};
-    gua_semantic_lint_report_t* report = nullptr;
-    assert(gua_semantic_lint_analyze(core, &options, &report) == 0);
-    const int length = gua_semantic_lint_report_copy_json(report, nullptr, 0);
-    std::string lint(static_cast<size_t>(length), '\0');
-    assert(length > 0 && gua_semantic_lint_report_copy_json(report, lint.data(), length) == length);
-    assert(lint.find("contradiction") == std::string::npos);
-    gua_semantic_lint_report_destroy(report);
+    assert(lint_json(core, 0).find("contradiction") == std::string::npos);
 }
