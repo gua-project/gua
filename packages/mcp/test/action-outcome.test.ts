@@ -7,7 +7,11 @@ import { GuaActionOutcomeError, GuaBridgeClient, replayRecording } from "../src/
 const tree = { screen: "exit_confirmation", revision: 1, nodes: [] };
 const completion = { requestId: 7, action: 1, succeeded: true, error: 0, nodeId: "confirm_exit",
   value: "", sensitive: false, sessionEpoch: 1, frameSequence: 2, revision: 2 };
-type Scenario = "normal_disconnect" | "abnormal_disconnect" | "lost_receipt" | "success" | "rejected" | "legacy" | "legacy_disconnect" | "wrong_completion" | "invalid_receipt" | "failed_completion";
+const folder = { id: "row", role: "treeitem", parentId: "saves", label: "Folder", visible: true,
+  enabled: true, bounds: {}, state: { selected: false, expanded: false }, actions: ["select", "expand", "collapse"] };
+const treeV3 = { ...tree, schemaVersion: 3, sessionEpoch: 1, frameSequence: 1,
+  nodes: [{ id: "saves", role: "tree", visible: true, enabled: true, bounds: {}, actions: ["scroll"] }, folder] };
+type Scenario = "tree_success" | "wrong_action" | "wrong_node" | "tree_null" | "normal_disconnect" | "abnormal_disconnect" | "lost_receipt" | "success" | "rejected" | "legacy" | "legacy_disconnect" | "wrong_completion" | "invalid_receipt" | "failed_completion";
 
 function fixture(scenario: Scenario) {
   const commands: any[] = []; let connections = 0;
@@ -18,7 +22,11 @@ function fixture(scenario: Scenario) {
       message(socket, data) {
         const command = JSON.parse(String(data)); commands.push(command);
         const respond = (result: unknown) => socket.send(JSON.stringify({ id: command.id, ok: true, result }));
-        if (command.type === "get_ui_tree") {
+        if (command.type === "get_version") {
+          respond({ capabilities: scenario === "legacy" ? [] : ["semantic_ui_tree_v3", "ui_tree_items_v1"] });
+        } else if (command.type === "get_ui_tree_v3") respond(treeV3);
+        else if (command.type === "expand") respond(scenario === "tree_null" ? null : { requestId: 7 });
+        else if (command.type === "get_ui_tree") {
           if (scenario === "legacy_disconnect" && commands.some(c => c.type === "click_node")) socket.close();
           else respond(tree);
         } else if (command.type === "click_node") {
@@ -26,6 +34,10 @@ function fixture(scenario: Scenario) {
           else if (scenario === "rejected") socket.send(JSON.stringify({ id: command.id, ok: false, error: "Gua action rejected: disabled" }));
           else respond(scenario.startsWith("legacy") ? null : scenario === "invalid_receipt" ? {} : { requestId: 7 });
         } else if (command.type === "poll_events") {
+          if (commands.some(c => c.type === "expand")) {
+            respond({ ...completion, action: scenario === "wrong_action" ? 9 : 8, nodeId: scenario === "wrong_node" ? "other" : "row" });
+            return;
+          }
           if (scenario === "normal_disconnect") socket.close(1000, "normal shutdown");
           else if (scenario === "abnormal_disconnect") socket.terminate();
           else { respond(scenario === "wrong_completion" ? { ...completion, requestId: 8 }
@@ -169,4 +181,43 @@ test("replay completion timeout is bounded and retains acceptance evidence", asy
     expect((failure as GuaActionOutcomeError).diagnostics()).toMatchObject({ outcome: "completion_unconfirmed", stage: "awaiting_completion", requestId: 7 });
     expect(performance.now() - start).toBeLessThan(1000);
   } finally { bridge.close(); server.stop(true); }
+});
+
+test("the MCP tree tool requires opt-in and a correlated host outcome", async () => {
+  for (const scenario of ["legacy", "tree_success", "wrong_action", "wrong_node", "tree_null"] as const) {
+    const f = fixture(scenario);
+    try {
+      const result = await callTool(f.url, "expand", { nodeId: "row" });
+      if (scenario === "legacy") {
+        expect(result).toEqual({ isError: true, body: { error: "unsupported: UI Tree v3 is unavailable." } });
+        expect(f.commands.map(c => c.type)).toEqual(["get_version"]);
+        continue;
+      }
+      expect(f.commands.filter(c => c.type === "expand")).toHaveLength(1);
+      expect(f.commands[2]).toMatchObject({ type: "expand", nodeId: "row" });
+      if (scenario === "tree_null") {
+        expect(result).toMatchObject({ isError: true, body: { stage: "awaiting_receipt" } });
+        expect(f.commands).toHaveLength(3);
+      } else {
+        expect(f.commands).toHaveLength(4);
+        expect(f.commands[3]).toMatchObject({ type: "poll_events", requestId: 7 });
+        if (scenario === "tree_success")
+          expect(result).toEqual({ isError: false, body: { ok: true, requestId: 7, completion: { ...completion, action: 8, nodeId: "row" } } });
+        else expect(result).toMatchObject({ isError: true, body: { outcome: "completion_unconfirmed", requestId: 7 } });
+      }
+    } finally { f.server.stop(true); }
+  }
+}, 20000);
+
+test("an item from a disconnected MCP host cannot be retried against a new socket", async () => {
+  const f = fixture("tree_success");
+  const client = new GuaBridgeClient(f.url);
+  try {
+    const pending = await client.prepareTreeAction({ action: "expand", nodeId: "row" });
+    expect(pending.tree.nodes).toHaveLength(2);
+    client.close();
+    await expect(pending.submit()).rejects.toThrow("inactive connection");
+    expect(f.connections()).toBe(1);
+    expect(f.commands.map(c => c.type)).toEqual(["get_version", "get_ui_tree_v3"]);
+  } finally { client.close(); f.server.stop(true); }
 });

@@ -105,6 +105,56 @@ public static partial class GuaAssertions
         throw new GuaAssertionException(message + suffix);
     }
 
+    private static GuaNodeSnapshot ReadNodeSnapshot(JsonElement node, JsonElement root)
+    {
+        var bounds = node.GetProperty("bounds");
+        float? Bound(string name) => bounds.TryGetProperty(name, out var value) ? value.GetSingle() : null;
+        var boundsX = Bound("x");
+        var boundsY = Bound("y");
+        var boundsWidth = Bound("w");
+        var boundsHeight = Bound("h");
+        var knownBounds = (boundsX.HasValue ? GuaBoundsKnownState.X : GuaBoundsKnownState.None) |
+            (boundsY.HasValue ? GuaBoundsKnownState.Y : GuaBoundsKnownState.None) |
+            (boundsWidth.HasValue ? GuaBoundsKnownState.Width : GuaBoundsKnownState.None) |
+            (boundsHeight.HasValue ? GuaBoundsKnownState.Height : GuaBoundsKnownState.None);
+        var actions = node.TryGetProperty("actions", out var actionValues) && actionValues.ValueKind == JsonValueKind.Array
+            ? actionValues.EnumerateArray().Select(action => action.GetString() ?? string.Empty).ToArray()
+            : [];
+        var hasState = node.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.Object;
+        bool? StateBoolean(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetBoolean() : null;
+        long? StateInt64(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetInt64() : null;
+        double? StateDouble(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetDouble() : null;
+        string? NodeString(string name) => node.TryGetProperty(name, out var value) ? value.GetString() : null;
+        string? NodeValue() => node.TryGetProperty("value", out var value) ? value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => value.GetRawText(),
+            JsonValueKind.Null => null,
+            _ => throw new JsonException("Gua node property 'value' must be a scalar value."),
+        } : null;
+        return new GuaNodeSnapshot(
+            node.GetProperty("id").GetString() ?? string.Empty,
+            node.GetProperty("role").GetString() ?? string.Empty,
+            NodeString("label") ?? string.Empty,
+            new GuaBounds(boundsX ?? 0, boundsY ?? 0, boundsWidth ?? 0, boundsHeight ?? 0),
+            node.GetProperty("visible").GetBoolean(), node.GetProperty("enabled").GetBoolean(), actions,
+            NodeString("parentId"), NodeString("text"), NodeValue(), StateBoolean("focused"), StateBoolean("hovered"),
+            StateBoolean("pressed"), StateBoolean("checked"), StateBoolean("selected"),
+            root.TryGetProperty("schemaVersion", out var schemaVersion) ? schemaVersion.GetInt32() : null,
+            RootUInt64(root, "sessionEpoch"), RootUInt64(root, "frameSequence"), RootUInt64(root, "revision"),
+            StateInt64("caretPosition"), StateInt64("selectionStart"), StateInt64("selectionEnd"),
+            StateDouble("scrollX"), StateDouble("scrollY"), StateDouble("scrollMaxX"), StateDouble("scrollMaxY"),
+            StateDouble("rangeValue"), StateDouble("rangeMin"), StateDouble("rangeMax"), StateInt64("selectedIndex"),
+            knownBounds, node.TryGetProperty("label", out _))
+        {
+            Expanded = StateBoolean("expanded"),
+            Modal = StateBoolean("modal"),
+            HasValue = node.TryGetProperty("value", out _),
+        };
+    }
+
+    private static ulong? RootUInt64(JsonElement root, string name) => root.TryGetProperty(name, out var value) ? value.GetUInt64() : null;
+
     internal static GuaNodeSnapshot? TryGetSnapshot(IGuaContext context, string id, string? uiTreeJson = null)
     {
         using var document = JsonDocument.Parse(uiTreeJson ?? context.GetUiTreeJson());
@@ -121,76 +171,7 @@ public static partial class GuaAssertions
                 continue;
             }
 
-            var bounds = node.GetProperty("bounds");
-            float? OptionalBound(string name) => bounds.TryGetProperty(name, out var coordinate) ? coordinate.GetSingle() : null;
-            var boundsX = OptionalBound("x");
-            var boundsY = OptionalBound("y");
-            var boundsWidth = OptionalBound("w");
-            var boundsHeight = OptionalBound("h");
-            var knownBounds = (boundsX.HasValue ? GuaBoundsKnownState.X : GuaBoundsKnownState.None) |
-                (boundsY.HasValue ? GuaBoundsKnownState.Y : GuaBoundsKnownState.None) |
-                (boundsWidth.HasValue ? GuaBoundsKnownState.Width : GuaBoundsKnownState.None) |
-                (boundsHeight.HasValue ? GuaBoundsKnownState.Height : GuaBoundsKnownState.None);
-            var actions = new List<string>();
-            if (node.TryGetProperty("actions", out var actionValues) && actionValues.ValueKind == JsonValueKind.Array)
-            {
-                actions.AddRange(actionValues.EnumerateArray().Select(action => action.GetString() ?? string.Empty));
-            }
-
-            JsonElement state = default;
-            var hasState = node.TryGetProperty("state", out state) && state.ValueKind == JsonValueKind.Object;
-            bool? OptionalBoolean(string name) => hasState && state.TryGetProperty(name, out var value)
-                ? value.GetBoolean()
-                : null;
-            long? OptionalStateInt64(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetInt64() : null;
-            double? OptionalStateDouble(string name) => hasState && state.TryGetProperty(name, out var value) ? value.GetDouble() : null;
-            string? OptionalString(string name) => node.TryGetProperty(name, out var value)
-                ? value.GetString()
-                : null;
-            string? OptionalScalar(string name) => node.TryGetProperty(name, out var value)
-                ? value.ValueKind switch
-                {
-                    JsonValueKind.String => value.GetString(),
-                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => value.GetRawText(),
-                    JsonValueKind.Null => null,
-                    _ => throw new JsonException($"Gua node property '{name}' must be a scalar value."),
-                }
-                : null;
-            ulong? OptionalRootUInt64(string name) => document.RootElement.TryGetProperty(name, out var value)
-                ? value.GetUInt64()
-                : null;
-
-            return new GuaNodeSnapshot(
-                Id: id,
-                Role: node.GetProperty("role").GetString() ?? string.Empty,
-                Label: OptionalString("label") ?? string.Empty,
-                Bounds: new GuaBounds(
-                    boundsX ?? 0,
-                    boundsY ?? 0,
-                    boundsWidth ?? 0,
-                    boundsHeight ?? 0),
-                Visible: node.GetProperty("visible").GetBoolean(),
-                Enabled: node.GetProperty("enabled").GetBoolean(),
-                Actions: actions,
-                ParentId: OptionalString("parentId"),
-                Text: OptionalString("text"),
-                Value: OptionalScalar("value"),
-                Focused: OptionalBoolean("focused"),
-                Hovered: OptionalBoolean("hovered"),
-                Pressed: OptionalBoolean("pressed"),
-                Checked: OptionalBoolean("checked"),
-                Selected: OptionalBoolean("selected"),
-                SchemaVersion: document.RootElement.TryGetProperty("schemaVersion", out var schemaVersion) ? schemaVersion.GetInt32() : null,
-                SessionEpoch: OptionalRootUInt64("sessionEpoch"),
-                FrameSequence: OptionalRootUInt64("frameSequence"),
-                Revision: OptionalRootUInt64("revision"),
-                CaretPosition: OptionalStateInt64("caretPosition"), SelectionStart: OptionalStateInt64("selectionStart"), SelectionEnd: OptionalStateInt64("selectionEnd"),
-                ScrollX: OptionalStateDouble("scrollX"), ScrollY: OptionalStateDouble("scrollY"), ScrollMaxX: OptionalStateDouble("scrollMaxX"), ScrollMaxY: OptionalStateDouble("scrollMaxY"),
-                RangeValue: OptionalStateDouble("rangeValue"), RangeMin: OptionalStateDouble("rangeMin"), RangeMax: OptionalStateDouble("rangeMax"), SelectedIndex: OptionalStateInt64("selectedIndex"),
-                KnownBounds: knownBounds, HasLabel: node.TryGetProperty("label", out _))
-            {
-                HasValue = node.TryGetProperty("value", out _),
-            };
+            return ReadNodeSnapshot(node, document.RootElement);
         }
 
         return null;
@@ -276,7 +257,7 @@ public static partial class GuaAssertions
         }
         while (stopwatch.Elapsed < limit);
 
-        var last = ReadWaitSnapshot(context);
+        var last = ReadWaitSnapshot(context.GetUiTreeJson());
         Fail(context, $"Timed out after {FormatTimeout(timeout)} (elapsed {stopwatch.Elapsed:g}) waiting for Gua node by {description}. Last frameSequence={Format(last.FrameSequence)}, revision={Format(last.Revision)}. {lastException?.Message}", initialUiTreeJson);
         throw new InvalidOperationException("Gua assertion failure handler returned unexpectedly.");
     }
@@ -294,11 +275,13 @@ public sealed class GuaNodeExpectation
     private readonly string _description;
     private GuaNodeSnapshot? _retainedSnapshot;
 
-    internal GuaNodeExpectation(IGuaContext context, string id, string description)
+    private readonly bool _extended;
+    internal GuaNodeExpectation(IGuaContext context, string id, string description, bool extended = false)
     {
         _context = context;
         _id = id;
         _description = description;
+        _extended = extended;
     }
 
     public string Id => _id;
@@ -308,7 +291,7 @@ public sealed class GuaNodeExpectation
     /// <summary>Discards the retained wait snapshot and captures the node from the latest published frame.</summary>
     public GuaNodeExpectation Refresh()
     {
-        _retainedSnapshot = GuaAssertions.TryGetSnapshot(_context, _id);
+        _retainedSnapshot = ReadSnapshot();
         if (_retainedSnapshot is null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} to exist after refresh. {GuaAssertions.DescribeTree(_context)}");
@@ -324,7 +307,7 @@ public sealed class GuaNodeExpectation
 
     public GuaNodeExpectation NotToExist()
     {
-        if (GuaAssertions.TryGetSnapshot(_context, _id) is not null)
+        if (ReadSnapshot() is not null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} not to exist. {GuaAssertions.DescribeTree(_context)}");
         }
@@ -414,6 +397,8 @@ public sealed class GuaNodeExpectation
     }
 
     public GuaNodeExpectation ToBeFocused(bool expected = true) => AssertOptionalState("focused", GetSnapshotOrFail().Focused, expected);
+    public GuaNodeExpectation ToBeExpanded(bool expected = true) => AssertOptionalState("expanded", GetExtendedSnapshot().Expanded, expected);
+    public GuaNodeExpectation ToBeModal(bool expected = true) => AssertOptionalState("modal", GetExtendedSnapshot().Modal, expected);
     public GuaNodeExpectation ToBeSelected(bool expected = true) => AssertOptionalState("selected", GetSnapshotOrFail().Selected, expected);
     public GuaNodeExpectation ToBeChecked(bool expected = true) => AssertOptionalState("checked", GetSnapshotOrFail().Checked, expected);
 
@@ -480,6 +465,16 @@ public sealed class GuaNodeExpectation
     public ulong SetChecked(bool value) =>
         Enqueue(new GuaActionRequest(GuaActionType.SetChecked, _id, BoolValue: value), "set_checked");
 
+    public ulong Expand() => Enqueue(new(GuaActionType.Expand, _id), "expand");
+    public ulong Collapse() => Enqueue(new(GuaActionType.Collapse, _id), "collapse");
+    private string TreeItemId()
+    {
+        if (GetExtendedSnapshot().Role != "treeitem")
+            throw new InvalidOperationException("Select without a value requires a treeitem.");
+        return _id;
+    }
+
+    public ulong Select() => Select(TreeItemId());
     public ulong Select(string value) =>
         Enqueue(new GuaActionRequest(GuaActionType.Select, _id, Value: value), "select");
 
@@ -493,6 +488,9 @@ public sealed class GuaNodeExpectation
     public GuaActionEvent ClickAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Click, _id), timeout, pollInterval);
     public GuaActionEvent SetValueAndWait(string value, bool sensitive = false, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.SetValue, _id, Value: value, Sensitive: sensitive), timeout, pollInterval);
     public GuaActionEvent SetCheckedAndWait(bool value, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.SetChecked, _id, BoolValue: value), timeout, pollInterval);
+    public GuaActionEvent ExpandAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Expand, _id), timeout, pollInterval);
+    public GuaActionEvent CollapseAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Collapse, _id), timeout, pollInterval);
+    public GuaActionEvent SelectAndWait(TimeSpan? timeout = null, TimeSpan? pollInterval = null) => SelectAndWait(TreeItemId(), timeout, pollInterval);
     public GuaActionEvent SelectAndWait(string value, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Select, _id, Value: value), timeout, pollInterval);
     public GuaActionEvent ScrollAndWait(float deltaX, float deltaY, int unit = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.Scroll, _id, DeltaX: deltaX, DeltaY: deltaY, ScrollUnit: unit), timeout, pollInterval);
     public GuaActionEvent PressKeyAndWait(string key, uint modifiers = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null) => Complete(new(GuaActionType.PressKey, _id, Key: key, Modifiers: modifiers), timeout, pollInterval);
@@ -501,6 +499,9 @@ public sealed class GuaNodeExpectation
     public Task<GuaActionEvent> ClickAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Click, _id), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> SetValueAsync(string value, bool sensitive = false, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.SetValue, _id, Value: value, Sensitive: sensitive), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> SetCheckedAsync(bool value, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.SetChecked, _id, BoolValue: value), timeout, pollInterval, cancellationToken);
+    public Task<GuaActionEvent> ExpandAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Expand, _id), timeout, pollInterval, cancellationToken);
+    public Task<GuaActionEvent> CollapseAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Collapse, _id), timeout, pollInterval, cancellationToken);
+    public Task<GuaActionEvent> SelectAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => SelectAsync(TreeItemId(), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> SelectAsync(string value, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Select, _id, Value: value), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> ScrollAsync(float deltaX, float deltaY, int unit = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.Scroll, _id, DeltaX: deltaX, DeltaY: deltaY, ScrollUnit: unit), timeout, pollInterval, cancellationToken);
     public Task<GuaActionEvent> PressKeyAsync(string key, uint modifiers = 0, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) => CompleteAsync(new(GuaActionType.PressKey, _id, Key: key, Modifiers: modifiers), timeout, pollInterval, cancellationToken);
@@ -587,7 +588,7 @@ public sealed class GuaNodeExpectation
 
     internal GuaNodeExpectation RequireExistingSnapshot()
     {
-        _retainedSnapshot = GuaAssertions.TryGetSnapshot(_context, _id);
+        _retainedSnapshot = ReadSnapshot();
         if (_retainedSnapshot is null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} to exist. {GuaAssertions.DescribeTree(_context)}");
@@ -595,9 +596,15 @@ public sealed class GuaNodeExpectation
         return this;
     }
 
+    private GuaNodeSnapshot? ReadSnapshot() =>
+        GuaAssertions.TryGetSnapshot(_context, _id, _extended ? _context.GetUiTreeV3Json() : null);
+
+    private GuaNodeSnapshot GetExtendedSnapshot() =>
+        _extended ? GetSnapshotOrFail() : new GuaNodeExpectation(_context, _id, _description, extended: true).Snapshot;
+
     private GuaNodeSnapshot GetSnapshotOrFail()
     {
-        var snapshot = _retainedSnapshot ?? GuaAssertions.TryGetSnapshot(_context, _id);
+        var snapshot = _retainedSnapshot ?? ReadSnapshot();
         if (snapshot is null)
         {
             GuaAssertions.Fail(_context, $"Expected Gua node {_description} to exist. {GuaAssertions.DescribeTree(_context)}");

@@ -57,6 +57,22 @@ void gua_runtime_destroy(gua_runtime_t* runtime);
 
 void gua_runtime_begin_frame(gua_runtime_t* runtime, const char* screen);
 void gua_runtime_end_frame(gua_runtime_t* runtime);
+int gua_runtime_end_frame_checked_v1(gua_runtime_t* runtime);
+/* Add only the groups hosted by this adapter before opening its bridge.
+   Every group includes the versioned snapshot. Legacy hosts opt in to none. */
+enum {
+    GUA_UI_FEATURE_TREE_V3 = 1,
+    GUA_UI_FEATURE_TREE_ITEMS = 2,
+    GUA_UI_FEATURE_POPUP_MENU = 4,
+    GUA_UI_FEATURE_DIALOG = 8,
+    GUA_UI_FEATURE_ALL = 15
+};
+int gua_runtime_enable_composite_ui_v1(gua_runtime_t* runtime, uint32_t features);
+uint64_t gua_runtime_ui_action_preset_v1(const char* role, uint64_t known_mask);
+int gua_runtime_register_node_v5(gua_runtime_t* runtime, const gua_node_descriptor_v5_t* descriptor);
+int gua_runtime_copy_ui_tree_v3_json(gua_runtime_t* runtime, char* out_json, int out_json_size);
+int gua_runtime_copy_player_ui_tree_v3_json(gua_runtime_t* runtime, char* out_json, int out_json_size);
+int gua_runtime_consume_next_action_request_v1(gua_runtime_t* runtime, gua_action_request_t* out_request);
 void gua_runtime_register_node(
     gua_runtime_t* runtime,
     const char* id,

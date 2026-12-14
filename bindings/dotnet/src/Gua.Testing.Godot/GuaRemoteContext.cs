@@ -33,6 +33,20 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
         return new GuaNodeState(node.Visible, node.Enabled);
     }
 
+    public GuaRemoteUiTree GetRemoteTreeV3() => JsonSerializer.Deserialize<GuaRemoteUiTree>(GetUiTreeV3Json(), JsonOptions)
+        ?? throw new InvalidDataException("Missing Gua UI Tree v3.");
+
+    public string GetUiTreeV3Json()
+    {
+        if (!GetVersion().Capabilities.Contains("semantic_ui_tree_v3", StringComparer.Ordinal))
+            throw new NotSupportedException("The Gua host does not support semantic_ui_tree_v3.");
+        var tree = RequestRawResult(new { type = "get_ui_tree_v3" });
+        using var document = JsonDocument.Parse(tree);
+        if (document.RootElement.GetProperty("schemaVersion").GetInt32() != 3)
+            throw new InvalidDataException("Expected a Gua UI Tree v3 response.");
+        return tree;
+    }
+
     public string GetUiTreeJson()
     {
         return RequestRawResult(new { type = "get_ui_tree" });
@@ -212,7 +226,7 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
 
     public string FindNodeByRole(string role, string? name = null)
     {
-        var node = GetUiTree().Nodes.FirstOrDefault(node =>
+        var node = (role is "tree" or "treeitem" ? GetRemoteTreeV3() : GetUiTree()).Nodes.FirstOrDefault(node =>
             string.Equals(node.Role, role, StringComparison.Ordinal) &&
             (name is null || string.Equals(node.Label, name, StringComparison.Ordinal)));
         if (node is null)
@@ -273,6 +287,7 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
             GuaActionType.SetChecked => "set_checked",
             GuaActionType.Select => "select",
             GuaActionType.Scroll => "scroll",
+            GuaActionType.Expand => "expand", GuaActionType.Collapse => "collapse",
             GuaActionType.PressKey => "press_key",
             _ => throw new ArgumentOutOfRangeException(nameof(request)),
         };
@@ -286,9 +301,28 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
             ["sensitive"] = request.Sensitive,
             ["scrollUnit"] = request.ScrollUnit,
         };
+        if (request.Action is GuaActionType.Expand or GuaActionType.Collapse)
+        {
+            var features = GetVersion().Capabilities;
+            if (!features.Contains("semantic_ui_tree_v3") || !features.Contains("ui_tree_items_v1"))
+            {
+                requestId = 0;
+                return GuaActionError.Unsupported;
+            }
+            if (string.IsNullOrEmpty(request.NodeId) || !string.IsNullOrEmpty(request.Value) || !string.IsNullOrEmpty(request.Key) ||
+                request is not { BoolValue: false, DeltaX: 0, DeltaY: 0, Modifiers: 0, ScrollUnit: 0, Sensitive: false })
+            {
+                requestId = 0;
+                return GuaActionError.InvalidValue;
+            }
+            command = new() { ["type"] = type };
+        }
         if (request.NodeId is not null) command["nodeId"] = request.NodeId;
-        if (request.Value is not null) command["value"] = request.Value;
-        if (request.Key is not null) command["key"] = request.Key;
+        if (request.Action is not (GuaActionType.Expand or GuaActionType.Collapse))
+        {
+            if (request.Value is not null) command["value"] = request.Value;
+            if (request.Key is not null) command["key"] = request.Key;
+        }
         try
         {
             var result = Request<ActionRequestResult>(command);

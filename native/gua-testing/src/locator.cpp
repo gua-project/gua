@@ -11,13 +11,15 @@ const char* action_name(int action)
     case GUA_ACTION_SELECT: return "select";
     case GUA_ACTION_SCROLL: return "scroll";
     case GUA_ACTION_PRESS_KEY: return "press_key";
+    case GUA_ACTION_EXPAND: return "expand";
+    case GUA_ACTION_COLLAPSE: return "collapse";
     default: invalid("invalid_action");
     }
 }
 
 int action_type(std::string_view action)
 {
-    for (int i = GUA_ACTION_CLICK; i <= GUA_ACTION_PRESS_KEY; ++i)
+    for (int i = GUA_ACTION_CLICK; i <= GUA_ACTION_COLLAPSE; ++i)
         if (action_name(i) == action) return i;
     invalid("invalid_action");
 }
@@ -44,7 +46,7 @@ static bool publishes(const Json& node, std::string_view action)
 
 static bool matches(const Json& node, const Json& options)
 {
-    for (auto key : {"focused", "selected", "checked"}) {
+    for (auto key : {"focused", "selected", "checked", "expanded", "modal"}) {
         if (const auto* desired = find(options, key)) {
             auto* state = find(node, "state");
             if (!state || !find(*state, key) || !same(state->at(key), of(*desired, Json::boolean))) return false;
@@ -64,9 +66,9 @@ static bool matches(const Json& node, const Json& options)
 
 Result resolve(const Json& before, const Json& query, const Json& after, const Json& options)
 {
-    allow(options, {"action", "focused", "selected", "checked", "byAction", "value", "contains"});
+    allow(options, {"action", "focused", "selected", "checked", "expanded", "modal", "byAction", "value", "contains"});
     // Invalid filters must not turn into a wait timeout on an empty result.
-    for (auto key : {"focused", "selected", "checked", "contains"}) (void)flag(options, key);
+    for (auto key : {"focused", "selected", "checked", "expanded", "modal", "contains"}) (void)flag(options, key);
     for (auto key : {"byAction", "value"}) (void)text(options, key);
     const int action = get<int>(options, "action");
     const char* required = action ? action_name(action) : nullptr;
@@ -125,7 +127,7 @@ extern "C" int32_t gua_testing_completion_v1(
     int32_t succeeded, int32_t error)
 {
     if (request_id == 0 || event_id != request_id ||
-        action < GUA_ACTION_CLICK || action > GUA_ACTION_PRESS_KEY || event_action != action ||
+        action < GUA_ACTION_CLICK || action > GUA_ACTION_COLLAPSE || event_action != action ||
         !event_node_id || (node_id && std::strcmp(node_id, event_node_id) != 0) ||
         (!node_id && action != GUA_ACTION_PRESS_KEY) ||
         (epoch && event_epoch != epoch) || (succeeded != 0 && succeeded != 1) ||

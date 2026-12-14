@@ -22,7 +22,7 @@ public sealed record GuaSemanticLintReport(int SchemaVersion, GuaObservationProf
         if (report.SchemaVersion != 1 || report.UiTree is null || report.Summary is null || report.Findings is null)
             throw new ArgumentException("Unsupported lint report.", nameof(json));
         if (report.Profile is not GuaObservationProfile.Debug and not GuaObservationProfile.Player ||
-            report.UiTree.SchemaVersion != 2 || report.UiTree.SessionEpoch < 1 || string.IsNullOrEmpty(report.UiTree.Screen) ||
+            report.UiTree.SchemaVersion is not (2 or 3) || report.UiTree.SessionEpoch < 1 || string.IsNullOrEmpty(report.UiTree.Screen) ||
             (report.WorldObjectTree is { } world && (world.SchemaVersion != 1 || world.SessionEpoch < 1 || string.IsNullOrEmpty(world.Scene))) ||
             report.Summary.Total != report.Findings.Count || report.Summary.Error != report.Findings.Count(f => f.Severity == GuaLintSeverity.Error) ||
             report.Summary.Warning != report.Findings.Count(f => f.Severity == GuaLintSeverity.Warning) || report.Summary.Info != report.Findings.Count(f => f.Severity == GuaLintSeverity.Info) ||

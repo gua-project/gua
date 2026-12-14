@@ -22,6 +22,11 @@ public:
 
     void begin_frame(const String& screen);
     void end_frame();
+    bool end_frame_checked();
+    void enable_composite_ui();
+    Dictionary consume_next_action_request();
+    String get_ui_tree_v3_json() const;
+    String get_player_ui_tree_v3_json() const;
     void register_node(
         const String& id,
         const String& role,
@@ -112,6 +117,7 @@ protected:
     static void _bind_methods();
 
 private:
+    Dictionary action_dictionary(const gua_action_request_t& request) const;
     String query_world_objects_json_with_projection(const Dictionary& selector, bool player_projection) const;
     gua_runtime_t* runtime_ = nullptr;
     gua_enum_catalog_t* observe_catalog_ = nullptr;

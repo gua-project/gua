@@ -865,6 +865,11 @@ func _run() -> void:
 		_fail("Gua adapter did not clear button connections after a button was freed.")
 		return
 
+	var composite_errors: String = await preload("res://scripts/gua_composite_smoke.gd").new().run(get_tree())
+	if not composite_errors.is_empty():
+		_fail("Composite UI failed: " + composite_errors)
+		return
+	print("Gua composite UI passed.")
 	print("Gua GDScript smoke passed.")
 	call_deferred("_finish", 0)
 

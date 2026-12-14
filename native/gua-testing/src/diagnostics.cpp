@@ -54,8 +54,8 @@ Result import_history(const Json& history)
         auto action = text(item, "action");
         for (char& c : action) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
         int kind = GUA_ACTION_CLICK;
-        while (kind <= GUA_ACTION_PRESS_KEY && action != action_name(kind)) ++kind;
-        if (kind > GUA_ACTION_PRESS_KEY) continue;
+        while (kind <= GUA_ACTION_COLLAPSE && action != action_name(kind)) ++kind;
+        if (kind > GUA_ACTION_COLLAPSE) continue;
         auto event = events.find(e.request);
         const Entry* completion = event == events.end() ? nullptr : &event->second;
         if (completion) ++paired;

@@ -40,6 +40,18 @@ async function loadUnityWebLibrary() {
 }
 
 describe("Unity WebGL same-page port", () => {
+  test("rejects malformed selections and branch actions before dispatch", async () => {
+    const { library, messages } = await loadUnityWebLibrary();
+    library.GuaUnityWebInstall("Host", "owner-1", 100);
+    const port = unityGlobals.__guaUnityWebPort!;
+    for (const request of [
+      { action: "select", nodeId: "row" }, { action: "select", nodeId: "row", value: false },
+      { action: "select", nodeId: "row", value: "row\0suffix" }, { action: "expand", nodeId: "row\0suffix" },
+      { action: "expand", nodeId: "row", checked: false }, { action: "collapse", nodeId: "row", value: "" },
+    ]) await expect(port.invoke({ type: "perform_action", request }, { timeoutMs: 100 })).rejects.toMatchObject({ code: "invalid_request" });
+    expect(messages).toHaveLength(0);
+  });
+
   test("v2 discovery rejects extra fields before sending to Unity while preserving v1 calls", async () => {
     const { library, messages } = await loadUnityWebLibrary();
     library.GuaUnityWebInstall("Host", "owner-1", 100);

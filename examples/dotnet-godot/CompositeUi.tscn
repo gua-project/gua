@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/CompositeUi.cs" id="1_sample"]
+
+[node name="CompositeUi" type="Node"]
+script = ExtResource("1_sample")

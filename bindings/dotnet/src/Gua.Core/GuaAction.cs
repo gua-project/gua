@@ -9,6 +9,8 @@ public enum GuaActionType
     Select = 5,
     Scroll = 6,
     PressKey = 7,
+    Expand = 8,
+    Collapse = 9,
 }
 
 public enum GuaActionError

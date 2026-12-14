@@ -114,6 +114,8 @@ internal static class GuaRecordingRuntime
         GuaRecordedAction.select => new(GuaActionType.Select, nodeId, value),
         GuaRecordedAction.scroll => new(GuaActionType.Scroll, nodeId, DeltaX: step.DeltaX, DeltaY: step.DeltaY,
             ScrollUnit: step.ScrollUnit),
+        GuaRecordedAction.expand => new(GuaActionType.Expand, nodeId),
+        GuaRecordedAction.collapse => new(GuaActionType.Collapse, nodeId),
         GuaRecordedAction.press_key => new(GuaActionType.PressKey, nodeId, Key: value, Modifiers: step.Modifiers),
         _ => throw new InvalidOperationException($"Unsupported recorded action: {step.Action}."),
     };

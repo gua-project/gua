@@ -110,6 +110,9 @@ public:
     [[nodiscard]] std::uint64_t focus() const { return enqueue(GUA_ACTION_FOCUS); }
     [[nodiscard]] std::uint64_t set_value(std::string_view value, bool sensitive = false) const { return enqueue(GUA_ACTION_SET_VALUE, value, false, sensitive); }
     [[nodiscard]] std::uint64_t set_checked(bool value) const { return enqueue(GUA_ACTION_SET_CHECKED, {}, value); }
+    [[nodiscard]] std::uint64_t expand() const { return enqueue(GUA_ACTION_EXPAND); }
+    [[nodiscard]] std::uint64_t collapse() const { return enqueue(GUA_ACTION_COLLAPSE); }
+    [[nodiscard]] std::uint64_t select() const;
     [[nodiscard]] std::uint64_t select(std::string_view value) const { return enqueue(GUA_ACTION_SELECT, value); }
     [[nodiscard]] std::uint64_t scroll(float dx, float dy, int unit = 0) const
     {
@@ -334,6 +337,12 @@ private:
 };
 
 inline Query query(gua_context_t* context) { return Query(context); }
+
+inline std::uint64_t Locator::select() const
+{
+    (void)query(context_).by_id(id_).by_role("treeitem").get();
+    return enqueue(GUA_ACTION_SELECT, id_);
+}
 
 inline Locator get_by_id(gua_context_t* context, std::string id)
 {

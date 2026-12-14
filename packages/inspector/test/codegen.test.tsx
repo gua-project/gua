@@ -16,7 +16,19 @@ const node: GuaNode = {
   state: { checked: false, selected: false, focused: false },
 };
 
+const folder: GuaNode = { ...node, role: "treeitem", state: { expanded: false, selected: false },
+  actions: ["expand", "collapse", "select"] };
+const dialog: GuaNode = { ...node, role: "dialog", state: { modal: true }, actions: [] };
+
 describe("Inspector C# generation", () => {
+  test("uses self-selection and optional branch and dialog state without placeholders", () => {
+    const output = generateNodeCode(folder, "role");
+    expect(output.actions).toHaveLength(3);
+    for (const method of ["ExpandAsync()", "CollapseAsync()", "SelectAsync()"])
+      expect(output.actions.some(a => a.code.includes("await locator." + method))).toBe(true);
+    expect(output.states.find(s => s.id === "expanded")?.code).toContain(".WhereExpanded(false).ResolveAsync()");
+    expect(generateNodeCode(dialog).states.find(s => s.id === "modal")?.code).toContain(".WhereModal(true).ResolveAsync()");
+  });
   test("preserves input and uses delayed exact locators and auto-wait actions", () => {
     const before = JSON.stringify(node);
     const output = generateNodeCode(node, "scope");
@@ -107,7 +119,7 @@ describe("Inspector generated C# runtime", () => {
     const directory = mkdtempSync(join(tmpdir(), "gua-inspector-codegen-"));
     const project = join(root, "bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj");
     const snippets: string[] = [];
-    for (const sample of [node, { ...node, value: null }, { ...node, value: 1.5e-20 }, { ...node, value: false }, { ...node, visible: false, enabled: true, state: { checked: true, selected: true, focused: true } }]) {
+    for (const sample of [node, folder, dialog, { ...node, value: null }, { ...node, value: 1.5e-20 }, { ...node, value: false }, { ...node, visible: false, enabled: true, state: { checked: true, selected: true, focused: true } }]) {
       for (const locatorId of ["id", "role", "scope"]) {
         for (const sensitive of [false, true]) {
           const generated = generateNodeCode(sample, locatorId, sensitive);

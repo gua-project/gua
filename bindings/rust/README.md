@@ -113,6 +113,22 @@ screenshot request with the explicit `headless` result.
   `Recording::save` file for replay. Check the primary result, storage status
   and reader issues independently.
 
+## Composite UI
+
+Use `runtime.enable_ui_features(&[UiFeature::TreeItems, UiFeature::Dialog])?`
+before starting a bridge that handles those controls. `UiFeature::PopupMenu`
+adds runtime menus. A local `Context` needs no negotiation.
+Publish with `Node::bind(nonzero_generation)` and `publish_bound`. Keep
+the same key when sorting and replace the generation on rebinding. Use
+`consume_next` for a single queue and finish each request once.
+
+The original `tree` read returns v2. `tree_v3` exposes `treeitem`, branch
+expansion and dialog modality. In the testing feature, use
+`Locator::role("treeitem").expanded(false)`, `expand`, `collapse` and
+`select_item`. Use ordinary clicks on menu items and scoped buttons.
+The `Action` and `Gesture` enums add `Expand` and `Collapse`. Consumers
+matching every variant need to handle the new cases when updating.
+
 ## Observing an operation
 
 Use `Trace::watch_observations` on a context or `watch_remote` on a

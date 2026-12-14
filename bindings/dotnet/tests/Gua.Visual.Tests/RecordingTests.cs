@@ -12,6 +12,78 @@ public sealed class RecordingTests
     [TearDown] public void TearDown() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
     [Test]
+    public async Task CompositeUiRecordingPreservesActionsScopeAndFreshReceipts()
+    {
+        using var context = new GuaContext();
+        context.BeginFrame("saves");
+        context.RegisterNode(new("saves", "tree", "Saves", default) { Lifetime = 1 });
+        context.RegisterNode(new("folder", "treeitem", "Folder", default, ParentId: "saves", Selected: false)
+            { Expanded = true, Lifetime = 2 });
+        context.RegisterNode(new("menu", "menu", "Options", default) { Lifetime = 3 });
+        context.RegisterNode(new("delete", "menuitem", "Delete", default, ParentId: "menu") { Lifetime = 4 });
+        context.RegisterNode(new("modal", "dialog", "Delete?", default) { Lifetime = 5, Modal = true });
+        context.RegisterNode(new("cancel", "button", "Cancel", default, ParentId: "modal") { Lifetime = 6 });
+        context.RegisterNode(new("behind", "button", "Cancel", default) { Lifetime = 7 });
+        Assert.That(context.TryEndFrame(), Is.True);
+        var recorder = new GuaRecorder(context);
+        var folder = new GuaRecordingTarget(Role: "treeitem", Name: "Folder", Scope: "saves");
+        (GuaActionType Action, string Node, Func<Task<GuaActionEvent>> Start)[] steps =
+        [
+            (GuaActionType.Expand, "folder", () => recorder.ExpandAsync(folder)),
+            (GuaActionType.Select, "folder", () => recorder.SelectAsync(folder, "folder")),
+            (GuaActionType.Collapse, "folder", () => recorder.CollapseAsync(folder)),
+            (GuaActionType.Click, "delete", () => recorder.ClickAsync(new(Role: "menuitem", Scope: "menu"))),
+            (GuaActionType.Click, "cancel", () => recorder.ClickAsync(new(Role: "button", Name: "Cancel", Scope: "modal"))),
+        ];
+        var receipts = new HashSet<ulong>();
+        async Task<ulong> Accept(int index, Task pending)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            GuaActionRequest request;
+            while (!context.TryConsumeNextAction(out request))
+            {
+                if (pending.IsCompleted) await pending;
+                Assert.That(pending.IsCompleted, Is.False, "missing host request");
+                await Task.Delay(1, timeout.Token);
+            }
+            var expected = steps[index];
+            Assert.That((request.Action, request.NodeId), Is.EqualTo((expected.Action, expected.Node)));
+            Assert.That(request.RequestId, Is.Positive);
+            Assert.That(receipts.Add(request.RequestId), Is.True);
+            if (request.Action == GuaActionType.Select) Assert.That(request.Value, Is.EqualTo(expected.Node));
+            Assert.That(pending.IsCompleted, Is.False, "a receipt alone is not completion");
+            Assert.That(context.EmitActionResult(new(request.RequestId, request.Action, true,
+                GuaActionError.None, expected.Node, "", false)), Is.True);
+            return request.RequestId;
+        }
+        for (int i = 0; i < steps.Length; i++)
+        {
+            var pending = steps[i].Start();
+            var id = await Accept(i, pending);
+            Assert.That((await pending).RequestId, Is.EqualTo(id));
+        }
+        var path = Path.Combine(_root, "composite.json");
+        GuaRecordingFile.Save(path, recorder.Recording);
+        var recording = GuaRecordingFile.Load(path);
+        Assert.That(recording.Steps, Has.Count.EqualTo(steps.Length));
+        Assert.That(recording.Steps.Select(s => s.Action), Is.EqualTo(new[] { GuaRecordedAction.expand,
+            GuaRecordedAction.select, GuaRecordedAction.collapse, GuaRecordedAction.click, GuaRecordedAction.click }));
+        var replay = GuaReplayer.ReplayAsync(context, recording);
+        var replayIds = new List<ulong>();
+        for (int i = 0; i < steps.Length; i++) replayIds.Add(await Accept(i, replay));
+        var report = await replay;
+        Assert.That(report.Steps, Has.Count.EqualTo(steps.Length));
+        for (int i = 0; i < steps.Length; i++)
+        {
+            var result = report.Steps[i];
+            Assert.That(result.RecordedRequestId, Is.EqualTo(recording.Steps[i].RequestId));
+            Assert.That(result.Completion?.RequestId, Is.EqualTo(replayIds[i]));
+            Assert.That(result.Completion?.Succeeded, Is.True);
+        }
+        Assert.That(context.TryPollActionEvent(out _), Is.False);
+    }
+
+    [Test]
     public void ValidationRejectsAmbiguousTargetsTimingAndSecretLeaks()
     {
         Assert.Multiple(() =>

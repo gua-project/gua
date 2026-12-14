@@ -23,7 +23,7 @@ internal sealed class NativeAgentPolicy : IDisposable
                     Marshal.StructureToPtr(rules[index], ruleMemory + index * ruleSize, false);
             }
             ulong allowed = 0;
-            foreach (var action in source?.AllowedActions ?? []) allowed |= 1UL << (int)action;
+            if (source?.AllowedActions is { } actions) allowed = GuaNodeDescriptor.ActionMask(actions, rejectDuplicates: false);
             Value = new Native.GuaNativeAgentPolicyV1
             {
                 StructSize = (uint)Marshal.SizeOf<Native.GuaNativeAgentPolicyV1>(),

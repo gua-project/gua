@@ -112,7 +112,7 @@ func attach(gua_adapter: RefCounted) -> bool:
     }
   };
   const port = {
-    capabilities: ['observe_v1'],
+    capabilities: ['observe_v1', 'semantic_ui_tree_v3', 'ui_tree_items_v1', 'ui_popup_menu_v1', 'ui_dialog_v1'],
     __guaOwnerId: "%s",
     __guaUninstall() {
       if (disposed) return;
@@ -141,8 +141,17 @@ func attach(gua_adapter: RefCounted) -> bool:
       if (requestedTimeoutMs !== undefined && (!Number.isInteger(requestedTimeoutMs) || requestedTimeoutMs < 0 || requestedTimeoutMs > 2147483647)) {
         throw engineError('invalid_request', 'Godot Web timeoutMs must be an integer from 0 to 2147483647.');
       }
-      if (command.type === 'get_ui_tree') {
-        const tree = JSON.parse(callGodot(getTree));
+      if (command.type === 'perform_action' && command.request && ['select', 'expand', 'collapse'].includes(command.request.action)) {
+        const request = command.request;
+        const select = request.action === 'select';
+        const valid = value => typeof value === 'string' && value.length > 0 && !value.includes(String.fromCharCode(0));
+        if (!valid(request.nodeId) || (select && !valid(request.value)) ||
+            Object.keys(request).some(key => key !== 'action' && key !== 'nodeId' && !(select && key === 'value'))) {
+          throw engineError('invalid_request', 'Invalid selection or branch request.');
+        }
+      }
+      if (command.type === 'get_ui_tree' || command.type === 'get_ui_tree_v3') {
+        const tree = JSON.parse(callGodot(getTree, command.type));
         if (tree && tree.code) throw engineError(tree.code, tree.message || 'The Godot Gua adapter is unavailable.');
         return tree;
       }
@@ -385,7 +394,7 @@ func _get_tree(arguments: Array) -> void:
 	if adapter == null:
 		_respond(arguments, JSON.stringify({"code": "engine_unsupported", "message": "The Godot Gua adapter is no longer available."}))
 		return
-	_respond(arguments, adapter.get_player_ui_tree_json())
+	_respond(arguments, adapter.get_player_ui_tree_v3_json() if _request_argument(arguments) == "get_ui_tree_v3" else adapter.get_player_ui_tree_json())
 
 
 func _get_world_tree(arguments: Array) -> void:

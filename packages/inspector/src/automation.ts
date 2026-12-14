@@ -1,6 +1,6 @@
 import type { GameInputCommandInput, GuaGameInputAction, GuaGameInputActions, GuaNode, GuaUiTree } from "./core";
 
-export type RecordedAction = "click" | "focus" | "set_value" | "set_checked" | "select" | "scroll" | "press_key" | "game_input";
+export type RecordedAction = "click" | "focus" | "set_value" | "set_checked" | "select" | "scroll" | "press_key" | "expand" | "collapse" | "game_input";
 
 export interface SemanticActionInput {
   action: RecordedAction;
@@ -41,7 +41,7 @@ export interface GuaRecording { schemaVersion: 1 | 2; steps: RecordingStep[] }
 
 export interface ActionOutcome {
   requestId?: number;
-  completion?: { requestId: number; succeeded: boolean; error: number; revision: number };
+  completion?: { requestId: number; action?: number; nodeId?: string; succeeded: boolean; error: number; revision: number };
 }
 
 export class InspectorRecorder {
@@ -460,7 +460,7 @@ function validateGameInputRecordingStep(
 
 function delay(milliseconds: number): Promise<void> { return new Promise((resolve) => globalThis.setTimeout(resolve, milliseconds)); }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
-const actions: RecordedAction[] = ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "game_input"];
+const actions: RecordedAction[] = ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse", "game_input"];
 const gameInputOperations: GameInputCommandInput["type"][] = [
   "press_game_input_action", "set_game_input_action", "release_game_input_action", "release_all_game_inputs",
   "key_down", "key_up", "press_physical_key", "pointer_move", "pointer_button_down", "pointer_button_up", "pointer_wheel",

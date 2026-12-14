@@ -125,7 +125,7 @@ The following operations use `op` to select the command.
 
 | op | Required fields | Successful output |
 | --- | --- | --- |
-| tree, world, diagnostics, screenshot | none | corresponding host JSON |
+| tree, tree_v3, world, diagnostics, screenshot | none | corresponding host JSON |
 | query | selector | zero or more matching nodes in `nodes`, with the observed frame metadata |
 | resolve | selector | one matching node ID, plus the matching `nodes` array in SDKs with query support |
 | hidden | selector | absent or hidden |
@@ -135,14 +135,30 @@ The following operations use `op` to select the command.
 | release_inputs | none | correlated completion of this connection's release-all |
 
 Use a protocol selector object. Optional `filter` fields are boolean `focused`,
-`selected`, `checked`, a published action name `byAction`, string `value`
+`selected`, `checked`, `expanded`, `modal`, a published action name `byAction`, string `value`
 and boolean `contains`. Hidden waits take no filter. For example,
 `{"op":"act","selector":{"id":{"value":"start"}},"action":"click","timeoutMs":3000}`.
 Actions use protocol names `click`, `focus`, `set_value`, `set_checked`,
-`select`, `scroll` and `press_key`. Set `arguments` to the matching object
+`select`, `scroll`, `press_key`, `expand` and `collapse`. The last two
+take no arguments. `tree_v3` and the [composite UI](composite-ui.md)
+filters and operations require the corresponding host features. Omitting
+the value of `select` requests self-selection on a tree item.
+Set `arguments` to the matching object
 with `value`, `checked`, `deltaX` and `deltaY` with optional `scrollUnit`,
 or `key` with optional `modifiers`. Mark sensitive input explicitly. Only
 `press_key` may target `currentFocus:true` with the selector omitted.
+
+The C++ client keeps the ordinary role locator syntax. Each action returns
+a `Result` with a correlated completion or a specific failure.
+
+```cpp
+auto folder = client.by_role("treeitem", "Folder");
+auto expanded = folder.expand();
+if (!expanded.ok()) return expanded;
+auto selected = client.by_role("treeitem", "Save 7").select();
+if (!selected.ok()) return selected;
+return folder.where_expanded().collapse();
+```
 
 `gua_testing_resolve_v1` consumes a before tree, query response and after
 tree plus the filters above and an optional numeric Core `action`. The trees

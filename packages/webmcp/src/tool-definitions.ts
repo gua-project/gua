@@ -6,6 +6,9 @@ export interface GuaToolDefinition<Name extends string = string> {
 
 export const guaWebMcpToolNames = [
   "get_ui_tree",
+  "get_ui_tree_v3",
+  "expand",
+  "collapse",
   "click_node",
   "focus_node",
   "set_value",
@@ -51,6 +54,17 @@ export const guaWebMcpToolDefinitions: readonly GuaToolDefinition<GuaWebMcpToolN
     inputSchema: objectSchema({}),
   },
   {
+    name: "get_ui_tree_v3",
+    description: "Read a UI Tree v3 snapshot including logical tree items, expansion and modal state when supported.",
+    inputSchema: objectSchema({}),
+  },
+  ...(["expand", "collapse"] as const).map(name => ({
+    name,
+    description: name === "expand" ? "Expand a visible tree branch and wait for host completion."
+      : "Collapse a visible tree branch and wait for host completion.",
+    inputSchema: objectSchema({ nodeId: stringProperty("The treeitem id.") }, ["nodeId"]),
+  })),
+  {
     name: "click_node",
     description: "Click a visible semantic UI node and wait for request-correlated host completion when supported.",
     inputSchema: objectSchema({ nodeId: stringProperty("The target Gua node id.") }, ["nodeId"]),
@@ -82,7 +96,7 @@ export const guaWebMcpToolDefinitions: readonly GuaToolDefinition<GuaWebMcpToolN
     description: "Select a value on a semantic UI node and wait for host completion.",
     inputSchema: objectSchema({
       nodeId: stringProperty("The target Gua node id."),
-      value: stringProperty("The option value to select."),
+      value: stringProperty("The option value to select. For a treeitem use the target node id."),
     }, ["nodeId", "value"]),
   },
   {

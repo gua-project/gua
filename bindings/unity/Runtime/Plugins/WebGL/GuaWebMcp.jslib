@@ -88,10 +88,19 @@ mergeInto(LibraryManager.library, {
       }
     };
     globalThis.__guaUnityWebPort = {
-      capabilities: ['observe_v1'],
+      capabilities: ['observe_v1', 'semantic_ui_tree_v3', 'ui_tree_items_v1', 'ui_popup_menu_v1', 'ui_dialog_v1'],
       __guaOwnerId: ownerId,
       invoke(command, options) {
         if (state.disposed) return Promise.reject({ code: 'engine_unsupported', message: 'The Unity WebGL Gua runtime is unavailable.' });
+        if (command.type === 'perform_action' && command.request && ['select', 'expand', 'collapse'].includes(command.request.action)) {
+          const request = command.request;
+          const select = request.action === 'select';
+          const valid = value => typeof value === 'string' && value.length > 0 && !value.includes(String.fromCharCode(0));
+          if (!valid(request.nodeId) || (select && !valid(request.value)) ||
+              Object.keys(request).some(key => key !== 'action' && key !== 'nodeId' && !(select && key === 'value'))) {
+            return Promise.reject({ code: 'invalid_request', message: 'Invalid selection or branch request.' });
+          }
+        }
         if (command.type === 'get_game_input_actions_v2' || command.type === 'find_game_input_actions_v2') {
           const allowed = command.type === 'get_game_input_actions_v2' ? ['type'] :
             ['type', 'id', 'query', 'valueType', 'active', 'context', 'category', 'tags', 'limit'];

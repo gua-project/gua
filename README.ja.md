@@ -135,6 +135,15 @@ Unity 6000.5以降、Windows x64／Linux x64／Intel Mac／Apple Silicon Mac、M
 EditorWindowの自動化には未対応です。導入・検証手順は
 [Unity 6 desktop Mono](#unity-6-desktop-mono)を参照してください。
 
+## ツリー、メニュー、ダイアログ
+
+[保存データの削除をテストする例](docs/composite-ui.ja.md)では、Godot と Unity で
+[同じ C# テスト](bindings/dotnet/tests/CompositeUiScenario.cs)を実行します。
+標準の Godot `Tree`、`PopupMenu`、`AcceptDialog` と UI Toolkit `TreeView` は
+自動収集します。Unity の独自メニューや uGUI ツリーには Provider を登録できます。
+従来の `get_ui_tree` は v2 のままです。展開状態やモーダル性は `get_ui_tree_v3`
+で取得します。[操作一覧と互換性](protocol/specs/composite-ui.md)も参照してください。
+
 ## GitHub Actions
 
 [`link1345/gua-tester`](https://github.com/link1345/gua-tester)は、Godotと

@@ -29,8 +29,14 @@ public sealed class GuaRemoteGuardedSession : IDisposable
     private readonly long generation;
     private bool closed;
     private readonly object gate = new();
-    internal GuaRemoteGuardedSession(GuaWebSocketContext context, long generation, string sourceId)
-    { this.context = context; this.generation = generation; SourceId = sourceId; }
+    private readonly bool treeItems;
+    internal GuaRemoteGuardedSession(GuaWebSocketContext context, long generation, string sourceId, GuaVersion version)
+    {
+        this.context = context;
+        this.generation = generation;
+        SourceId = sourceId;
+        treeItems = version.Capabilities.Contains("semantic_ui_tree_v3") && version.Capabilities.Contains("ui_tree_items_v1");
+    }
     public string SourceId { get; }
     /// <summary>Profile-projected Action Map with its sessionEpoch and revision for semantic guards.</summary>
     public string GetGameInputActionsJson()
@@ -46,6 +52,7 @@ public sealed class GuaRemoteGuardedSession : IDisposable
             GuaActionType.Click => "click_node", GuaActionType.Focus => "focus_node",
             GuaActionType.SetValue => "set_value", GuaActionType.SetChecked => "set_checked",
             GuaActionType.Select => "select", GuaActionType.Scroll => "scroll",
+            GuaActionType.Expand => "expand", GuaActionType.Collapse => "collapse",
             GuaActionType.PressKey => "press_key", _ => throw new ArgumentOutOfRangeException(nameof(request)) };
         var fields = new Dictionary<string, object?> { ["type"] = "guarded_" + type };
         if (request.NodeId != null) fields["nodeId"] = request.NodeId;
@@ -56,7 +63,13 @@ public sealed class GuaRemoteGuardedSession : IDisposable
             case GuaActionType.Scroll: fields["deltaX"] = request.DeltaX; fields["deltaY"] = request.DeltaY; fields["scrollUnit"] = request.ScrollUnit; break;
             case GuaActionType.PressKey: fields["key"] = request.Key; fields["modifiers"] = request.Modifiers; break;
         }
-        var attempt = Send(guard, true, request.NodeId, fields, beforeDispatch);
+        string? rejection = null;
+        if (request.Action is GuaActionType.Expand or GuaActionType.Collapse)
+        {
+            if (!treeItems) rejection = "unsupported";
+            else if (!GuaWebSocketContext.ValidBranchAction(request)) rejection = "invalid_value";
+        }
+        var attempt = Send(guard, true, request.NodeId, fields, beforeDispatch, rejection);
         attempt.UiAction = request.Action;
         return attempt;
     }
@@ -86,7 +99,7 @@ public sealed class GuaRemoteGuardedSession : IDisposable
         }
         return Send(guard, false, null, fields, beforeDispatch);
     }
-    private GuaRemoteDispatchAttempt Send(GuaDispatchGuard guard, bool ui, string? nodeId, Dictionary<string, object?> fields, Action? beforeDispatch)
+    private GuaRemoteDispatchAttempt Send(GuaDispatchGuard guard, bool ui, string? nodeId, Dictionary<string, object?> fields, Action? beforeDispatch, string? rejection = null)
     {
         if (guard is null || guard.SessionEpoch == 0 || guard.SessionEpoch > 9007199254740991UL ||
             guard.Revision > 9007199254740991UL || (guard.Profile != GuaObservationProfile.Debug && guard.Profile != GuaObservationProfile.Player))
@@ -100,6 +113,9 @@ public sealed class GuaRemoteGuardedSession : IDisposable
             var attempt = new GuaRemoteDispatchAttempt(guard, ui, nodeId) { Owner = this };
             if (string.IsNullOrEmpty(guard.SourceId) || guard.SourceId != SourceId) {
                 attempt.State = GuaRemoteDispatchState.Rejected; attempt.Error = "source-mismatch"; return attempt;
+            }
+            if (rejection != null) {
+                attempt.State = GuaRemoteDispatchState.Rejected; attempt.Error = rejection; return attempt;
             }
             try { beforeDispatch?.Invoke(); }
             catch { attempt.State = GuaRemoteDispatchState.Rejected; attempt.Error = "pre-dispatch-rejected"; return attempt; }
@@ -179,10 +195,11 @@ public sealed partial class GuaWebSocketContext
 #endif
             new GuaWebSocketContext(uri.AbsoluteUri, requestTimeout);
         try {
-            owned.GetVersion().EnsureCompatible(requiredCapabilities: ["guarded_dispatch_v1"]);
+            var version = owned.GetVersion();
+            version.EnsureCompatible(requiredCapabilities: ["guarded_dispatch_v1"]);
             if (GuardedSourceIdentity(owned.GetObserveSnapshotJson()) != sourceId)
                 throw new InvalidOperationException("source-mismatch");
-            return new GuaRemoteGuardedSession(owned, owned.connectionGeneration, sourceId);
+            return new GuaRemoteGuardedSession(owned, owned.connectionGeneration, sourceId, version);
         } catch { owned.Dispose(); throw; }
     }
     private static string GuardedSourceIdentity(string snapshot) {

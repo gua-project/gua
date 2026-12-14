@@ -42,6 +42,16 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
         lock (ObserveGate) { ThrowIfDisposed(); SampleObservations(true); if (!ObserveDisposed) Native.gua_end_frame(ObserveHandle); }
     }
 
+    public bool TryEndFrame()
+    {
+        lock (ObserveGate)
+        {
+            ThrowIfDisposed();
+            SampleObservations(true);
+            return !ObserveDisposed && Native.gua_end_frame_checked_v1(ObserveHandle) != 0;
+        }
+    }
+
     public void RegisterNode(
         string id,
         string role,
@@ -66,23 +76,7 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
         Guard.NotNull(descriptor, nameof(descriptor));
         ThrowIfDisposed();
 
-        var known = GuaNodeKnownState.None;
-        if (descriptor.ParentId is not null) known |= GuaNodeKnownState.ParentId;
-        if (descriptor.Text is not null) known |= GuaNodeKnownState.Text;
-        if (descriptor.Value is not null) known |= GuaNodeKnownState.Value;
-        if (descriptor.Focused.HasValue) known |= GuaNodeKnownState.Focused;
-        if (descriptor.Hovered.HasValue) known |= GuaNodeKnownState.Hovered;
-        if (descriptor.Pressed.HasValue) known |= GuaNodeKnownState.Pressed;
-        if (descriptor.Checked.HasValue) known |= GuaNodeKnownState.Checked;
-        if (descriptor.Selected.HasValue) known |= GuaNodeKnownState.Selected;
-        if (descriptor.CaretPosition.HasValue) known |= GuaNodeKnownState.CaretPosition;
-        if (descriptor.SelectionStart.HasValue && descriptor.SelectionEnd.HasValue) known |= GuaNodeKnownState.Selection;
-        if (descriptor.ScrollX.HasValue && descriptor.ScrollY.HasValue) known |= GuaNodeKnownState.Scroll;
-        if (descriptor.ScrollMaxX.HasValue && descriptor.ScrollMaxY.HasValue) known |= GuaNodeKnownState.ScrollMax;
-        if (descriptor.RangeValue.HasValue) known |= GuaNodeKnownState.RangeValue;
-        if (descriptor.RangeMin.HasValue) known |= GuaNodeKnownState.RangeMin;
-        if (descriptor.RangeMax.HasValue) known |= GuaNodeKnownState.RangeMax;
-        if (descriptor.SelectedIndex.HasValue) known |= GuaNodeKnownState.SelectedIndex;
+        var known = descriptor.GetKnownState();
 
         var strings = new[] { descriptor.Id, descriptor.ParentId, descriptor.Role, descriptor.Label, descriptor.Text, descriptor.Value };
         var pointers = strings.Select<string?, nint>(value => value is null ? default : System.Runtime.InteropServices.Marshal.StringToCoTaskMemUTF8(value)).ToArray();
@@ -121,9 +115,24 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
             {
                 StructSize = (uint)Marshal.SizeOf<Native.GuaNativeNodeDescriptorV4>(), Base = detailed, AgentPolicy = policy.Value,
             };
-            if (Native.gua_register_node_v4(_handle, in secured) == 0)
+            int registered;
+            if (descriptor.Lifetime == 0)
+                registered = Native.gua_register_node_v4(_handle, in secured);
+            else
             {
-                throw new InvalidOperationException($"Failed to register Gua v2 node: {descriptor.Id}");
+                var extended = new Native.GuaNativeNodeDescriptorV5
+                {
+                    StructSize = (uint)Marshal.SizeOf<Native.GuaNativeNodeDescriptorV5>(), Base = secured, Lifetime = descriptor.Lifetime,
+                    ActionMask = descriptor.Actions is { } actions ? GuaNodeDescriptor.ActionMask(actions)
+                        : Native.gua_ui_action_preset_v1(pointers[2], (ulong)known),
+                    Expanded = descriptor.Expanded == true ? 1 : 0, Modal = descriptor.Modal == true ? 1 : 0,
+                    BoundsUnknown = descriptor.BoundsUnknown ? 1 : 0,
+                };
+                registered = Native.gua_register_node_v5(_handle, in extended);
+            }
+            if (registered == 0)
+            {
+                throw new InvalidOperationException($"Failed to register Gua node: {descriptor.Id}");
             }
         }
         finally
@@ -139,6 +148,24 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
     {
         ThrowIfDisposed();
         return ReadCopiedJson(JsonSource.UiTree, _handle);
+    }
+
+    public string GetUiTreeV3Json()
+    {
+        lock (ObserveGate)
+        {
+            ThrowIfDisposed();
+            return ReadCopiedJson(JsonSource.UiTreeV3, _handle);
+        }
+    }
+
+    public string GetUiTreeV3Json(GuaObservationProfile profile)
+    {
+        lock (ObserveGate)
+        {
+            ThrowIfDisposed();
+            return ReadProfileJsonCore(profile, diagnostics: false, extended: true);
+        }
     }
 
     public string GetUiTreeJson(GuaObservationProfile profile) => ReadProfileJson(profile, diagnostics: false);
@@ -165,10 +192,11 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
         }
     }
 
-    private unsafe string ReadProfileJsonCore(GuaObservationProfile profile, bool diagnostics)
+    private unsafe string ReadProfileJsonCore(GuaObservationProfile profile, bool diagnostics, bool extended = false)
     {
         int Copy(byte* buffer, int size) => diagnostics
             ? Native.gua_copy_diagnostics_json_for_profile(_handle, (int)profile, buffer, size)
+            : extended ? Native.gua_copy_ui_tree_v3_json_for_profile(_handle, (int)profile, buffer, size)
             : Native.gua_copy_ui_tree_json_for_profile(_handle, (int)profile, buffer, size);
         var required = Copy(null, 0);
         if (required <= 0) throw new ArgumentOutOfRangeException(nameof(profile));
@@ -534,12 +562,21 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
     }
 
     public bool TryConsumeAction(GuaActionType action, string? nodeId, out GuaActionRequest request)
+        => Consume(action, nodeId, null, out request);
+
+    public bool TryConsumeNextAction(out GuaActionRequest request, GuaObservationProfile? profile = null)
+        => Consume(null, null, profile, out request);
+
+    private bool Consume(GuaActionType? action, string? nodeId, GuaObservationProfile? profile, out GuaActionRequest request)
     {
         ThrowIfDisposed();
         unsafe
         {
             Native.GuaNativeActionRequest nativeRequest = new() { StructSize = (uint)sizeof(Native.GuaNativeActionRequest) };
-            if (Native.gua_consume_action_request(_handle, (int)action, nodeId, &nativeRequest) == 0)
+            var consumed = action.HasValue
+                ? Native.gua_consume_action_request(_handle, (int)action.Value, nodeId, &nativeRequest)
+                : Native.gua_consume_next_action_request_v1(_handle, (int?)profile ?? -1, &nativeRequest);
+            if (consumed == 0)
             {
                 request = default;
                 return false;
@@ -555,7 +592,9 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
                 nativeRequest.Modifiers,
                 nativeRequest.Sensitive != 0,
                 nativeRequest.ScrollUnit,
-                nativeRequest.RequestId);
+                nativeRequest.RequestId,
+                action.HasValue ? GuaObservationProfile.Debug :
+                    (GuaObservationProfile)Native.gua_get_action_request_observation_profile(_handle, nativeRequest.RequestId));
             return true;
         }
     }
@@ -687,6 +726,7 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
         return source switch
         {
             JsonSource.UiTree => Native.gua_copy_ui_tree_json(handle, buffer, bufferSize),
+            JsonSource.UiTreeV3 => Native.gua_copy_ui_tree_v3_json(handle, buffer, bufferSize),
             JsonSource.Logs => Native.gua_copy_logs_json(handle, buffer, bufferSize),
             JsonSource.Screenshot => Native.gua_copy_screenshot_json(handle, buffer, bufferSize),
             JsonSource.Diagnostics => Native.gua_copy_diagnostics_json(handle, buffer, bufferSize),
@@ -698,6 +738,7 @@ public sealed partial class GuaContext : IGuaContext, IGuaClockContext, IDisposa
     private enum JsonSource
     {
         UiTree,
+        UiTreeV3,
         Logs,
         Screenshot,
         Diagnostics,

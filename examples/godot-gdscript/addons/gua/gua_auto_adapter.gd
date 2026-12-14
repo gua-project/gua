@@ -4,6 +4,7 @@ extends RefCounted
 signal clock_tick(delta: float)
 signal game_input_action_changed(action_id: String, value: Variant)
 
+const Ui := preload("res://addons/gua/gua_composite_ui.gd")
 const META_ID := "gua_id"
 const META_SENSITIVE := "gua_sensitive"
 const RESET_CLOCK_FLAG := 1 << 6
@@ -17,6 +18,11 @@ const REQUIRED_CONTEXT_METHODS := [
 	"observe_registration_alive", "register_value_enum", "publish_observe_json",
 	"create_observe_client", "release_observe_client", "observe_command",
 	"begin_frame",
+	"enable_composite_ui",
+	"consume_next_action_request",
+	"end_frame_checked",
+	"get_ui_tree_v3_json",
+	"get_player_ui_tree_v3_json",
 	"register_node",
 	"register_node_v2",
 	"end_frame",
@@ -77,6 +83,10 @@ const REQUIRED_CONTEXT_METHODS := [
 	"inspector_bridge_url",
 ]
 
+var composite := Ui.new()
+var bindings: Dictionary = {}
+var _published_focus_id := ""
+var _frame_valid := true
 var context: Object
 var root: Control
 var buttons_by_id: Dictionary = {}
@@ -140,6 +150,16 @@ func _sample_observations(ui: bool) -> void:
 	observe_owners = observe_owners.filter(func(reference: WeakRef) -> bool: return reference.get_ref() != null)
 
 
+func register_ui_provider(host: Control, describe: Callable) -> bool:
+	if disposed or not is_instance_valid(host) or _control_role(host) != "panel":
+		return false
+	return composite.register(host, describe)
+
+
+func unregister_ui_provider(host: Control) -> bool:
+	return composite.unregister(host)
+
+
 func attach(root_control: Control) -> void:
 	if disposed:
 		push_error("GuaAutoAdapter.attach called after dispose.")
@@ -187,6 +207,8 @@ func dispose() -> void:
 	disposed = true
 	_detach_webmcp_bridge()
 	_release_all_injected_inputs()
+	composite.dispose()
+	bindings.clear()
 	_disconnect_buttons()
 	for signal_name in [&"clock_tick", &"game_input_action_changed"]:
 		for connection in get_signal_connection_list(signal_name):
@@ -253,20 +275,29 @@ func update(screen: String) -> void:
 		push_error("GuaAutoAdapter.update called before attach.")
 		return
 
+	composite.begin(root)
 	context.begin_frame(screen)
+	_frame_valid = true
+	_published_focus_id = ""
+	bindings.clear()
 	buttons_by_id.clear()
 	tabs_by_id.clear()
 	list_items_by_id.clear()
 	controls_by_id.clear()
 	_collect_control(root, "")
+	composite.finish()
+	_prune_buttons()
+	if not _frame_valid or disposed or context == null:
+		return
 	_sample_observations(true)
 	if disposed or context == null:
 		return
-	context.end_frame()
+	if not context.end_frame_checked():
+		push_error("Gua rejected an invalid UI frame.")
+		return
 	_publish_world_frame(screen)
 	if disposed or context == null:
 		return
-	_dispatch_click_requests()
 	_dispatch_action_requests()
 	_dispatch_game_input_requests()
 	_schedule_screenshot_capture()
@@ -488,6 +519,14 @@ func inspector_bridge_url() -> String:
 		return ""
 
 	return context.inspector_bridge_url()
+
+
+func get_ui_tree_v3_json() -> String:
+	return context.get_ui_tree_v3_json() if _ensure_context() else ""
+
+
+func get_player_ui_tree_v3_json() -> String:
+	return context.get_player_ui_tree_v3_json() if _ensure_context() else ""
 
 
 func get_ui_tree_json() -> String:
@@ -763,6 +802,7 @@ func reset_context(options: Dictionary = {}) -> Dictionary:
 	var report: Dictionary = context.reset_context(resolved)
 	if report.get("result", -1) == 1:
 		_disconnect_buttons()
+		bindings.clear()
 		buttons_by_id.clear()
 		tabs_by_id.clear()
 		list_items_by_id.clear()
@@ -829,6 +869,7 @@ func _ensure_context() -> bool:
 		)
 		return false
 
+	context.enable_composite_ui()
 	context.enable_virtual_clock_adapter()
 	context.enable_world_object_tree_adapter()
 
@@ -849,16 +890,54 @@ func _mark_unavailable(message: String) -> void:
 	push_error(message)
 
 
-func _collect_control(control: Control, parent_id: String) -> void:
-	var id := _control_id(control)
+func _bind_node(descriptor: Dictionary, target: Dictionary) -> void:
+	var id := str(descriptor.id)
+	if bindings.has(id) or id.is_empty() or id.to_utf8_buffer().size() >= 128:
+		_frame_valid = false
+		push_error("Duplicate or invalid Gua UI ID: %s" % id)
+		return
+	var host: Node = target.host
+	if composite.blocked(host):
+		descriptor.enabled = false
+	if descriptor.get("focused", false) and not host.get_window().has_focus() and composite.front != null:
+		descriptor.focused = false
+	descriptor.lifetime = composite.lifetime(id, target)
+	if not context.register_node_v2(descriptor):
+		_frame_valid = false
+		push_error("Gua rejected UI binding: %s" % id)
+		return
+	bindings[id] = target
+	if descriptor.get("focused", false):
+		_published_focus_id = id
+
+
+func _collect_child(child: Node, parent_id: String) -> void:
+	if child.is_queued_for_deletion():
+		return
+	if child is Control:
+		_collect_control(child, parent_id)
+	elif child is AcceptDialog:
+		composite.dialog_window(self, child, parent_id)
+	elif child is PopupMenu:
+		if not (child.get_parent() is OptionButton or child.get_parent() is MenuButton):
+			composite.popup(self, child, composite.window_id(root, child), parent_id)
+	elif not child is Viewport or child is Window:
+		for descendant in child.get_children():
+			_collect_child(descendant, parent_id)
+
+
+func _collect_control(control: Control, parent_id: String, id_override := "") -> void:
+	var id := Ui.fit_id(id_override if not id_override.is_empty() else _control_id(control))
+	if composite.collect_provider(self, control, id, parent_id):
+		return
 	var role := _control_role(control)
 	var label := _control_label(control)
 	var descriptor := {
 		"id": id,
 		"role": role,
 		"label": label,
-		"bounds": Rect2(control.global_position, control.size),
-		"visible": control.is_visible_in_tree(),
+		"bounds": composite.control_bounds(control),
+		"visible": composite.visible(control),
 		"enabled": _control_enabled(control),
 		"focused": _control_focused(control),
 		"agent_exposure": str(control.get_meta(&"gua_agent_exposure", "auto")),
@@ -905,7 +984,7 @@ func _collect_control(control: Control, parent_id: String) -> void:
 		descriptor["selected_index"] = selected[0] if not selected.is_empty() else -1
 	elif control is TabContainer:
 		descriptor["selected_index"] = (control as TabContainer).current_tab
-	context.register_node_v2(descriptor)
+	_bind_node(descriptor, {"host": control})
 	controls_by_id[id] = control
 
 	if control is BaseButton:
@@ -915,18 +994,21 @@ func _collect_control(control: Control, parent_id: String) -> void:
 		_collect_item_list_items(control as ItemList, id)
 	if control is TabContainer:
 		_collect_tab_items(control as TabContainer, id)
+	if control is Tree:
+		composite.collect_tree(self, control, id)
+	if control is MenuButton:
+		composite.popup(self, control.get_popup(), Ui.fit_id(id + "/menu"), id)
 
 	for child in control.get_children():
-		if child is Control:
-			_collect_control(child as Control, id)
+		_collect_child(child, id)
 
 
 func _collect_item_list_items(item_list: ItemList, parent_id: String) -> void:
 	for index in range(item_list.item_count):
 		var label := item_list.get_item_text(index)
-		var id := "%s$item:%d" % [parent_id, index]
+		var id := Ui.fit_id("%s$item:%d" % [parent_id, index])
 		list_items_by_id[id] = {"list": item_list, "index": index}
-		context.register_node_v2({
+		_bind_node({
 			"id": id,
 			"parent_id": parent_id,
 			"role": "listitem",
@@ -940,15 +1022,15 @@ func _collect_item_list_items(item_list: ItemList, parent_id: String) -> void:
 			"agent_field_rules": item_list.get_meta(&"gua_agent_field_rules", []),
 			"agent_allowed_actions": item_list.get_meta(&"gua_agent_allowed_actions", []),
 			"agent_allowed_actions_set": item_list.has_meta(&"gua_agent_allowed_actions"),
-		})
+		}, {"host": item_list, "derived": list_items_by_id[id]})
 
 
 func _collect_tab_items(tab_container: TabContainer, parent_id: String) -> void:
 	for index in range(tab_container.get_tab_count()):
 		var label := tab_container.get_tab_title(index)
-		var id := "%s$tab:%d" % [parent_id, index]
+		var id := Ui.fit_id("%s$tab:%d" % [parent_id, index])
 		tabs_by_id[id] = {"container": tab_container, "index": index}
-		context.register_node_v2({
+		_bind_node({
 			"id": id,
 			"parent_id": parent_id,
 			"role": "tab",
@@ -962,87 +1044,78 @@ func _collect_tab_items(tab_container: TabContainer, parent_id: String) -> void:
 			"agent_field_rules": tab_container.get_meta(&"gua_agent_field_rules", []),
 			"agent_allowed_actions": tab_container.get_meta(&"gua_agent_allowed_actions", []),
 			"agent_allowed_actions_set": tab_container.has_meta(&"gua_agent_allowed_actions"),
-		})
-
-
-func _dispatch_click_requests() -> void:
-	for id in buttons_by_id.keys():
-		var button := buttons_by_id[id] as BaseButton
-		while true:
-			var request: Dictionary = context.consume_action_request("click", id)
-			if request.is_empty():
-				break
-			var error_code := -2 if not _agent_action_allowed(button, "click", request) else (-3 if not button.is_visible_in_tree() else (-4 if button.disabled else 0))
-			if error_code != 0:
-				_emit_click_result(request, id, error_code)
-				continue
-
-			var group := button.button_group
-			if button.toggle_mode and not (button.button_pressed and group != null and not group.allow_unpress):
-				button.button_pressed = not button.button_pressed
-			suppressed_clicks[id] = true
-			button.emit_signal("pressed")
-			_emit_click_result(request, id, 0)
-
-	for id in tabs_by_id.keys():
-		var target: Dictionary = tabs_by_id[id]
-		var tab_container := target["container"] as TabContainer
-		var index := int(target["index"])
-		while true:
-			var request: Dictionary = context.consume_action_request("click", id)
-			if request.is_empty():
-				break
-			var error_code := -2 if not _agent_action_allowed(tab_container, "click", request) else (-3 if not tab_container.is_visible_in_tree() else (-4 if tab_container.is_tab_disabled(index) else 0))
-			if error_code != 0:
-				_emit_click_result(request, id, error_code)
-				continue
-
-			tab_container.current_tab = index
-			_emit_click_result(request, id, 0)
-
-
-func _emit_click_result(request: Dictionary, id: String, error_code: int) -> void:
-	context.emit_action_result({
-		"request_id": request.get("request_id", 0),
-		"action": "click",
-		"node_id": id,
-		"succeeded": error_code == 0,
-		"error_code": error_code,
-	})
+		}, {"host": tab_container, "derived": tabs_by_id[id]})
 
 
 func _dispatch_action_requests() -> void:
-	for id in controls_by_id.keys():
-		var control := controls_by_id[id] as Control
-		for action in ["focus", "set_value", "set_checked", "select", "scroll", "press_key"]:
-			while true:
-				var request: Dictionary = context.consume_action_request(action, id)
-				if request.is_empty():
-					break
-				var error_code := _apply_action(control, action, request)
-				context.emit_action_result({
-					"request_id": request.get("request_id", 0),
-					"action": action,
-					"node_id": id,
-					"succeeded": error_code == 0,
-					"error_code": error_code,
-					"value": request.get("value", ""),
-					"sensitive": request.get("sensitive", false),
-				})
-	for id in list_items_by_id.keys():
-		_dispatch_derived_select_requests(id, list_items_by_id[id])
-	for id in tabs_by_id.keys():
-		_dispatch_derived_select_requests(id, tabs_by_id[id])
-	while true:
-		var request: Dictionary = context.consume_action_request("press_key", "")
+	# Drain in acceptance order. The core fails stale or revoked requests before
+	# returning a request here, even when its former target is no longer present.
+	while not disposed and context != null:
+		var request: Dictionary = context.consume_next_action_request()
 		if request.is_empty():
-			break
-		var focused := root.get_viewport().gui_get_focus_owner()
-		var error_code := _apply_action(focused, "press_key", request) if focused is Control else -2
-		context.emit_action_result({
-			"request_id": request.get("request_id", 0), "action": "press_key", "node_id": "",
-			"succeeded": error_code == 0, "error_code": error_code,
-		})
+			return
+		var id := str(request.node_id)
+		var action := str(request.action)
+		var error_code := _dispatch_bound_action(id, action, request)
+		if not disposed and context != null:
+			context.emit_action_result({
+				"request_id": request.request_id, "action": action, "node_id": id,
+				"succeeded": error_code == 0, "error_code": error_code,
+				"value": request.get("value", ""), "sensitive": request.get("sensitive", false),
+			})
+
+
+func _dispatch_bound_action(id: String, action: String, request: Dictionary) -> int:
+	var target: Dictionary = bindings.get(id, {})
+	if id.is_empty() and action == "press_key":
+		if int(request.observation_profile) == 1:
+			# The core authorized the published focus. A preceding callback
+			# must not redirect an implicit Player key to another control.
+			id = _published_focus_id
+			target = bindings.get(id, {})
+			if not is_instance_valid(target.get("host")):
+				return -2
+			if target.get("kind") != "provider" and not _control_focused(target.host):
+				return -5
+		else:
+			var focused := root.get_viewport().gui_get_focus_owner()
+			if focused == null or not controls_by_id.values().has(focused):
+				return -2
+			target = {"host": focused}
+	if not is_instance_valid(target.get("host")):
+		return -2
+	var host: Node = target.host
+	if not host.is_inside_tree() or host.is_queued_for_deletion() or (host != root and not root.is_ancestor_of(host)):
+		return -2
+	if not composite.still_bound(target) or not _agent_action_allowed(host, action, request):
+		return -2
+	if not composite.visible(host):
+		return -3
+	if composite.blocked_now(host):
+		return -4
+	if target.has("derived"):
+		return _select_derived_item(target.derived, request)
+	if target.has("kind"):
+		return composite.apply(self, id, target, request)
+	if host is Control:
+		return _apply_action(host, action, request)
+	return -5
+
+
+func _click_button(button: BaseButton, id: String) -> int:
+	if button.disabled:
+		return -4
+	var group := button.button_group
+	if button.toggle_mode and not (button.button_pressed and group != null and not group.allow_unpress):
+		button.button_pressed = not button.button_pressed
+	if not is_instance_valid(button) or button.is_queued_for_deletion():
+		return -2
+	suppressed_clicks[id] = true
+	button.pressed.emit()
+	suppressed_clicks.erase(id)
+	if is_instance_valid(button) and button is MenuButton and not button.get_popup().visible:
+		button.show_popup()
+	return 0
 
 
 func _agent_action_allowed(target: Node, action: String, request: Dictionary = {}) -> bool:
@@ -1070,6 +1143,10 @@ func _apply_action(control: Control, action: String, request: Dictionary) -> int
 	if not _control_enabled(control):
 		return -4
 	match action:
+		"click":
+			if not control is BaseButton:
+				return -5
+			return _click_button(control, str(request.node_id))
 		"focus":
 			if control.focus_mode == Control.FOCUS_NONE:
 				return -5
@@ -1108,7 +1185,13 @@ func _apply_action(control: Control, action: String, request: Dictionary) -> int
 			if scroll_unit == 1:
 				delta_x *= _semantic_scroll_extent(control, true)
 				delta_y *= _semantic_scroll_extent(control, false)
-			if control is ScrollContainer:
+			if control is Tree:
+				for bar in control.get_children(true):
+					if bar is HScrollBar:
+						bar.value += delta_x
+					elif bar is VScrollBar:
+						bar.value += delta_y
+			elif control is ScrollContainer:
 				var scroll := control as ScrollContainer
 				scroll.scroll_horizontal += int(round(delta_x))
 				scroll.scroll_vertical += int(round(delta_y))
@@ -1573,21 +1656,6 @@ func _semantic_scroll_extent(control: Control, horizontal: bool) -> float:
 	return maxf(1.0, float(control.get_theme_default_font_size()))
 
 
-func _dispatch_derived_select_requests(id: String, target: Dictionary) -> void:
-	while true:
-		var request: Dictionary = context.consume_action_request("select", id)
-		if request.is_empty():
-			break
-		var error_code := _select_derived_item(target, request)
-		context.emit_action_result({
-			"request_id": request.get("request_id", 0),
-			"action": "select",
-			"node_id": id,
-			"succeeded": error_code == 0,
-			"error_code": error_code,
-		})
-
-
 func _select_derived_item(target: Dictionary, request: Dictionary) -> int:
 	var index := int(target["index"])
 	if target.has("list"):
@@ -1640,11 +1708,26 @@ func _select_value(control: Control, value: String) -> bool:
 func _connect_button(button: BaseButton, id: String) -> void:
 	var instance_id := button.get_instance_id()
 	if connected_buttons.has(instance_id):
-		return
-
+		var old: Dictionary = connected_buttons[instance_id]
+		if old.id == id:
+			return
+		if button.pressed.is_connected(old.callback):
+			button.pressed.disconnect(old.callback)
 	var callback := _on_button_pressed.bind(id)
-	connected_buttons[instance_id] = {"button": button, "callback": callback}
+	connected_buttons[instance_id] = {"button": button, "callback": callback, "id": id}
 	button.pressed.connect(callback)
+
+
+func _prune_buttons() -> void:
+	for instance_id in connected_buttons.keys():
+		var connection: Dictionary = connected_buttons[instance_id]
+		if is_instance_valid(connection.button):
+			var button: BaseButton = connection.button
+			if buttons_by_id.get(connection.id) == button:
+				continue
+			if button.pressed.is_connected(connection.callback):
+				button.pressed.disconnect(connection.callback)
+		connected_buttons.erase(instance_id)
 
 
 func _disconnect_buttons() -> void:
@@ -1674,6 +1757,8 @@ func _control_id(control: Control) -> String:
 
 
 func _control_role(control: Control) -> String:
+	if control is Tree:
+		return "tree"
 	if control is OptionButton:
 		return "combobox"
 	if control is ItemList:

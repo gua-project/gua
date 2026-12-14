@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text;
 using Gua.Core;
+using Gua.Testing;
 using Gua.Testing.Unity;
 using NUnit.Framework;
 
@@ -9,6 +10,58 @@ namespace Gua.Unity.Integration.Tests;
 [TestFixture]
 public sealed class UnityIntegrationTests
 {
+    [TestCase("toolkit", "debug")]
+    [TestCase("ugui", "debug")]
+    [TestCase("toolkit", "player")]
+    [TestCase("ugui", "player")]
+    [NonParallelizable]
+    public void CompositeUi(string adapter, string profile)
+    {
+        var player = Environment.GetEnvironmentVariable("GUA_UNITY_PLAYER");
+        var scene = Environment.GetEnvironmentVariable("GUA_UNITY_SCENE");
+        var editor = string.IsNullOrWhiteSpace(player);
+        if (editor && string.IsNullOrWhiteSpace(scene)) Assert.Ignore("Set GUA_UNITY_PLAYER or GUA_UNITY_SCENE.");
+        var options = new UnitySceneTestHostOptions
+        {
+            AdditionalArguments = editor ? ["-batchmode", "-nographics"] : [],
+            EnvironmentVariables = new Dictionary<string, string> {
+                ["GUA_COMPOSITE_UI"] = adapter, ["GUA_OBSERVATION_PROFILE"] = profile
+            }
+        };
+        using var host = editor ? UnitySceneTestHost.LoadEditor(scene!, options) : UnitySceneTestHost.LoadPlayer(player!, options);
+        Gua.Integration.CompositeUiScenario.Run(host.Context, profile == "player", unity: true);
+        if (adapter == "toolkit" && profile == "player") VerifyFocusChange(host);
+    }
+
+    private static void VerifyFocusChange(UnitySceneTestHost host)
+    {
+        var context = host.Context;
+        var query = GuaAssertions.Query(context);
+        var limit = TimeSpan.FromSeconds(5);
+        var input = query.ByRole("textbox", "Filter");
+        input.Focus(limit);
+        input.WhereFocused(true).WaitForCount(1, limit);
+        var allowed = GuaActionCompletion.EnqueueAndWait(context, new(GuaActionType.PressKey, Key: "A"), limit);
+        Assert.That(allowed.RequestId, Is.Positive);
+        Assert.That((allowed.Succeeded, allowed.Action), Is.EqualTo((true, GuaActionType.PressKey)));
+        var target = query.ByRole("button", "Actions").Get().Id;
+        query.ByRole("button", "Queue keys").Click(limit);
+        Assert.That(context.EnqueueAction(new(GuaActionType.Focus, target), out var first), Is.EqualTo(GuaActionError.None));
+        Assert.That(context.EnqueueAction(new(GuaActionType.PressKey, Key: "A"), out var key), Is.EqualTo(GuaActionError.None));
+        Assert.That(first, Is.Positive);
+        Assert.That(key, Is.GreaterThan(first));
+        Assert.That(WaitForActionEvent(host, first, out var moved), Is.True);
+        Assert.That((moved.RequestId, moved.Succeeded, moved.NodeId), Is.EqualTo((first, true, target)));
+        Assert.That(WaitForActionEvent(host, key, out var rejected), Is.True);
+        query.ById(target).WhereFocused(true).WaitForCount(1, limit);
+        Assert.Multiple(() =>
+        {
+            Assert.That((rejected.RequestId, rejected.Succeeded, rejected.Error), Is.EqualTo((key, false, GuaActionError.Unsupported)));
+            Assert.That(context.TryPollActionEvent(key, out _), Is.False);
+            Assert.That(context.GetUiTreeV3Json(), Does.Contain("button keys=0").And.Not.Contain("button keys=1"));
+        });
+    }
+
     [TestCase("1", "debug")]
     [TestCase("1.5", "debug")]
     [TestCase("2", "debug")]

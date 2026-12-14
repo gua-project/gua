@@ -59,7 +59,9 @@ unowned consumption retains its behavior. C++ exposes an additive profile overlo
 from an enqueue receipt or successful host input completion.
 
 Supported UI verbs: click_node, focus_node, set_value, set_checked, select, scroll,
-press_key. Supported input verbs: press_game_input_action, set_game_input_action,
+press_key and, with [tree item support](composite-ui.md), expand and collapse.
+These use the same UI revision and session guard as other UI actions.
+Supported input verbs: press_game_input_action, set_game_input_action,
 release_game_input_action, key_down, key_up, press_physical_key, pointer_move,
 pointer_button_down/up, pointer_wheel, gamepad_button_down/up, set_gamepad_axis,
 text_input. Cleanup and reset are host/owner lifecycle operations, not guarded

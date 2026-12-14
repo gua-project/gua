@@ -649,6 +649,67 @@ describe("registerGuaWebMcp", () => {
 });
 
 describe("Gua same-page engine port", () => {
+  test("negotiates branches separately from v2 and requires matching completion metadata", async () => {
+    const old = modelDocument();
+    await registerGuaWebMcp(bridgeWithTree(tree()), { document: old.document });
+    for (const name of ["get_ui_tree_v3", "expand", "collapse"]) expect(old.tools.has(name)).toBe(false);
+    expect(old.tools.has("click_node")).toBe(true);
+
+    const branch = { ...button("folder"), parentId: "saves", role: "treeitem",
+      state: { expanded: false, selected: false }, actions: ["select", "expand", "collapse"] };
+    const leaf = { ...branch, id: "leaf", parentId: "folder", bounds: {}, visible: false, state: { selected: false }, actions: ["select"] };
+    const extended = { ...tree(), schemaVersion: 3, nodes: [
+      { ...button("saves"), role: "tree", actions: ["scroll"] }, branch, leaf,
+      { ...button("modal"), role: "dialog", state: { modal: true }, actions: [] },
+    ] };
+    const page = modelDocument();
+    const requests: GuaWebActionRequest[] = [];
+    let completion: GuaWebActionCompletion = { requestId: 5, nodeId: "folder", action: 8, succeeded: true };
+    const bridge = createGuaInPageBridge({
+      capabilities: ["semantic_ui_tree_v3", "ui_tree_items_v1"],
+      invoke: async command => {
+        if (command.type === "get_ui_tree_v3") return extended;
+        if (command.type === "get_ui_tree") return tree();
+        if (command.type !== "perform_action") throw new Error("unexpected request");
+        requests.push(command.request);
+        return completion;
+      },
+    });
+    await registerGuaWebMcp(bridge, { document: page.document });
+    expect(await page.tools.get("get_ui_tree_v3")!.execute({})).toEqual(extended);
+    expect(await page.tools.get("get_ui_tree")!.execute({})).toEqual(tree());
+    expect(await page.tools.get("wait_for_node")!.execute({ nodeId: "folder", timeoutMs: 100 }))
+      .toMatchObject({ role: "treeitem", state: { expanded: false } });
+    expect(await page.tools.get("expand")!.execute({ nodeId: "folder" })).toEqual(completion);
+    expect(await page.tools.get("select")!.execute({ nodeId: "leaf", value: "leaf" })).toMatchObject({ isError: true });
+    expect(requests).toEqual([{ action: "expand", nodeId: "folder" }]);
+    for (const bad of [{ action: 8, nodeId: "folder" }, { action: "collapse" as const, nodeId: "other" }]) {
+      completion = { ...completion, ...bad };
+      const result = await page.tools.get("collapse")!.execute({ nodeId: "folder" }) as { isError: boolean; content: Array<{text: string}> };
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text).error.code).toBe("invalid_request");
+    }
+    expect(requests).toHaveLength(3);
+    await expect(bridge.performAction({ action: "collapse", nodeId: "folder" }))
+      .rejects.toMatchObject({ code: "invalid_request" });
+    completion = { ...completion, requestId: Number.MAX_SAFE_INTEGER + 1, nodeId: "folder" };
+    await expect(bridge.performAction({ action: "collapse", nodeId: "folder" }))
+      .rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  test("rejects extended states on the wrong roles or the legacy snapshot", async () => {
+    const node = { ...button(), state: { expanded: false } };
+    for (const invalid of [node, { ...button(), state: { modal: false } }, { ...button(), actions: ["collapse"] },
+      { ...node, role: "treeitem" }]) {
+      const port = createGuaInPageBridge({
+        capabilities: ["semantic_ui_tree_v3"],
+        invoke: async command => ({ ...tree(), schemaVersion: command.type === "get_ui_tree" ? 2 : 3, nodes: [invalid] }),
+      });
+      await expect(port.getUiTree()).rejects.toMatchObject({ code: "invalid_request" });
+      await expect(port.getUiTreeV3!()).rejects.toMatchObject({ code: "invalid_request" });
+    }
+  });
+
   test("normalizes legacy trees without protocol metadata", async () => {
     const bridge = createGuaInPageBridge({ invoke: async () => ({ screen: "legacy", nodes: [] }) });
     await expect(bridge.getUiTree()).resolves.toEqual({

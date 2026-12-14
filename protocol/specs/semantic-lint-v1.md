@@ -17,7 +17,7 @@ Lintは登録・公開の途中に自動実行されず、修正やゲーム操�
 実行準備は[開発者ガイドのローカル確認手順](../../docs/developer-reading-guide.ja.md)、判定基準は以下のrule表です。
 
 `semantic-lint.schema.json` describes an explicit, read-only analysis of published
-UI v2 and optional World v1 snapshots. The native core owns all rules. Nothing
+UI v2 or v3 and optional World v1 snapshots. The native core owns all rules. Nothing
 calls lint during registration, publication, observation or action processing.
 Publication validation, rejection and legacy readers remain unchanged.
 
@@ -62,14 +62,16 @@ Paths address the source pair as `$.uiTree.nodes[i].field` or
 | selection-index | error | Fractional or negative text index, or selectedIndex < -1; repair index. |
 | scroll-bounds | error | Negative known offset/maximum or offset > known maximum on either axis; repair scroll state. |
 
-The action matrix matches the core's existing `supports_action` behavior.
-Role-specific state: checked belongs to checkbox/radio; selected to listitem/tab;
-caret/selection endpoints to textbox; range fields to slider; scroll fields to
-list/scrollarea; selectedIndex to list/combobox/tablist. Present false values are
+The [action matrix](composite-ui.md#roles-action-presets-and-arguments)
+is shared with the core. Checked belongs to checkbox/radio/menuitem and
+selected to listitem/tab/treeitem. Expanded belongs to treeitem and modal
+to dialog. Caret and selection endpoints belong to textbox, range fields to
+slider, scroll fields to list/scrollarea/tree, and selectedIndex to
+list/combobox/tablist. Present false values are
 known values. Omitted state is unknown: no pair comparison requires an omitted
 field, and no missing optional action/state is diagnosed. Interactive roles are
 button, checkbox, radio, slider, textbox, list, listitem, menuitem, combobox,
-tablist, tab and scrollarea.
+tablist, tab, scrollarea, tree and treeitem.
 
 Text-length and child-count index checks are deliberately excluded: publisher
 index units and partial children are not a cross-language v1 contract. No
