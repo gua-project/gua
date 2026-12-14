@@ -83,7 +83,12 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
         });
         expect(reply).toEqual({ id, ok: false, error: "invalid_request" });
       }
-      const unchanged = await inspector.getUiTreeV3();
+      // The first snapshot can be published by _ready before the game writes
+      // its counters. Allow a dispatch frame and its observable effects, then
+      // assert the values independently of the condition we waited for.
+      const afterRequests = await inspector.getUiTreeV3();
+      const unchanged = await waitForSnapshot(() => inspector.getUiTreeV3(),
+        tree => tree.frameSequence >= afterRequests.frameSequence + 2, "post-request frames");
       expect(unchanged.nodes.find(n => n.id === row.id)?.state).toMatchObject({ expanded: false, selected: false });
       expect(unchanged.nodes.some(n => n.text?.includes("fold=0 select=0"))).toBe(true);
     } finally {
@@ -139,7 +144,7 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
       tree => tree.nodes.some(n => n.text?.includes("cancel=1")) &&
         !tree.nodes.some(n => n.role === "dialog" && n.visible), "cancelled deletion");
     expect(result.nodes.filter(n => n.id === slot && n.state?.selected)).toHaveLength(1);
-    expect(result.nodes.some(n => n.text?.includes("delete=1 cancel=1 ok=0 top=0 disabled=0 saves=2"))).toBe(true);
+    expect(result.nodes.some(n => n.text === "fold=3 select=1 pin=0 delete=1 cancel=1 ok=0 top=0 disabled=0 saves=2")).toBe(true);
     expect(result.nodes.some(n => n.role === "dialog" && n.visible)).toBe(false);
     expect(output).not.toContain("SCRIPT ERROR");
   } finally {
