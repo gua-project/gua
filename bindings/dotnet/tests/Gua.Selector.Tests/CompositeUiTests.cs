@@ -147,6 +147,37 @@ public sealed class CompositeUiTests
     }
 
     [Test]
+    public void LegacyItemSelectionWithoutValueDoesNotExtendToTreeOrParentControls()
+    {
+        using var host = new GuaRuntime();
+        host.EnableCompositeUi();
+        host.BeginFrame("saves");
+        Publish(host.RegisterNode);
+        host.RegisterNode(new("tabs", "tablist", "Tabs", default));
+        host.RegisterNode(new("tab", "tab", "First", default, ParentId: "tabs"));
+        host.RegisterNode(new("list", "list", "List", default));
+        host.RegisterNode(new("item", "listitem", "First", default, ParentId: "list"));
+        Assert.That(host.TryEndFrame(), Is.True);
+        using var client = Connect(host);
+        foreach (var id in new[] { "tab", "item" })
+        {
+            Assert.That(client.EnqueueAction(new(GuaActionType.Select, id), out var receipt), Is.EqualTo(GuaActionError.None));
+            Assert.That(receipt, Is.Positive);
+            Assert.That(host.TryConsumeNextAction(out var request), Is.True);
+            Assert.That((request.RequestId, request.NodeId, request.Action), Is.EqualTo((receipt, id, GuaActionType.Select)));
+            host.EmitActionResult(request, true);
+            Assert.That(client.TryPollActionEvent(receipt, out var done), Is.True);
+            Assert.That((done.RequestId, done.NodeId, done.Succeeded), Is.EqualTo((receipt, id, true)));
+        }
+        foreach (var id in new[] { Folder, "list", "tabs" })
+        {
+            Assert.That(client.EnqueueAction(new(GuaActionType.Select, id), out var receipt), Is.EqualTo(GuaActionError.InvalidArgument));
+            Assert.That(receipt, Is.Zero);
+        }
+        Assert.That(host.TryConsumeNextAction(out _), Is.False);
+    }
+
+    [Test]
     public void OldHostRejectsOnlyExtendedRequests()
     {
         using var host = new GuaRuntime();

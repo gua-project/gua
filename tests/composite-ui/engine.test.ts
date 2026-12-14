@@ -50,6 +50,7 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
       const invalid = [
         { type: "expand", nodeId: row.id, checked: false },
         { type: "select", nodeId: row.id },
+        { type: "select", nodeId: row.id, value: null },
         { type: "select", nodeId: row.id, value: false },
         { type: "select", nodeId: row.id, value: "" },
         { type: "select", nodeId: row.id, value: row.id + "\0suffix" },

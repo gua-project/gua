@@ -66,6 +66,11 @@ modifiers. Existing selection values retain their meanings. Single-row
 `select` targets a tree item and carries **that same node ID** as its value.
 A self-select overload supplies it after resolution. The local core normalizes
 an empty selection on a tree item to that ID. A different row ID is invalid.
+Wire clients must send a nonempty value. For compatibility with older
+clients the runtime accepts an omitted or null value only on an unguarded
+selection of a projected `tab` or `listitem`. The runtime verifies the
+role and enqueues the request under the same lock. This exception never
+applies to a tree item or to a parent control.
 
 `expand` and `collapse` take only `nodeId` apart from the transport envelope
 and optional [guard](guarded-dispatch-v1.md). They request a final state.

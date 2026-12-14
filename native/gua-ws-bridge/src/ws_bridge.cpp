@@ -1036,17 +1036,23 @@ Command parse_command(std::string_view json)
         json_has_only_top_level_fields(json, metadata_get_fields);
     command.value = json_string_field(json, "value").value_or("");
     if (command.type == "select") {
-        // Local tree-item selection can default to the target ID. A remote
-        // select must supply both strings. Keep legacy clients' extra fields.
+        // Older clients omit the value (or send null) when selecting
+        // a tab or list item directly. Only the runtime can check that role.
         try {
+            using Json = gua_value_detail::json;
             const auto root = gua_value_detail::parser(json).parse();
-            for (const auto* field : {"nodeId", "value"}) {
-                const auto& value = root.at(field);
-                if (value.type != gua_value_detail::json::string || value.text.empty() ||
-                    value.text.find('\0') != std::string::npos) command.payload_valid = false;
-            }
-            command.node_id = root.at("nodeId").text;
-            command.value = root.at("value").text;
+            const auto valid = [](const Json& field) {
+                return field.type == Json::string && !field.text.empty() &&
+                    field.text.find('\0') == std::string::npos;
+            };
+            const auto& id = root.at("nodeId");
+            if (!valid(id)) command.payload_valid = false;
+            command.node_id = id.text;
+            const auto value = root.fields.find("value");
+            if (!command.guarded && (value == root.fields.end() || value->second.type == Json::null))
+                command.value.clear();
+            else if (value == root.fields.end() || !valid(value->second)) command.payload_valid = false;
+            else command.value = value->second.text;
         } catch (...) { command.payload_valid = false; }
     }
     command.delta_x = static_cast<float>(json_number_field(json, "deltaX").value_or(0));
@@ -1475,7 +1481,8 @@ private:
             if (command.guarded && !command.guard_transport_valid) return error_response(0, "invalid_request");
             if (command.guarded && (!command.guard_valid || game_input_owner_id == 0))
                 return error_response(command.id, "invalid_guard");
-            if (!command.payload_valid)
+            const bool legacy_select = command.type == "select" && command.value.empty();
+            if (!command.payload_valid || (legacy_select && !handlers_.accepts_legacy_item_select))
                 return error_response(command.id, "invalid_request");
             if (command.guarded && (!handlers_.guarded_dispatch_supported || !handlers_.guarded_dispatch_supported()))
                 return error_response(command.id, "unsupported");
@@ -1752,6 +1759,7 @@ private:
                     command.type, command.node_id, command.value, command.delta_x, command.delta_y, command.bool_value,
                     command.key, command.modifiers, command.sensitive, command.scroll_unit, command.guarded,
                     game_input_owner_id, command.expected_session_epoch, command.expected_revision, command.expected_profile });
+                if (legacy_select && request_id == 0) return error_response(command.id, "invalid_request");
                 if (command.guarded && request_id > 0) guarded_requests.emplace(std::pair(true, static_cast<unsigned long long>(request_id)),
                     DispatchGuard {command.expected_session_epoch, command.expected_revision, command.expected_profile});
                 return request_id > 0

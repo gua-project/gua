@@ -537,13 +537,16 @@ impl Context {
         for (property, value) in observations {
             property.stage(self, value)?;
         }
-        ok("publish UI frame", unsafe {
+        let accepted = unsafe {
             host_call!(
                 self,
                 gua_end_frame_checked_v1,
                 gua_runtime_end_frame_checked_v1
             )
-        })?;
+        };
+        if accepted != 1 {
+            return Err(Error::invalid("frame rejected"));
+        }
         // A reset may have invalidated staging during frame construction.
         let current = self.raw_status()?;
         if current.session_epoch != previous.session_epoch

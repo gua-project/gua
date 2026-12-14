@@ -1727,6 +1727,33 @@ extern "C" int gua_runtime_start_inspector_bridge(gua_runtime_t* runtime, int po
     return gua_runtime_start_inspector_bridge_with_options(runtime, &options);
 }
 
+#if GUA_RUNTIME_WITH_WS
+static std::string query_ui_nodes_locked(gua_runtime_t* runtime, const gua_selector_v1_t& selector)
+{
+    const int size = gua_query_nodes_json_for_profile(runtime->context, &selector, runtime->observation_profile, nullptr, 0);
+    if (size <= 0) return {};
+    std::string json(static_cast<std::size_t>(size), '\0');
+    if (gua_query_nodes_json_for_profile(runtime->context, &selector, runtime->observation_profile, json.data(), size) != size)
+        return {};
+    json.pop_back();
+    return json;
+}
+
+static bool legacy_self_select_locked(gua_runtime_t* runtime, const std::string& id)
+{
+    gua_selector_v1_t selector{};
+    selector.struct_size = sizeof(selector);
+    selector.id = id.c_str();
+    try {
+        const auto result = gua_value_detail::parser(query_ui_nodes_locked(runtime, selector)).parse();
+        const auto& rows = result.at("matches").items;
+        if (rows.size() != 1 || rows.front().at("id").text != id) return false;
+        const auto& role = rows.front().at("role").text;
+        return role == "tab" || role == "listitem";
+    } catch (...) { return false; }
+}
+#endif
+
 extern "C" int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options)
 try {
 #if !GUA_RUNTIME_WITH_WS
@@ -1975,11 +2002,7 @@ try {
                 selector.direct_child ? 1 : 0, selector.visible, selector.enabled,
             };
             const std::lock_guard lock(runtime->context_mutex);
-            const int size = gua_query_nodes_json_for_profile(runtime->context, &native, runtime->observation_profile, nullptr, 0);
-            std::string json(static_cast<std::size_t>(size), '\0');
-            gua_query_nodes_json_for_profile(runtime->context, &native, runtime->observation_profile, json.data(), size);
-            json.resize(static_cast<std::size_t>(size - 1));
-            return json;
+            return query_ui_nodes_locked(runtime, native);
         },
         .query_world_objects_json = [runtime](const gua::ws::WorldQuerySelector& selector) {
             gua_world_state_value_v1_t state { sizeof(gua_world_state_value_v1_t),
@@ -2053,6 +2076,10 @@ try {
             };
             std::uint64_t request_id = 0;
             const std::lock_guard lock(runtime->context_mutex);
+            // Do not convert an incomplete wire command into a tree-item
+            // selection. A legacy self-selection is valid only for v2 rows.
+            if (action == GUA_ACTION_SELECT && command.value.empty() &&
+                !legacy_self_select_locked(runtime, command.node_id)) return 0;
             if (action >= GUA_ACTION_EXPAND && !(runtime->ui_features & GUA_UI_FEATURE_TREE_ITEMS)) return GUA_ACTION_ERROR_UNSUPPORTED;
             if (command.guarded && command.expected_profile != runtime->observation_profile)
                 return GUA_ACTION_ERROR_STALE_GUARD;
@@ -2249,6 +2276,7 @@ try {
         .get_ui_tree_v3_json = [runtime] {
             return copy_ui_tree_json_for_profile(runtime, runtime->observation_profile, true);
         },
+        .accepts_legacy_item_select = true,
     };
 
     const gua::ws::BridgeOptions listener{static_cast<unsigned short>(port)};

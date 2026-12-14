@@ -140,6 +140,9 @@ struct BridgeHandlers {
     std::function<bool()> guarded_dispatch_supported;
     std::function<CommandResult(bool, unsigned long long, unsigned long long, unsigned long long, int)> poll_guarded_result;
     std::function<std::string()> get_ui_tree_v3_json;
+    // Opt in only when enqueue_action checks a missing legacy select value
+    // against the projected tab/listitem under the same lock as enqueue.
+    bool accepts_legacy_item_select = false;
 };
 
 struct BridgeOptions {
