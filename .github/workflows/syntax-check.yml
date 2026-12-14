@@ -68,7 +68,9 @@ jobs:
             output: artifacts/godot-desktop/GuaGodotSample.app
             smoke: artifacts/godot-desktop/GuaGodotSample.app/Contents/MacOS/GuaGodotSample
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Intel macOS can spend over 40 minutes compiling both godot-cpp builds
+    # before the exported player and physics checks run.
+    timeout-minutes: ${{ matrix.rid == 'osx-x64' && 60 || 45 }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
