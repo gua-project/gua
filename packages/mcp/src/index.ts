@@ -71,6 +71,8 @@ interface GuaNode {
   parentId?: string;
   role: string;
   label?: string;
+  text?: string;
+  value?: number | string | boolean | null;
   visible: boolean;
   enabled: boolean;
   bounds: GuaBounds;

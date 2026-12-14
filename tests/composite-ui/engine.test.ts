@@ -10,13 +10,26 @@ const player = process.env.GUA_COMPOSITE_GODOT_PLAYER;
 const executable = player || process.env.GODOT_EXECUTABLE;
 const project = resolve(import.meta.dir, "../../examples/godot-gdscript");
 
+// An action receipt can precede the next published frame. Poll only the
+// observation, never retry a command that the host may already have applied.
+async function waitForSnapshot<T>(read: () => Promise<T>, matches: (tree: T) => boolean, description: string) {
+  const start = performance.now();
+  do {
+    const tree = await read();
+    if (matches(tree)) return tree;
+    await Bun.sleep(20);
+  } while (performance.now() - start < 3000);
+  throw new Error("Timed out waiting for " + description);
+}
+
 test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and host completions", async () => {
   const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = String(reservation.port);
   reservation.stop(true);
   const url = "ws://127.0.0.1:" + port;
   const source = player ? [] : ["--path", project, "res://CompositeUi.tscn"];
-  const host = spawn(executable!, ["--headless", "--disable-crash-handler", "--quit-after", "2200", ...source], {
+  // Exercise commands arriving between host frames, also on a fast CI machine.
+  const host = spawn(executable!, ["--headless", "--disable-crash-handler", "--max-fps", "10", "--quit-after", "2200", ...source], {
     windowsHide: true, env: { ...process.env, GUA_BRIDGE_PORT: port }, stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -77,11 +90,17 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
       raw.close();
     }
     confirmed((await inspector.performAction({ action: "expand", nodeId: row.id })).requestId);
-    const opened = await mcp.getUiTreeV3();
+    const opened = await waitForSnapshot(() => mcp.getUiTreeV3(),
+      tree => tree.nodes.some(n => n.id === row.id && n.state?.expanded), "expanded folder");
     const match = opened.nodes.filter(n => n.parentId === row.id && n.label === "Save 7");
     expect(match).toHaveLength(1);
     const slot = match[0]!.id;
-    const replay = async (...commands: Pick<RecordingStep, "action" | "target" | "value">[]) => {
+    const menuVisible = (label: string) => {
+      const items = opened.nodes.filter(n => n.role === "menuitem" && n.label === label);
+      expect(items).toHaveLength(1);
+      return "visible:" + encodeURIComponent(items[0]!.id);
+    };
+    const replay = async (...commands: Pick<RecordingStep, "action" | "target" | "value" | "waitCondition">[]) => {
       const steps = commands.map((command, index) => ({ ...command, relativeMilliseconds: 0,
         preRevision: 0, postRevision: 0, requestId: 101 + index, sensitive: false }));
       const result = await replayRecording({ schemaVersion: 1, steps }, mcp, {}, "prefer_conditions", 3000);
@@ -94,12 +113,16 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
       });
     };
     const folder = { role: "treeitem", name: "Folder" };
-    await replay({ action: "collapse", target: folder }, { action: "expand", target: folder },
-      { action: "select", target: { role: "treeitem", name: "Save 7", scope: row.id }, value: slot },
+    const visibleSlot = "visible:" + encodeURIComponent(slot);
+    await replay(
+      { action: "collapse", target: folder, waitCondition: visibleSlot },
+      { action: "expand", target: folder, waitCondition: "hidden:" + encodeURIComponent(slot) },
+      { action: "select", target: { role: "treeitem", name: "Save 7", scope: row.id }, value: slot, waitCondition: visibleSlot },
       { action: "click", target: { role: "button", name: "Actions" } },
-      { action: "click", target: { role: "menuitem", name: "More" } },
-      { action: "click", target: { role: "menuitem", name: "Delete" } });
-    const overlay = await inspector.getUiTreeV3();
+      { action: "click", target: { role: "menuitem", name: "More" }, waitCondition: menuVisible("More") },
+      { action: "click", target: { role: "menuitem", name: "Delete" }, waitCondition: menuVisible("Delete") });
+    const overlay = await waitForSnapshot(() => inspector.getUiTreeV3(),
+      tree => tree.nodes.some(n => n.role === "dialog" && n.visible), "confirmation dialog");
     const dialogs = overlay.nodes.filter(n => n.role === "dialog" && n.visible);
     expect(dialogs).toHaveLength(1);
     expect(dialogs[0]!.state?.modal).toBe(true);
@@ -112,7 +135,9 @@ test.skipIf(!executable)("Inspector and MCP replay use the same Godot model and 
     expect(cancel).toHaveLength(1);
     await replay({ action: "click", target: { id: cancel[0]!.id } });
     expect(receipts.size).toBe(8);
-    const result = await mcp.getUiTreeV3();
+    const result = await waitForSnapshot(() => mcp.getUiTreeV3(),
+      tree => tree.nodes.some(n => n.text?.includes("cancel=1")) &&
+        !tree.nodes.some(n => n.role === "dialog" && n.visible), "cancelled deletion");
     expect(result.nodes.filter(n => n.id === slot && n.state?.selected)).toHaveLength(1);
     expect(result.nodes.some(n => n.text?.includes("delete=1 cancel=1 ok=0 top=0 disabled=0 saves=2"))).toBe(true);
     expect(result.nodes.some(n => n.role === "dialog" && n.visible)).toBe(false);
