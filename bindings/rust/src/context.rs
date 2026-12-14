@@ -386,10 +386,10 @@ impl ScreenshotRequest<'_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum UiFeature {
-    TreeV3 = GUA_UI_FEATURE_TREE_V3 as u32,
-    TreeItems = GUA_UI_FEATURE_TREE_ITEMS as u32,
-    PopupMenu = GUA_UI_FEATURE_POPUP_MENU as u32,
-    Dialog = GUA_UI_FEATURE_DIALOG as u32,
+    TreeV3 = GUA_UI_FEATURE_TREE_V3 as _,
+    TreeItems = GUA_UI_FEATURE_TREE_ITEMS as _,
+    PopupMenu = GUA_UI_FEATURE_POPUP_MENU as _,
+    Dialog = GUA_UI_FEATURE_DIALOG as _,
 }
 
 impl Runtime {
