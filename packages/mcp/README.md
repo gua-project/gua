@@ -62,6 +62,15 @@ AI clients can inspect the tree and invoke all protocol v1 semantic actions:
 - `click_node`, `focus_node`, `set_value`, `set_checked`, `select`, `scroll`, `press_key`
 - `run_test` for a small wait/click sequence
 
+`press_key` sends a logical key to a UI node or the current UI focus. Check
+`get_ui_tree` for node actions and focus. If the host completes `press_key` with
+error `-2` (missing UI target), the tool keeps the error and adds a `hint`.
+For gameplay, check `get_game_input_actions` for published actions and bindings.
+For example, a game may bind picking up an item to E and publish `interact`.
+Use the published action for that task. To test a physical key hold with raw
+input permission, pair `key_down` and `key_up` with code `KeyE`. A UI failure
+never triggers an automatic gameplay input.
+
 When the bridge returns a `requestId`, action tools poll the correlated host
 completion event. Enqueue acceptance alone is not reported as completion.
 

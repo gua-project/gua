@@ -47,7 +47,7 @@ export const guaPhysicalKeyboardCodes: readonly string[] = [
 export const guaWebMcpToolDefinitions: readonly GuaToolDefinition<GuaWebMcpToolName>[] = [
   {
     name: "get_ui_tree",
-    description: "Read the current Gua semantic UI tree from the running game bridge.",
+    description: "Read UI nodes, their supported UI actions and focus state. For gameplay controls and key bindings, use get_game_input_actions when available.",
     inputSchema: objectSchema({}),
   },
   {
@@ -97,7 +97,7 @@ export const guaWebMcpToolDefinitions: readonly GuaToolDefinition<GuaWebMcpToolN
   },
   {
     name: "press_key",
-    description: "Send a key press to a node or the host's current focus and wait for host completion.",
+    description: "UI only. Send a logical key to a UI node or the current UI focus and wait for host completion. For gameplay such as moving or picking up items, check get_game_input_actions when available. For authorized physical key holds, use key_down and key_up.",
     inputSchema: objectSchema({
       key: stringProperty("The logical key name to press, such as Enter or Escape."),
       nodeId: stringProperty("Optional target node id; omit to use current focus."),

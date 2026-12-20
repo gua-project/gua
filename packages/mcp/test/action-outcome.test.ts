@@ -9,7 +9,7 @@ const completion = { requestId: 7, action: 1, succeeded: true, error: 0, nodeId:
   value: "", sensitive: false, sessionEpoch: 1, frameSequence: 2, revision: 2 };
 type Scenario = "normal_disconnect" | "abnormal_disconnect" | "lost_receipt" | "success" | "rejected" | "legacy" | "legacy_disconnect" | "wrong_completion" | "invalid_receipt" | "failed_completion";
 
-function fixture(scenario: Scenario) {
+function fixture(scenario: Scenario | "missing_key_target") {
   const commands: any[] = []; let connections = 0;
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
     fetch(request, server) { if (server.upgrade(request)) return; return new Response("upgrade", { status: 426 }); },
@@ -21,7 +21,7 @@ function fixture(scenario: Scenario) {
         if (command.type === "get_ui_tree") {
           if (scenario === "legacy_disconnect" && commands.some(c => c.type === "click_node")) socket.close();
           else respond(tree);
-        } else if (command.type === "click_node") {
+        } else if (command.type === "click_node" || command.type === "press_key") {
           if (scenario === "lost_receipt") socket.terminate();
           else if (scenario === "rejected") socket.send(JSON.stringify({ id: command.id, ok: false, error: "Gua action rejected: disabled" }));
           else respond(scenario.startsWith("legacy") ? null : scenario === "invalid_receipt" ? {} : { requestId: 7 });
@@ -29,6 +29,7 @@ function fixture(scenario: Scenario) {
           if (scenario === "normal_disconnect") socket.close(1000, "normal shutdown");
           else if (scenario === "abnormal_disconnect") socket.terminate();
           else { respond(scenario === "wrong_completion" ? { ...completion, requestId: 8 }
+            : scenario === "missing_key_target" ? { ...completion, action: 7, nodeId: "", succeeded: false, error: -2 }
             : scenario === "failed_completion" ? { ...completion, succeeded: false, error: -4 } : completion); socket.close(); }
         }
       },
@@ -109,6 +110,19 @@ test("correlated host failure keeps its existing error", async () => {
   const f = fixture("failed_completion");
   try { expect(await callTool(f.url)).toEqual({ isError: true, body: { error: "Gua action click failed with error -4." } }); }
   finally { f.server.stop(true); }
+});
+
+test("missing press_key target suggests discovery without sending gameplay input", async () => {
+  const f = fixture("missing_key_target");
+  try {
+    const result = await callTool(f.url, "press_key", { key: "E" });
+    expect(result).toEqual({ isError: true, body: {
+      error: "Gua action press_key failed with error -2.",
+      hint: expect.stringContaining("get_game_input_actions"),
+    } });
+    expect(result.body.hint).toContain("get_ui_tree");
+    expect(f.commands.map(c => c.type)).toEqual(["get_ui_tree", "press_key", "poll_events"]);
+  } finally { f.server.stop(true); }
 });
 
 test("malformed acceptance cannot fabricate a host request ID", async () => {

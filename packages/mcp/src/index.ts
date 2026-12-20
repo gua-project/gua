@@ -540,6 +540,12 @@ async function callTool(params: unknown, bridge: GuaBridgeClient, automation: Gu
     return textResult(result);
   } catch (error) {
     if (error instanceof GuaActionOutcomeError) return textResult(error.diagnostics(), true);
+    if (name === "press_key" && error instanceof MissingUiKeyTargetError) {
+      return textResult({
+        error: error.message,
+        hint: "Check get_ui_tree for a UI target supporting press_key or current UI focus. For gameplay, use get_game_input_actions to discover actions and bindings if the host allows it.",
+      }, true);
+    }
     return textResult({ error: (error as Error).message }, true);
   }
 }
@@ -826,6 +832,8 @@ interface SemanticActionInput {
   waitCondition?: string;
 }
 
+class MissingUiKeyTargetError extends Error {}
+
 async function performAndRecord(
   bridge: GuaBridgeClient,
   automation: GuaAutomationManager | undefined,
@@ -861,7 +869,9 @@ async function performAndRecord(
     throw new GuaActionOutcomeError(receipt === null ? "awaiting_observation" : "awaiting_completion", true, receipt?.requestId, sent?.id);
   }
   if (completion?.succeeded === false) {
-    throw new Error(`Gua action ${input.action} failed with error ${completion.error}.`);
+    const message = `Gua action ${input.action} failed with error ${completion.error}.`;
+    if (input.action === "press_key" && completion.error === -2) throw new MissingUiKeyTargetError(message);
+    throw new Error(message);
   }
   automation?.recordAction({
     action: input.action,

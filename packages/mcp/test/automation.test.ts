@@ -253,6 +253,13 @@ describe("GuaAutomationManager", () => {
     expect(screenshot.description).toContain("does not request a fresh capture");
   });
 
+  test("UI tool descriptions direct gameplay requests to action discovery", () => {
+    for (const name of ["press_key", "get_ui_tree"]) {
+      const tool = guaMcpToolDefinitions.find(t => t.name === name);
+      expect(tool?.description).toContain("get_game_input_actions");
+    }
+  });
+
   test("records, redacts, saves, and reloads semantic operations", async () => {
     const manager = await createManager();
     manager.startRecording();
