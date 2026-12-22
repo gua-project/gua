@@ -1,24 +1,29 @@
 # Gua
 
-遠隔機能はビルド時の明示 opt-in になった。ソースの既定は遠隔実装なしの通常出荷版。
-Development/Editor、QA Release、Player 上限固定の AI Player 出荷版を分ける。
-既存 `windows-msvc-*` サンプル preset は Development を明示した検証用であり、通常出荷用ではない。
-[ビルド・配布ガイド](docs/remote-build-variants.ja.md)と[規範仕様](protocol/specs/remote-build-variants.md)を参照。
-
-## Main
-
 [English](README.md) | 日本語
 
-[![License](https://img.shields.io/github/license/link1345/gua)](https://github.com/link1345/gua/blob/main/LICENSE)
+**Gua** を使うと、実行中の **Godot 4.7**・**Unity 6** のゲームを Playwright 風の API でテストできます。
+メニューのボタンを押したり、キャラクターを操作したりして、ゲームの状態や画面の変化を検証できます。
+MCP 経由で AI エージェントからも操作できます。
 
-Guaについての質問・相談は、[サポートDiscordサーバー](https://discord.gg/B495mwsTKK)へどうぞ。
+テストはローカルで実行でき、Gua Cloud への登録は不要です。必要に応じて Gua Cloud で結果をチームに共有できます。
+
+- [導入手順](https://core.gua-project.dev/ja/start/)で最初のローカルテストを実行する
+- [ログイン不要の公開デモ](https://cloud.gua-project.dev/demo)でテスト結果の例を見る
+- [結果共有の手順](https://core.gua-project.dev/ja/cloud/)で Gua Cloud の使い方を確認する
+- [サポートDiscordサーバー](https://discord.gg/B495mwsTKK)で質問・相談する
+
+[![License](https://img.shields.io/github/license/gua-project/gua)](https://github.com/gua-project/gua/blob/main/LICENSE)
 
 > この日本語版は補助ドキュメントです。内容に差異がある場合は、
 > [英語版README](README.md)を正しい最新情報として扱ってください。
 
-> **Playwrightライクな設計思想をもとに開発された、Godot 4.7・Unity 6向けの
-> ゲームテスト／自動化プロトコル。UI、ゲーム世界、ゲーム入力を意味で扱い、
-> テスト、Inspector、MCP、WebMCPから利用できます。**
+## Gua の仕組み
+
+遠隔機能はビルド時の明示 opt-in になった。ソースの既定は遠隔実装なしの通常出荷版。
+Development/Editor、QA Release、Player 上限固定の AI Player 出荷版を分ける。
+既存 `windows-msvc-*` サンプル preset は Development を明示した検証用であり、通常出荷用ではない。
+[ビルド・配布ガイド](docs/remote-build-variants.ja.md)と[規範仕様](protocol/specs/remote-build-variants.md)を参照。
 
 **Gua**は、Playwrightライクな設計思想をもとに開発された、ゲーム向けの
 ランタイム自動化プロトコルです。実行中のゲームUIをSemantic UI Treeとして公開し、
@@ -53,7 +58,7 @@ UIの外側にあるゲーム世界、ゲームプレイ入力、AI接続、安�
 - click、focus、値入力、選択、scroll、key入力を実行
 - 通常の.NETテストからUI状態の変化を待機・検証
 - スクリーンショット、Visual baseline比較、失敗診断artifactを取得
-- [`link1345/gua-tester`](https://github.com/link1345/gua-tester)でGodotのE2E UIテストをCI実行
+- [`gua-project/gua-tester`](https://github.com/gua-project/gua-tester)でGodotのE2E UIテストをCI実行
 
 ### Unity 6 UIテスト
 
@@ -62,7 +67,7 @@ UIの外側にあるゲーム世界、ゲームプレイ入力、AI接続、安�
 - Godotと同じSemantic APIでControlを検索・操作
 - ゲーム側アダプターと外部NUnitテストホストを分離
 - Unityテスト失敗時にログ、スクリーンショット、診断情報を保存
-- [`link1345/gua-tester`](https://github.com/link1345/gua-tester)で4 RIDのMono PlayerをCIビルド・テスト
+- [`gua-project/gua-tester`](https://github.com/gua-project/gua-tester)で4 RIDのMono PlayerをCIビルド・テスト
 
 ### AIによるゲーム開発とプレイテスト
 
@@ -137,12 +142,12 @@ EditorWindowの自動化には未対応です。導入・検証手順は
 
 ## GitHub Actions
 
-[`link1345/gua-tester`](https://github.com/link1345/gua-tester)は、Godotと
+[`gua-project/gua-tester`](https://github.com/gua-project/gua-tester)は、Godotと
 Unityの両方に対応する公開CI部品です。Godotでは、Godot本体と配布済みアドオンを
 準備して外部.NETテストを実行します。
 
 ```yaml
-- uses: link1345/gua-tester/godot@v3.1
+- uses: gua-project/gua-tester/godot@v3.1
   with:
     project-path: game
     test-project: tests/GuaTester.Tests.csproj
@@ -157,7 +162,7 @@ Unityでは、指定したdesktop Mono Playerをビルドし、対象runnerへ�
 jobs:
   unity:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: link1345/gua-tester/.github/workflows/unity.yml@v3.1
+    uses: gua-project/gua-tester/.github/workflows/unity.yml@v3.1
     with:
       project-path: game
       scene-path: Assets/Scenes/Title.unity
@@ -292,7 +297,7 @@ capability、owner、lease、confirmation、engine設定の詳細は
 - **gui-mcp:** [![NPM Version](https://img.shields.io/npm/v/gui-mcp)](https://www.npmjs.com/package/gui-mcp) ![NPM Downloads](https://img.shields.io/npm/dw/gui-mcp)<br>
   Inspectorと同じWebSocketブリッジを通じて、Guaのランタイム操作を
   AIエージェントへ公開する薄いMCPサーバーです。
-- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/link1345/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/link1345/gua/actions/workflows/nuget-publish.yml)<br>
+- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/gua-project/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/gua-project/gua/actions/workflows/nuget-publish.yml)<br>
   Semantic UI Tree、ノード状態、スクリーンショット、ログを確認し、ランタイムへ
   コマンドを送信できるブラウザー・WindowsデスクトップUIです。
 

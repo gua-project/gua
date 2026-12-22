@@ -1,21 +1,23 @@
 # Gua
 
-日本語で実装を読み始める開発者は
-[読む順番・仕組み・ローカル確認のガイド](docs/developer-reading-guide.ja.md)を参照してください。
-機能別README、規範仕様、過去の検証記録をそれぞれの役割に沿って案内しています。
-
 English | [日本語](README.ja.md)
 
-[![License](https://img.shields.io/github/license/link1345/gua)](https://github.com/link1345/gua/blob/main/LICENSE)
+**Gua** lets you test running **Godot 4.7** and **Unity 6** games with Playwright-style
+locators and assertions. Click a menu button, send gameplay input, and check
+the resulting game state or screenshot. AI agents can also use Gua through MCP.
 
-Questions about Gua? Join our [support Discord server](https://discord.gg/B495mwsTKK).
+Run tests locally without a Gua Cloud account. You can optionally share results with your team through Gua Cloud.
 
-> **A game testing and automation protocol built around Playwright-like design
-> principles, with Godot 4.7 and Unity 6 support and semantic access to UI,
-> game-world information, and gameplay input.**
+- [Quick Start](https://core.gua-project.dev/start/) — set up your first local test.
+- [View the public demo](https://cloud.gua-project.dev/demo) — explore a test report without signing in.
+- [Gua Cloud](https://core.gua-project.dev/cloud/) — learn how to share test results.
+- [Support Discord](https://discord.gg/B495mwsTKK) — ask questions about Gua.
 
-**Gua** is a runtime automation protocol for games, built around Playwright-like
-design principles. Its core exposes a running game's UI as a Semantic UI Tree.
+[![License](https://img.shields.io/github/license/gua-project/gua)](https://github.com/gua-project/gua/blob/main/LICENSE)
+
+## How Gua works
+
+Gua is a runtime automation protocol for games. Its core exposes a running game's UI as a Semantic UI Tree.
 Instead of relying on fragile image recognition or screen coordinates, automated
 tests, inspectors, and AI agents can find controls by ID, role, text, and state;
 interact with them; wait for changes; read logs; capture screenshots; and verify
@@ -61,7 +63,7 @@ time control, screenshots, Recording, and visual comparison.
 - Click, focus, enter values, select options, scroll, and press keys.
 - Wait for UI state changes and assert them from regular .NET tests.
 - Capture screenshots, compare visual baselines, and retain failure diagnostics.
-- Run end-to-end Godot UI tests in CI with [`link1345/gua-tester`](https://github.com/link1345/gua-tester).
+- Run end-to-end Godot UI tests in CI with [`gua-project/gua-tester`](https://github.com/gua-project/gua-tester).
 
 ### Unity 6 UI testing
 
@@ -70,7 +72,7 @@ time control, screenshots, Recording, and visual comparison.
 - Locate and operate controls through the same semantic API used for Godot.
 - Keep game-side adapter code separate from external NUnit test hosts.
 - Capture logs, screenshots, and diagnostics when a Unity test fails.
-- Build and test all four desktop RID Mono Players in CI with [`link1345/gua-tester`](https://github.com/link1345/gua-tester).
+- Build and test all four desktop RID Mono Players in CI with [`gua-project/gua-tester`](https://github.com/gua-project/gua-tester).
 
 ### AI-assisted game development and playtesting
 
@@ -274,7 +276,7 @@ ownership, lease, confirmation, and engine setup details.
 - **gui-mcp:** [![NPM Version](https://img.shields.io/npm/v/gui-mcp)](https://www.npmjs.com/package/gui-mcp) ![NPM Downloads](https://img.shields.io/npm/dw/gui-mcp)<br>
   A thin MCP server that exposes Gua runtime actions to AI agents through the
   same WebSocket bridge used by the Inspector.
-- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/link1345/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/link1345/gua/actions/workflows/nuget-publish.yml)<br>
+- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/gua-project/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/gua-project/gua/actions/workflows/nuget-publish.yml)<br>
   A browser and Windows desktop UI for inspecting the semantic UI tree, node
   state, screenshots, and logs, and for sending runtime commands.
 
@@ -393,7 +395,7 @@ stdout/stderr, runtime version, and an opt-in on-demand screenshot; successful
 tests do not create artifacts unless capture is explicitly requested.
 
 Want to try that in GitHub Actions without wiring every setup step by hand?
-[`link1345/gua-tester`](https://github.com/link1345/gua-tester) provides
+[`gua-project/gua-tester`](https://github.com/gua-project/gua-tester) provides
 versioned workflows for both Godot and Unity. The Godot action downloads Godot,
 links the released addon, sets `GODOT_EXECUTABLE`, and runs the external .NET
 tests:
@@ -401,7 +403,7 @@ tests:
 For a typical consumer repository, the workflow can be as small as:
 
 ```yaml
-- uses: link1345/gua-tester/godot@v3.1
+- uses: gua-project/gua-tester/godot@v3.1
   with:
     project-path: game
     test-project: tests/GuaTester.Tests.csproj
@@ -417,7 +419,7 @@ the `Gua.Testing.Unity` NUnit project:
 jobs:
   unity:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: link1345/gua-tester/.github/workflows/unity.yml@v3.1
+    uses: gua-project/gua-tester/.github/workflows/unity.yml@v3.1
     with:
       project-path: game
       scene-path: Assets/Scenes/Title.unity
@@ -989,6 +991,9 @@ docs/                 Native toolchain and change-audit guidance
 ```
 
 ## Change auditing for contributors
+
+Start with the [developer reading guide (Japanese)](docs/developer-reading-guide.ja.md)
+for a tour of the implementation and local checks. See the [protocol specification](protocol/specs/protocol.md) for the runtime contract.
 
 Run focused checks and use the [audit gate](AGENTS.md#review-and-automatic-audit-gate)
 to decide whether the cumulative change needs independent review. For a
