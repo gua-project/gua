@@ -321,6 +321,17 @@ jobs:
           GUA_NATIVE_DIR: ${{ github.workspace }}/${{ matrix.core-dir }}
           GUA_RUNTIME_NATIVE_DIR: ${{ github.workspace }}/${{ matrix.runtime-dir }}
 
+      - name: Build the Stride desktop sample
+        if: runner.os == 'Windows'
+        run: dotnet build examples/dotnet-stride/GuaStrideSample.csproj --configuration Release
+
+      - name: Test Stride UI reflection and loopback dispatch
+        if: runner.os == 'Windows'
+        run: dotnet test bindings/dotnet/tests/Gua.Stride.Tests/Gua.Stride.Tests.csproj --configuration Release --logger "console;verbosity=normal"
+        env:
+          GUA_NATIVE_DIR: ${{ github.workspace }}/${{ matrix.core-dir }}
+          GUA_RUNTIME_NATIVE_DIR: ${{ github.workspace }}/${{ matrix.runtime-dir }}
+
       - name: Build Value managed targets
         run: dotnet build bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release --no-restore
 

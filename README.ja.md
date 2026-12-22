@@ -63,6 +63,13 @@ AI Player 出荷版の権限上限は Player に固定されています。
 - テストに失敗したときにログ、スクリーンショット、診断情報を保存できます。
 - [Gua Cloud](https://cloud.gua-project.dev/) で E2Eテストができます。
 
+### Stride の Windows デスクトップ UI
+
+Stride 4.3.0.2507 と .NET 10 で、画面上のパネル、ボタン、テキスト、入力欄を毎フレーム自動で検出します。
+Inspector からボタンをクリックしたり、入力欄を書き換えたりできます。
+ソースのプロジェクト参照で導入できます。手順と対応範囲は
+[Stride サンプル](examples/dotnet-stride/README.md)を参照してください。
+
 ### AIによるゲーム開発とプレイテスト
 
 `gui-mcp` を使うと、MCP 対応の AI コーディングエージェントを Inspector と同じブリッジに接続できます。

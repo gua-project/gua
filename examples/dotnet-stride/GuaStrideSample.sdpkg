@@ -1,0 +1,9 @@
+!Package
+SerializedVersion: {Assets: 3.1.0.0}
+Meta:
+    Name: GuaStrideSample
+    Version: 1.0.0
+AssetFolders:
+    - Path: !dir Assets
+RootAssets:
+    - 957a6814-2260-4607-9c96-06d123aef9c9:Interface

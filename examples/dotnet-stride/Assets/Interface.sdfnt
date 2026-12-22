@@ -1,0 +1,8 @@
+!SpriteFont
+Id: 957a6814-2260-4607-9c96-06d123aef9c9
+SerializedVersion: {Stride: 2.0.0.0}
+FontSource: !SystemFontProvider
+    FontName: Segoe UI
+    Style: Regular
+FontType: !RuntimeRasterizedSpriteFontType
+    Size: 24.0

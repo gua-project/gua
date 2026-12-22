@@ -602,6 +602,9 @@ enum {
 };
 
 gua_context_t* gua_create_context(void);
+/* Immutable host support, intersected with role and profile in every frame.
+ * Bit (UINT64_C(1) << GUA_ACTION_*) enables that action. Zero is read-only. */
+gua_context_t* gua_create_context_with_ui_actions(uint64_t supported_actions);
 void gua_destroy_context(gua_context_t* ctx);
 
 void gua_begin_frame(gua_context_t* ctx, const char* screen);
@@ -674,6 +677,7 @@ int gua_copy_world_object_tree_json(gua_context_t* ctx, int observation_profile,
 int gua_query_world_objects_json(gua_context_t* ctx, const gua_world_selector_v1_t* selector, int observation_profile, char* out_json, int out_json_size);
 /* v2 keeps matches as World Object values and adds snapshot metadata plus optional spatial metadata. limit 0 means unbounded. */
 int gua_query_world_objects_v2_json(gua_context_t* ctx, const gua_world_selector_v2_t* selector, int observation_profile, char* out_json, int out_json_size);
+/* A UI action target must fit the request and result node_id buffers (127 UTF-8 bytes plus NUL). */
 int gua_enqueue_click(gua_context_t* ctx, const char* node_id);
 int gua_consume_click_request(gua_context_t* ctx, const char* node_id);
 int gua_emit_click(gua_context_t* ctx, const char* node_id);
@@ -688,6 +692,10 @@ int gua_enqueue_action_guarded_v1(gua_context_t* ctx, const gua_action_request_d
  * Generic consumption (unknown profile) fails guarded requests with STALE_GUARD. */
 int gua_consume_action_request_for_profile(gua_context_t* ctx, int action, const char* node_id,
     int current_profile, gua_action_request_t* out_request);
+/* Revalidate the oldest request, including targets removed since enqueue.
+ * Returns zero for an empty queue or a rejected head (failure event queued). */
+int gua_consume_next_action_request_for_profile(gua_context_t* ctx, int current_profile,
+    gua_action_request_t* out_request);
 int gua_poll_owned_action_event_v1(gua_context_t* ctx, uint64_t owner_id, uint64_t request_id, gua_event_v3_t* out_event);
 /* Cancels only a queued, not-yet-consumed request. Returns GUA_ACTION_CANCEL_* above.
  * Owned guarded requests retain a one-shot FAILED/CANCELLED completion for their owner. */

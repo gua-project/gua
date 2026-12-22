@@ -211,12 +211,31 @@ and controls as separate Gua calls when the adapter can observe those controls.
   keeps the node and publishes `visible: false`.
 - If a host UI element is clicked by the user, the adapter emits a Gua event.
 - If automation requests `click_node`, the core records a pending click request.
-  The adapter consumes that request when it reaches the matching host UI element
-  and then activates the host control through the same path normal game code
-  already uses.
+  The adapter resolves the matching host UI element and activates it through
+  the same path normal game code already uses.
 
-This keeps the C ABI as the stable protocol boundary while letting ImGui, Godot,
-and later engine adapters own the engine-specific reflection details.
+A host can limit UI action support at creation with
+`gua_create_context_with_ui_actions` or `gua_runtime_create_with_ui_actions`.
+The mask uses bit `1 << GUA_ACTION_*`. It limits both `actions` and enqueue
+in Debug and Player for the lifetime of the context, including across resets.
+Role, enabled state, visibility checks at enqueue, and Player policy still
+apply. Zero disables all UI requests. The original constructors retain the
+role defaults. This mask grants no game input permissions.
+
+An explicitly targeted UI action must fit the request and completion
+`node_id` buffers (127 UTF-8 bytes plus the terminating NUL). Longer IDs remain
+observable with an empty `actions` array. After the normal authorization checks,
+enqueue rejects such a target with `invalid_value` before allocating a request
+ID. This prevents dispatch or completion against a truncated identifier.
+
+Adapters that rebuild the full tree can call `gua_runtime_consume_next_action_request`
+after publication. It checks only the queue head, using the same target,
+profile and guard validation as targeted consumption. A removed target can
+therefore complete with an error even though the adapter no longer visits it.
+If the validated payload would exceed the fixed C buffers (255 UTF-8 bytes
+for the value, 63 for the key), this entry point rejects it with
+`invalid_value` before host dispatch. Rejection produces one correlated failure
+and returns zero. An empty queue returns zero without a completion.
 
 ### Initial adapter mapping
 
@@ -232,6 +251,14 @@ and later engine adapters own the engine-specific reflection details.
 | Godot `ItemList` | `list` + `listitem` children | stable derived child id, parentId, text, selected |
 | Godot `TabContainer` | `tablist` + `tab` children | stable derived child id, parentId, text, selected |
 | Godot `ScrollContainer` | `scrollarea` | bounds, visible, enabled, scroll action |
+| Stride full-screen `Panel` or visual container | `panel` | parentId, name, visible, enabled, physical bounds |
+| Stride `Button` | `button` | visible caption or name, pressed, click |
+| Stride `TextBlock` | `text` | text |
+| Stride `EditText` | `textbox` | name, focused, text, value, caret and selection when non-sensitive, set_value when editable |
+
+See the [Stride desktop sample](../../examples/dotnet-stride/README.md) for the
+supported projection and event paths. As with other adapters, selector
+`name` refers to the published `label`.
 
 ## Semantic selectors
 
