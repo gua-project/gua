@@ -58,7 +58,7 @@ Do not use them for Shipping builds. See the
 - Click, focus, enter values, select options, scroll, and press keys.
 - Wait for UI state changes and assert them from regular .NET tests.
 - Capture screenshots, compare visual baselines, and retain failure diagnostics.
-- Run end-to-end Godot UI tests in CI with [`gua-project/gua-tester`](https://github.com/gua-project/gua-tester).
+- Run end-to-end tests with [Gua Cloud](https://cloud.gua-project.dev/).
 
 ### Unity 6 UI testing
 
@@ -67,7 +67,7 @@ Do not use them for Shipping builds. See the
 - Locate and operate controls through the same semantic API used for Godot.
 - Keep game-side adapter code separate from external NUnit test hosts.
 - Capture logs, screenshots, and diagnostics when a Unity test fails.
-- Build and test all four desktop RID Mono Players in CI with [`gua-project/gua-tester`](https://github.com/gua-project/gua-tester).
+- Run end-to-end tests with [Gua Cloud](https://cloud.gua-project.dev/).
 
 ### AI-assisted game development and playtesting
 
