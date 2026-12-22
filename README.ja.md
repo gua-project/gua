@@ -52,7 +52,7 @@ AI Player 出荷版の権限上限は Player に固定されています。
 - クリック、フォーカスの移動、値の入力、項目の選択、スクロール、キー入力を実行できます。
 - 通常の .NET テストで UI の状態が変わるまで待ち、結果を検証できます。
 - スクリーンショットを基準画像と比較し、失敗時に診断情報を保存できます。
-- [Gua Cloud](https://cloud.gua-project.dev/) で Godot の E2E テストを CI で実行できます。
+- [Gua Cloud](https://cloud.gua-project.dev/) で E2Eテストができます。
 
 ### Unity 6 UIテスト
 
@@ -61,7 +61,7 @@ AI Player 出荷版の権限上限は Player に固定されています。
 - Godot と同じ API でコントロールを検索・操作できます。
 - ゲーム側のアダプターと外部の NUnit テストホストを分けて実行できます。
 - テストに失敗したときにログ、スクリーンショット、診断情報を保存できます。
-- [`gua-project/gua-tester`](https://github.com/gua-project/gua-tester) で 4 環境の Mono Player を CI でビルドし、テストできます。
+- [Gua Cloud](https://cloud.gua-project.dev/) で E2Eテストができます。
 
 ### AIによるゲーム開発とプレイテスト
 
