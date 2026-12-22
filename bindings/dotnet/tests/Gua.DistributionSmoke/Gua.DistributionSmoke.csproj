@@ -16,5 +16,6 @@
     <PackageReference Include="Gua.Testing.Recording" Version="[$(GuaPackageVersion)]" />
     <PackageReference Include="Gua.Testing.Godot" Version="[$(GuaPackageVersion)]" />
     <PackageReference Include="Gua.Testing.Unity" Version="[$(GuaPackageVersion)]" />
+    <PackageReference Include="Gua.Testing.Stride" Version="[$(GuaPackageVersion)]" />
   </ItemGroup>
 </Project>

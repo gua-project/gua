@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="Gua.Testing.Stride" />
     <ProjectReference Include="..\Gua.Core\Gua.Core.csproj" />
     <PackageReference Include="JsonSchema.Net" Version="7.3.4" />
   </ItemGroup>

@@ -1,3 +1,4 @@
+using System.Net;
 using Gua.Stride;
 using Stride.Core.Mathematics;
 using Stride.Engine;
@@ -53,7 +54,12 @@ internal sealed class CounterGame : Game
 
         adapter = new StrideUiAdapter();
         var port = int.Parse(Environment.GetEnvironmentVariable("GUA_BRIDGE_PORT") ?? "8765");
-        if (!adapter.Runtime.StartInspectorBridge(port))
+        var key = Environment.GetEnvironmentVariable("GUA_STRIDE_LAUNCH_KEY");
+        Environment.SetEnvironmentVariable("GUA_STRIDE_LAUNCH_KEY", null);
+        var started = key == null
+            ? adapter.Runtime.StartInspectorBridge(port)
+            : adapter.Runtime.StartNetworkInspectorBridge(IPAddress.Loopback, key, port);
+        if (!started)
             throw new InvalidOperationException($"Could not start the Gua loopback bridge on port {port}.");
         Console.WriteLine(adapter.Runtime.InspectorBridgeUrl);
         return Task.CompletedTask;

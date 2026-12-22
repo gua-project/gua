@@ -14,6 +14,9 @@ public sealed class GuaNetworkBridgeEndpoint
     private readonly string? trustedCaFile;
     public Uri Address { get; }
 
+    internal string? RedactKey(string? message) =>
+        message?.Replace(networkKey, "[redacted]", StringComparison.OrdinalIgnoreCase);
+
     public GuaNetworkBridgeEndpoint(string bridgeUrl, string networkKey, string? trustedCaFile = null)
     {
         if (networkKey is null || networkKey.Length != 64 || networkKey.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))

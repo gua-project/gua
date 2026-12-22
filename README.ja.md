@@ -67,8 +67,9 @@ AI Player 出荷版の権限上限は Player に固定されています。
 
 Stride 4.3.0.2507 と .NET 10 で、画面上のパネル、ボタン、テキスト、入力欄を毎フレーム自動で検出します。
 Inspector からボタンをクリックしたり、入力欄を書き換えたりできます。
-ソースのプロジェクト参照で導入できます。手順と対応範囲は
-[Stride サンプル](examples/dotnet-stride/README.md)を参照してください。
+ゲーム側には [Stride サンプル](examples/dotnet-stride/README.md)と同じアダプターをプロジェクト参照で導入します。
+外部 NUnit テストからは [Gua.Testing.Stride](bindings/dotnet/src/Gua.Testing.Stride/README.md)
+でビルド済みゲームを起動したり、起動中のゲームに接続したりできます。
 
 ### AIによるゲーム開発とプレイテスト
 
@@ -184,6 +185,8 @@ Gua v1.0.4 以降の UPM パッケージには、Linux と macOS に必要なネ
 - **Gua.Testing.Unity:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Unity)](https://www.nuget.org/packages/Gua.Testing.Unity) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Unity)<br>
   Unity プロセスを起動し、Gua ブリッジ経由で実行中のシーンを操作・検証する
   テストヘルパーです。
+- **[Gua.Testing.Stride](bindings/dotnet/src/Gua.Testing.Stride/README.md)**<br>
+  Windows x64 の Stride ゲームを外部の .NET 10 テストから起動・操作します。テスト側に Stride の参照は不要です。
 - **Gua.Runtime:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Runtime)](https://www.nuget.org/packages/Gua.Runtime) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Runtime)<br>
   エンジンアダプターの開発者向けに、共通のマネージドラッパーと 4 環境向けのネイティブランタイムを提供します。
   P/Invoke を再実装せずに、フレームの公開、操作の処理、スクリーンショット要求への応答、Inspector ブリッジの起動ができます。通常のゲームテストでは各エンジン向けのパッケージを使用します。
@@ -347,8 +350,9 @@ Gua は、ゲームランタイムと自動化ツールをつなぐ UI レイヤ
 - 共有ネイティブランタイム上で基本的な UI Tree 収集とボタンクリックを示す、実験的な Godot 4.7 C# サンプル
 - GDExtension 経由で標準 Control 向けの全機能を提供する、推奨 Godot 4.7 GDScript アドオン
 - UI Toolkit、uGUI、TextMeshPro 向け Unity 6 ランタイムパッケージと、Editor Play Mode・デスクトップ版 Mono Player 用の外部テストホスト
+- Stride の標準 UI 向けソースアダプターと、Windows x64 向けビルド済みゲーム用の外部テストホスト
 
-エンジン固有機能は Gua の中心ではなく、プロトコル上に構築するアダプターとして扱います。現在は Godot と Unity に対応しており、追加エンジンも同じ境界上へ実装できます。
+エンジン固有の処理はプロトコル上のアダプターに実装します。対応する UI や実行環境はエンジンごとに異なります。
 
 ## ネイティブツールチェーン
 
@@ -396,15 +400,17 @@ C++20 では対象の `gua-testing-<rid>-v<version>.zip` を展開し、
 `GuaNativeAssetsRoot` として渡します。`Gua.Testing` は同じビルドの SDK を
 [配布手順](docs/distribution-contract.md#shared-testing-sdk)に従ってRIDごとに展開し、
 `GuaTestingSdkRoot` にもその親ディレクトリの絶対パスを渡します。
+次の例は、外部テスト用に遠隔操作を有効にした Development ビルドを使います。
 
 ```powershell
 $nativeAssets = "C:\absolute\path\to\native-assets"
 $testingSdk = "C:\absolute\path\to\testing-sdk"
 bun run --filter @gua/inspector build:trace
-dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
+dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
 dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaTestingSdkRoot=$testingSdk
-dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
+dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
 dotnet pack bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release
+dotnet pack bindings/dotnet/src/Gua.Testing.Stride/Gua.Testing.Stride.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Visual/Gua.Testing.Visual.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Snapshots/Gua.Testing.Snapshots.csproj --configuration Release
@@ -659,7 +665,7 @@ UI の意味情報、追加の状態、物理情報の読み取り、操作の�
 ## リリース自動化
 
 `nuget-publish.yml` が `gua-release.yml` を呼び出し、ビルドと利用側のテストを行います。
-全ジョブの成功後に通常版の .NET パッケージ 8 件を公開し、同じ実行で作った SDK と
+全ジョブの成功後に通常版の .NET パッケージ 9 件を公開し、同じ実行で作った SDK と
 公開済みの Core・Runtime で GameBuild を検証・公開します。公開版の利用テストに
 合格すると GitHub Release に検証済みファイルを添付します。npm は独立して実行します。
 各配布先の公開は一括で取り消せません。途中で失敗した場合は元の実行の失敗ジョブを

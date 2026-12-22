@@ -1,4 +1,4 @@
-# Stride の標準 UI を Gua Inspector で操作する
+# Stride の標準 UI を Gua Inspector と外部 NUnit テストで操作する
 
 このサンプルは Windows x64、Stride 4.3.0.2507、.NET 10
 （`net10.0-windows`）向けです。[ゲーム側のコード](Program.cs)は通常の
@@ -44,6 +44,50 @@ bun run --filter @gua/inspector dev
 ツリーはフレームごとに更新されます。画像は `capture_screenshot` 要求時のバックバッファです。
 Inspector の画像欄には最後に取得した画像が残ります。後述の描画テストでも画像を要求できます。
 
+## 外部 NUnit テストから起動する
+
+Windows x64 のテストプロジェクトからは [Gua.Testing.Stride](../../bindings/dotnet/src/Gua.Testing.Stride/README.md)
+を使います。`LaunchAsync` はビルド済みの `.exe` を直接起動し、子プロセスに
+`GUA_BRIDGE_PORT` と起動ごとの `GUA_STRIDE_LAUNCH_KEY` を渡します。
+[サンプル](Program.cs)はこのときだけ認証付きのブリッジを `127.0.0.1` に開きます。
+`ConnectAsync(port: 8765)` は上の手順で手動起動したゲームに接続し、テスト終了時もゲームを残します。
+
+### ローカルの Release パッケージで確認する
+
+`.github/workflows/syntax-check.yml` の `gua-native-nuget` 成果物を
+`artifacts/packages` に展開するか、[配布手順](../../docs/distribution-contract.md#shared-testing-sdk)
+に沿って同じ版の `Gua.Core`、`Gua.Runtime`、`Gua.Testing`、`Gua.Testing.Stride` を
+Release で pack してください。CI 版は `0.0.0-ci` です。ローカルの既定版では
+`-Version` に [GuaPackageVersion](../../Directory.Build.props) を指定します。
+
+CI の描画環境がない場合も、PowerShell 7 から次のコマンドでプロセスと通信を確認できます。
+
+```powershell
+./scripts/test-stride-package.ps1 -PackageDirectory artifacts/packages -Version 0.0.0-ci
+```
+
+[検証スクリプト](../../scripts/test-stride-package.ps1)は、リポジトリ外に
+[NUnit プロジェクト](../../bindings/dotnet/tests/Gua.Testing.Stride.Tests/)と
+[描画を行わないテスト用プロセス](../../bindings/dotnet/tests/Gua.Stride.TestGame/)を用意します。
+NUnit などの依存を取得した後、空のキャッシュにローカルのパッケージだけを復元します。
+テスト用プロセスは本物の Gua.Runtime を使い、Stride のフレーム公開を模擬します。
+
+**実ゲームの手動確認**には Direct3D 11 が使えるデスクトップで次を実行します。
+あらかじめゲームをビルドし、`-SamplePath` に実行ファイルを渡します。
+
+```powershell
+dotnet build examples/dotnet-stride/GuaStrideSample.csproj -c Release
+$sample = "$PWD\examples\dotnet-stride\bin\Release\net10.0-windows\win-x64\GuaStrideSample.exe"
+./scripts/test-stride-package.ps1 -PackageDirectory artifacts/packages -Version 0.0.0-ci -SamplePath $sample
+```
+
+[CounterTests](../../bindings/dotnet/tests/Gua.Testing.Stride.Tests/CounterTests.cs) は
+2 つのウィンドウを開き、一方の **Increment** だけをクリックします。
+クリック要求が完了した後のフレームで `Count 1` になり、もう一方は `Count 0` を保ちます。
+ゲームが終了し、`artifacts/stride-tests` にある `HostTests.trx`（プロセス管理）、
+`BridgeTests.trx`（異常な応答や期限）、`CounterTests.trx`（実ゲーム）の成功を確認してください。
+`-SamplePath` を省略すると実ゲームのテストは実行されません。
+
 ## 既存のゲームに組み込む
 
 ゲームのプロジェクトから [Gua.Stride.csproj](../../bindings/dotnet/src/Gua.Stride/Gua.Stride.csproj)
@@ -62,7 +106,13 @@ protected override async Task LoadContent()
 {
     await base.LoadContent();
     gua = new Gua.Stride.StrideUiAdapter();
-    if (!gua.Runtime.StartInspectorBridge(8765))
+    var port = int.Parse(Environment.GetEnvironmentVariable("GUA_BRIDGE_PORT") ?? "8765");
+    var key = Environment.GetEnvironmentVariable("GUA_STRIDE_LAUNCH_KEY");
+    Environment.SetEnvironmentVariable("GUA_STRIDE_LAUNCH_KEY", null);
+    var started = key == null
+        ? gua.Runtime.StartInspectorBridge(port)
+        : gua.Runtime.StartNetworkInspectorBridge(System.Net.IPAddress.Loopback, key, port);
+    if (!started)
         throw new InvalidOperationException("Gua bridge failed to start.");
 }
 
@@ -119,7 +169,6 @@ protected override void Destroy()
 
 自動化の対象は上表の UI です。3D 空間の UI、シーン全体の自動公開、独立したゲーム入力、
 仮想時計、エディター操作は含みません。World Object の公開には別途明示登録が必要です。
-外部テストプロセスからゲームを起動・終了するホストは [#251](https://github.com/gua-project/gua/issues/251) の範囲です。
 
 ## テスト
 

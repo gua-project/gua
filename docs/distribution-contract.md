@@ -42,7 +42,7 @@ A locally staged addon alone does not prove the contents of an archive.
 | Static offline validation | `GuaDistribution.ValidateJson` | Embedded registry resolves package-local references; missing references fail locally; no native library, engine, network or Codex is required |
 | Trace read and generated Viewer | `GuaTraceReader.Read`, `GuaTraceReport.WriteHtml` | Read the Trace and emit self-contained HTML from the embedded Inspector React bundle; no Node/Bun/web build is needed by the consumer |
 | Viewer identity/notices | `GuaDistribution.ViewerMetadata`, `ViewerLicenses`, `License`; `trace/version.json`, `Viewer.LICENSES.txt`, `LICENSE` | Bundle hash/source commit plus React, React DOM and Scheduler MIT notices |
-| Recording / engine clients | `Gua.Testing.Recording`, `Gua.Testing.Godot`, `Gua.Testing.Unity` | Exact package references restore together in the external consumer; engine execution remains a separate test |
+| Recording / engine clients | `Gua.Testing.Recording`, `Gua.Testing.Godot`, `Gua.Testing.Unity`, `Gua.Testing.Stride` | Exact package references restore together in the external consumer. Engine execution remains a separate test. |
 
 JSON Schema validation checks structure, not Recording replay timing, secret
 resolution, cross-event Trace semantics or host feature support. Use the existing
@@ -100,6 +100,13 @@ Testing ABI is an error. Host operations, native replay and comparisons
 require their binaries.
 
 ## Initial RID and route matrix
+
+The [Stride test host](../bindings/dotnet/src/Gua.Testing.Stride/README.md) has
+a Windows x64 route. Run [test-stride-package.ps1](../scripts/test-stride-package.ps1)
+against the local Release feed to exercise the packaged host with a headless
+process fixture. Pass `-SamplePath` on a Direct3D 11 desktop to also run the
+[counter test](../bindings/dotnet/tests/Gua.Testing.Stride.Tests/CounterTests.cs)
+against the prebuilt Stride sample. The table below covers Godot and Unity.
 
 | RID | Native load / archive / .NET Tool | Godot route | Unity route |
 | --- | --- | --- | --- |
