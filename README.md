@@ -17,42 +17,37 @@ Run tests locally without a Gua Cloud account. You can optionally share results 
 
 ## How Gua works
 
-Gua is a runtime automation protocol for games. Its core exposes a running game's UI as a Semantic UI Tree.
-Instead of relying on fragile image recognition or screen coordinates, automated
-tests, inspectors, and AI agents can find controls by ID, role, text, and state;
-interact with them; wait for changes; read logs; capture screenshots; and verify
-results.
+Gua is a runtime automation protocol for games. The **Semantic UI Tree** describes
+the UI of a running game much like the DOM describes a web page. Tests and AI
+agents can locate controls by ID, role, text, or state without relying on screen
+coordinates or image recognition.
 
-Around that UI automation core, Gua provides a set of capabilities optimized for
-game development: a World Object Tree for semantic game-world information,
-Semantic Game Actions and opt-in Raw Input for gameplay, MCP for native games,
-WebMCP for browser builds, an exposure policy that limits what AI players can see
-and which UI operations they may use, deterministic virtual time, Recording, and
-visual comparison. These capabilities share the same protocol boundary rather
-than becoming separate engine-specific automation systems.
+For example, a test can click Start on the title screen, wait for the loading
+screen to appear, and check the resulting game state. It can also read logs
+and capture screenshots.
 
-Gua provides runtime integrations for the **Godot 4.7 GDScript addon** and
-**Unity 6**. The Unity package automatically reflects UI Toolkit, uGUI, and
-TextMeshPro runtime UI on Windows x64, Linux x64, and Intel/Apple Silicon macOS
-Mono builds. During development, AI coding
-agents can use Gua to implement and verify the game. In a release build, the game
-can expose only approved information and operations so an AI agent can play as a
-player.
+Gua supports Godot 4.7 and Unity 6. Both integrations use the same protocol to
+support these tasks.
 
-**Build → Run → Inspect → Test → Fix → Test again.**
+- **Observe and control gameplay.** Locate enemies and objectives in the World
+  Object Tree. Use Semantic Game Actions to move or jump, or enable Raw Input
+  when needed.
+- **Connect AI agents.** Use MCP for native games and WebMCP for browser builds.
+  The exposure policy controls what agents can see and which UI actions they can take.
+- **Reproduce and compare test runs.** Control time with a virtual clock,
+  record and replay actions, and compare screenshots against baseline images.
 
-Remote automation is an explicit build opt-in. Source builds default to a
-remote-free Shipping variant; Development/Editor, QA Release and Player-only
-AI-player distribution use separate variants. Existing `windows-msvc-*` sample
-presets explicitly select Development and are not Shipping artifacts. See
-[the build contract](protocol/specs/remote-build-variants.md) and
-[distribution guide](docs/remote-build-variants.ja.md).
+### Building with remote automation
 
-Gua starts with the Playwright-like model: the browser DOM becomes a Semantic UI
-Tree, and locators, actions, waits, and assertions operate against the live game
-runtime. It then extends that model for game development with game-world
-observation, gameplay input, AI-facing transports and safety policy, deterministic
-time control, screenshots, Recording, and visual comparison.
+Source builds default to the Shipping variant, which omits remote automation.
+To enable remote automation, choose the Development/Editor, QA Release, or
+AI Player variant and explicitly enable the feature at build time.
+The AI Player variant caps permissions at the Player level.
+
+The `windows-msvc-*` sample presets explicitly select Development for testing.
+Do not use them for Shipping builds. See the
+[distribution guide (Japanese)](docs/remote-build-variants.ja.md) and the
+[build contract](protocol/specs/remote-build-variants.md).
 
 ## What can I do with Gua?
 
@@ -76,61 +71,56 @@ time control, screenshots, Recording, and visual comparison.
 
 ### AI-assisted game development and playtesting
 
-`gui-mcp` connects an MCP-enabled AI coding agent to the same bridge used by the
-Inspector. The agent can inspect the UI tree, operate semantic controls, wait for
-expected state, read game logs, capture screenshots, replay recordings, compare
-visuals, and run small test sequences against the game it is helping to build.
-
-Gua complements an AI coding agent: the agent edits the game, while Gua lets it
-observe, operate, and verify the running game. Gua does not replace the game
-engine or coding agent, and semantic targeting does not depend on image
-recognition.
+`gui-mcp` connects an MCP-enabled AI coding agent to the same bridge as the
+Inspector. After editing the game, the agent can use Gua to verify its changes
+in the running game. For example, it can locate a button in the UI tree, click
+it, wait for a state change, and check logs or screenshots. It can also replay
+recordings, compare images, and run short test sequences.
 
 ### AI agent players in release builds
 
-Gua also supports AI agents playing a released game as players, not only testing
-it during development. The game selects a Player profile that exposes approved UI
-and World Objects and permits selected UI operations. Gameplay actions such as
-jump or movement, plus keyboard and pointer input, require separate explicit
-authorization. The AI observes player-facing semantic information and uses only
-the permitted operations; it does not edit source code or receive the complete
-Debug view.
+In an AI Player build, the game uses the Player profile to specify which UI
+controls and World Objects agents can see and which UI actions they can take.
+Movement, jumping, keyboard input, and pointer input require separate, explicit
+authorization. Agents play using the information and actions the game exposes,
+without editing source code or accessing the full Debug view.
 
-Native games can use `gui-mcp`, while Godot Web Export and Unity WebGL builds can
-use `gua-webmcp` as the connection path. The World Object Tree can describe
-objectives, enemies, doors, and checkpoints, while Semantic UI Actions and game
-input operate menus and gameplay. The exposure policy removes private objects,
-internal values, and Debug logs, and screenshots remain denied by default. This
-lets a shipped game support AI players while the developer retains control over
-the boundaries of the game experience.
+Native games can use `gui-mcp`. Godot Web Export and Unity WebGL builds can use
+`gua-webmcp`. Agents can locate objectives, enemies, doors, and checkpoints in
+the World Object Tree, navigate menus with UI actions, and control characters
+with game input. The exposure policy can hide private objects and internal
+values. Debug logs are unavailable, and screenshots are denied by default.
 
 ### Browser-native WebMCP (experimental)
 
-Godot Web Export and Unity WebGL pages can expose the same live Semantic UI Tree
-through the experimental browser `document.modelContext` API. The
-`gua-webmcp` package registers
-`get_ui_tree`, semantic actions, waits, the
-read-only World Object Tree observation tools, capability-gated Semantic Game
-Action / Raw Input tools, and an optional screenshot tool
-against an engine-owned same-page bridge. Shared world types and selector
-definitions are published as `gua-world-tools`. It requires
-neither `gui-mcp` nor a WebSocket connection, and browsers without WebMCP remain
-fully functional. Each tab owns its game and tool registrations; there is no
-custom browser session router. See the [browser-native WebMCP guide](https://core.gua-project.dev/webmcp/)
-or the [`gua-webmcp` package reference](packages/webmcp/README.md).
-Successful calls return their structured Gua result directly instead of wrapping
-serialized JSON in an MCP-style text content block.
-Game input is owned by the current page, waits for request-correlated host
-completion, and is released on timeout, cancellation, unregister, or engine
-shutdown. Raw tools remain absent until the host explicitly initializes their
-input pump and cleanup path.
-Player/Public Agent game input is denied separately by default: enabling a
-Debug Inspector input path does not expose it to WebMCP. Godot hosts opt in with
-the `allow_player_agents` argument and Unity hosts use the corresponding
-`AllowPlayerAgentSemanticInput` / `AllowPlayerAgentRawInput` map flags.
+Godot Web Export and Unity WebGL pages can expose the live Semantic UI Tree
+through the experimental `document.modelContext` browser API. Each tab manages
+its own game and tools. WebMCP requires no custom session router, `gui-mcp`,
+or WebSocket connection. The game still runs in browsers without WebMCP.
+
+`gua-webmcp` registers `get_ui_tree`, UI actions, waits, and read-only World
+Object Tree tools through the engine's bridge on the same page. It can also
+register Semantic Game Action and Raw Input tools based on the capabilities
+the engine exposes, plus an optional screenshot tool. The `gua-world-tools`
+package provides shared World types and selector definitions.
+Successful calls return structured Gua results directly, without wrapping
+serialized JSON in an MCP text block.
+
+The current page owns game input and waits for the host to confirm completion
+of each request. It releases all inputs on timeout, cancellation, tool removal,
+or engine shutdown. Raw Input tools remain unavailable until the host explicitly
+initializes input processing and cleanup.
+
+Game input for Player and Public Agent clients is denied by default.
+Enabling input in the Debug Inspector does not grant WebMCP access.
+Godot hosts opt in with `allow_player_agents`. Unity hosts use the
+`AllowPlayerAgentSemanticInput` or `AllowPlayerAgentRawInput` map flags.
+
 The Godot Web addon includes separate Debug and Release GDExtensions. Enable
-`Extension Support` in the Godot Web export preset; Godot then selects the
-matching `web.wasm32.single.debug` or `web.wasm32.single.release` library.
+`Extension Support` in the Godot Web export preset so Godot can select
+`web.wasm32.single.debug` or `web.wasm32.single.release`.
+See the [browser-native WebMCP guide](https://core.gua-project.dev/webmcp/)
+or the [`gua-webmcp` package reference](packages/webmcp/README.md).
 
 ## Godot 4.7 support
 
@@ -146,12 +136,14 @@ for setup details.
 
 ## Unity 6 support
 
-The Unity package automatically starts the runtime adapter and reflects UI
-Toolkit, uGUI, and TextMeshPro controls without manual semantic-node
-registration. `Gua.Testing.Unity` can launch Editor Play Mode or a built Mono
-Player from ordinary .NET tests. The desktop scope is Unity 6000.5+ on Windows
-x64, Linux x64, Intel macOS, and Apple Silicon macOS with Mono; IL2CPP, Unity
-IMGUI, and EditorWindow automation are not supported. See [Unity 6 desktop Mono](#unity-6-desktop-mono)
+The Unity package starts the runtime adapter automatically. It collects UI
+Toolkit, uGUI, and TextMeshPro controls without manual registration.
+With `Gua.Testing.Unity`, a .NET test can start Editor Play Mode or launch a
+prebuilt Mono Player.
+
+Gua supports Unity 6000.5 and later with Mono on Windows x64, Linux x64, and
+Intel and Apple Silicon Macs. It does not support IL2CPP, Unity IMGUI, or
+EditorWindow automation. See [Unity 6 desktop Mono](#unity-6-desktop-mono)
 for installation and verification details.
 
 ## NuGet Packages
@@ -207,8 +199,8 @@ engine setup, selector behavior, and Player-safe publication.
 Gua can pause and advance game logic that uses GuaClock as its time source. It
 does not replace existing engine timers automatically. First change the game
 logic to use GuaClock schedules or ticks instead of Godot `Timer`, Unity
-`Time.deltaTime` / coroutines, or another native time source. Tests can then
-install and control that shared clock without waiting for wall time:
+`Time.deltaTime`, coroutines, or another native time source. In this example,
+the game installs the shared clock and the test advances it by two seconds.
 
 ```csharp
 // Game-side integration (done once in the production code).
@@ -268,6 +260,8 @@ raw keyboard gestures use `press_physical_key`.
 See the [Game input guide](https://core.gua-project.dev/game-input/) for capability,
 ownership, lease, confirmation, and engine setup details.
 
+### npm packages and Inspector
+
 - **gua-value-tools:** [![NPM Version](https://img.shields.io/npm/v/gua-value-tools)](https://www.npmjs.com/package/gua-value-tools) ![NPM Downloads](https://img.shields.io/npm/dw/gua-value-tools)<br>
   Types, validation, serialization, enum catalogs, and equality for the shared Value v1 contract. See the [package reference](packages/value/README.md).
 - **gua-webmcp:** [![NPM Version](https://img.shields.io/npm/v/gua-webmcp)](https://www.npmjs.com/package/gua-webmcp) ![NPM Downloads](https://img.shields.io/npm/dw/gua-webmcp)<br>
@@ -280,14 +274,18 @@ ownership, lease, confirmation, and engine setup details.
   A browser and Windows desktop UI for inspecting the semantic UI tree, node
   state, screenshots, and logs, and for sending runtime commands.
 
+## Writing UI tests
+
+This Playwright-style pseudocode illustrates how to click Start Game and wait
+for the loading screen to appear.
+
 ```ts
 await game.getByRole("button", { name: "Start Game" }).click()
 await expect(game.getById("loading")).toBeVisible()
 ```
 
-The current implementation exposes that shape for C++, C# and Rust over the C ABI,
-adds Inspector and MCP consumers, and includes Godot 4.7 and Unity 6 adapters
-and samples:
+Gua provides C++, C#, and Rust APIs over a shared C ABI. The following C++ and
+C# examples identify the loading screen by its visible text.
 
 ```cpp
 gua::testing::get_by_role(ctx, "button", "Start Game").click();
@@ -334,10 +332,9 @@ host.Frame("loading", frame =>
 GuaAssertions.WaitForText(ui, "Loading...").ToBeVisible();
 ```
 
-Real .NET tests should use an existing test runner such as NUnit. `Gua.Testing`
-does not try to become a Vitest-style runner; it provides Gua-specific locators,
-waits, assertions, and adapter test loops inside normal NUnit tests. One C# file
-can contain multiple `[Test]` methods:
+Use a .NET test runner such as NUnit to run your tests. `Gua.Testing` provides
+locators, waits, assertions, and adapter test loops. You can group multiple
+`[Test]` methods in a single C# file.
 
 ```csharp
 using Gua.Core;
@@ -394,13 +391,12 @@ can attach through a callback. Godot sessions can include live process metadata,
 stdout/stderr, runtime version, and an opt-in on-demand screenshot; successful
 tests do not create artifacts unless capture is explicitly requested.
 
-Want to try that in GitHub Actions without wiring every setup step by hand?
-[`gua-project/gua-tester`](https://github.com/gua-project/gua-tester) provides
-versioned workflows for both Godot and Unity. The Godot action downloads Godot,
-links the released addon, sets `GODOT_EXECUTABLE`, and runs the external .NET
-tests:
+## GitHub Actions
 
-For a typical consumer repository, the workflow can be as small as:
+[`gua-project/gua-tester`](https://github.com/gua-project/gua-tester) provides
+versioned workflows for Godot and Unity. In this example, the Godot action
+downloads Godot, links the released addon, sets `GODOT_EXECUTABLE`, and runs
+the external .NET tests.
 
 ```yaml
 - uses: gua-project/gua-tester/godot@v3.1
@@ -442,6 +438,10 @@ fixes the Windows test runner display at 1920x1080 before launching the Player.
 Gua v1.0.4 and later include the cross-platform UPM native assets required by
 the Linux and macOS platform values.
 
+## Runtime integration examples
+
+A C++ host can log messages, supply screenshots, and read the resulting JSON.
+
 ```cpp
 context.log(gua::LogLevel::info, "title screen opened");
 context.set_screenshot("data:image/png;base64,...", 1280, 720);
@@ -450,6 +450,8 @@ std::cout << context.ui_tree_json() << '\n';
 std::cout << context.logs_json() << '\n';
 std::cout << context.screenshot_json() << '\n';
 ```
+
+A C# host can poll for click events and start loading when the player clicks Start.
 
 ```csharp
 while (ui.TryPollEvent(out var e))
@@ -461,13 +463,12 @@ while (ui.TryPollEvent(out var e))
 }
 ```
 
-Gua is the runtime UI layer between a game and its automation tools. It works
-alongside game engines, editor tools, test runners, and AI coding agents rather
-than replacing them.
+Gua connects the running game to automation tools and works alongside game engines,
+editors, test runners, and AI coding agents.
 
 ## Scope
 
-The first implementation focuses on a small, stable core:
+This repository includes the following specifications, implementations, and samples.
 
 - Protocol specification and JSON schemas
 - C ABI runtime core
@@ -560,8 +561,7 @@ testing package:
 <PackageReference Include="Gua.Testing" Version="0.5.0-preview.3" />
 ```
 
-`Gua.Core` is also delivered as a NuGet package and `Gua.Testing` depends on the
-matching version. Native assets are included for `win-x64`, `linux-x64`,
+`Gua.Core` includes native libraries for `win-x64`, `linux-x64`,
 `osx-x64`, and `osx-arm64`, so a normal package restore/build copies the correct
 library to the consuming app or test output. `Gua.Runtime` carries the matching
 Inspector bridge runtime for those RIDs. `GUA_NATIVE_DIR` and
@@ -752,7 +752,7 @@ $env:GUA_BRIDGE_URL = "ws://127.0.0.1:8765"
 bunx gui-mcp@latest mcp
 ```
 
-The MCP tool surface is:
+The MCP server provides the following tools.
 
 ```text
 get_ui_tree
