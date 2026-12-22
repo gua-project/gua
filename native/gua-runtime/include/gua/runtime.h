@@ -53,6 +53,8 @@ typedef struct gua_screenshot_request_t {
 } gua_screenshot_request_t;
 
 gua_runtime_t* gua_runtime_create(void);
+/* See gua_create_context_with_ui_actions. Does not grant Player permissions. */
+gua_runtime_t* gua_runtime_create_with_ui_actions(uint64_t supported_actions);
 void gua_runtime_destroy(gua_runtime_t* runtime);
 
 void gua_runtime_begin_frame(gua_runtime_t* runtime, const char* screen);
@@ -181,6 +183,7 @@ int gua_runtime_enqueue_player_action(gua_runtime_t* runtime, const gua_action_r
 int gua_runtime_cancel_action_request(gua_runtime_t* runtime, uint64_t request_id);
 int gua_runtime_get_action_request_observation_profile(gua_runtime_t* runtime, uint64_t request_id);
 int gua_runtime_consume_action_request(gua_runtime_t* runtime, int action, const char* node_id, gua_action_request_t* out_request);
+int gua_runtime_consume_next_action_request(gua_runtime_t* runtime, gua_action_request_t* out_request);
 int gua_runtime_emit_action_result(gua_runtime_t* runtime, const gua_action_result_t* result);
 int gua_runtime_poll_event_v2(gua_runtime_t* runtime, gua_event_v2_t* out_event);
 int gua_runtime_poll_event_v2_for_request(gua_runtime_t* runtime, uint64_t request_id, gua_event_v2_t* out_event);

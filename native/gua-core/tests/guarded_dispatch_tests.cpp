@@ -6,7 +6,41 @@ static void frame(gua_context_t* ctx, const char* label) {
     gua_register_node(ctx, "buy", "button", label, {0, 0, 20, 20}, 1, 1);
     gua_end_frame(ctx);
 }
+
+static void fifo_host_support() {
+    auto* ctx = gua_create_context_with_ui_actions(UINT64_C(1) << GUA_ACTION_CLICK);
+    frame(ctx, "Buy");
+    gua_context_status_t status {sizeof(status)};
+    assert(gua_get_context_status(ctx, &status));
+    const auto owner = gua_create_game_input_owner(ctx);
+    gua_action_request_descriptor_t action {sizeof(action), GUA_ACTION_FOCUS, "buy"};
+    uint64_t id = 0;
+    assert(gua_enqueue_action_guarded_v1(ctx, &action, owner, GUA_OBSERVATION_PROFILE_DEBUG,
+        status.session_epoch, status.revision, &id) == GUA_ACTION_ERROR_UNSUPPORTED);
+    assert(id == 0);
+    action.action = GUA_ACTION_CLICK;
+    assert(gua_enqueue_action_guarded_v1(ctx, &action, owner, GUA_OBSERVATION_PROFILE_DEBUG,
+        status.session_epoch, status.revision, &id) == GUA_ACTION_ACCEPTED);
+    uint64_t second = 0;
+    assert(gua_enqueue_action(ctx, &action, &second) == GUA_ACTION_ACCEPTED);
+    assert(id != 0 && second > id);
+    gua_action_request_t request {sizeof(request)};
+    assert(!gua_consume_next_action_request_for_profile(ctx, GUA_OBSERVATION_PROFILE_PLAYER, &request));
+    gua_event_v3_t event {sizeof(event), {sizeof(gua_event_v2_t)}};
+    assert(!gua_poll_event_v3_for_request(ctx, id, &event));
+    assert(gua_poll_owned_action_event_v1(ctx, owner, id, &event));
+    assert(event.base.request_id == id && event.base.status == GUA_ACTION_STATUS_FAILED &&
+        event.base.error_code == GUA_ACTION_ERROR_STALE_GUARD);
+    assert(!gua_poll_owned_action_event_v1(ctx, owner, id, &event));
+    assert(gua_consume_next_action_request_for_profile(ctx, GUA_OBSERVATION_PROFILE_DEBUG, &request));
+    assert(request.request_id == second && request.action == GUA_ACTION_CLICK);
+    assert(!gua_consume_next_action_request_for_profile(ctx, GUA_OBSERVATION_PROFILE_DEBUG, &request));
+    assert(gua_release_game_input_owner(ctx, owner));
+    gua_destroy_context(ctx);
+}
+
 int main() {
+    fifo_host_support();
     auto* ctx = gua_create_context();
     frame(ctx, "Buy");
     gua_context_status_t status {sizeof(status)};

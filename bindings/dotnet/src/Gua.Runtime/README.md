@@ -74,6 +74,24 @@ Screenshot adapters should use `TryCompleteScreenshot`. It returns `false`
 when a timeout, cancellation, or context reset has already invalidated the
 request; such a late completion is benign and must not be retried.
 
+## UI actions implemented by the host
+
+Pass the implemented actions to `new GuaRuntime([GuaActionType.Click, GuaActionType.SetValue])`
+to limit both advertised and accepted actions in Debug and Player. Role and
+Player policy checks still apply. An empty collection makes UI actions read-only.
+The parameterless constructor retains the existing defaults.
+
+Use IDs of at most 127 UTF-8 bytes for UI action targets. Nodes with longer
+IDs remain observable, expose no UI actions and cannot be queued, since
+the request and completion buffers must preserve the complete target ID.
+
+After publishing a frame, `TryConsumeNextAction` checks the oldest request
+against the current tree, including removed targets. A rejected head produces
+a correlated failure and returns false. A host that can switch pages in a
+handler should rebuild before consuming another request. `TryRegisterNode` and
+`TryEmitActionResult` allow recovery when a context reset discards a frame or
+an in-flight request. See the [Stride sample](../../../../examples/dotnet-stride/README.md).
+
 ## Game input adapter API
 
 Publish a complete action-map frame with `PublishGameInputActions`, then enable

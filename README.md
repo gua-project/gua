@@ -69,6 +69,13 @@ Do not use them for Shipping builds. See the
 - Capture logs, screenshots, and diagnostics when a Unity test fails.
 - Run end-to-end tests with [Gua Cloud](https://cloud.gua-project.dev/).
 
+### Stride on Windows
+
+The [Stride desktop sample and setup guide (Japanese)](examples/dotnet-stride/README.md)
+use Stride 4.3.0.2507 and .NET 10. The game-side adapter discovers full-screen
+panels, buttons, text and edit boxes each frame. Use the Inspector to click a
+button or edit a value. The adapter is available as a source project reference.
+
 ### AI-assisted game development and playtesting
 
 `gui-mcp` connects an MCP-enabled AI coding agent to the same bridge as the
