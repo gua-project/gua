@@ -115,7 +115,7 @@ public sealed partial class GuaWebSocketContext
                 using var document = JsonDocument.Parse(wire);
                 var root = document.RootElement;
                 if (!root.TryGetProperty("id", out var responseId) || responseId.GetInt32() != id) continue;
-                if (!root.GetProperty("ok").GetBoolean()) throw new RemoteCommandRejectedException(root.GetProperty("error").GetString());
+                if (!root.GetProperty("ok").GetBoolean()) throw new RemoteCommandRejectedException(ReadError(root));
                 return root.GetProperty("result").GetRawText();
             }
         }

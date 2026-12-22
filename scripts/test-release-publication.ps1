@@ -13,6 +13,8 @@ Assert-Rejected $verify 'Expected exactly*'
 foreach ($id in 'Core','Runtime','Testing','Testing.Godot','Testing.Unity','Testing.Recording','Testing.Snapshots','Testing.Visual') {
     New-Item -ItemType File -Path "$feed/Gua.$id.1.2.3.nupkg" | Out-Null
 }
+Assert-Rejected $verify 'Expected exactly*'
+New-Item -ItemType File -Path "$feed/Gua.Testing.Stride.1.2.3.nupkg" | Out-Null
 & $verify
 Rename-Item "$feed/Gua.Core.1.2.3.nupkg" 'Gua.Core.1.2.2.nupkg'
 Assert-Rejected $verify 'Expected exactly*'
