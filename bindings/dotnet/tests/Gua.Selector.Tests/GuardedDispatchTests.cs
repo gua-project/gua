@@ -30,6 +30,41 @@ public sealed class GuardedDispatchTests
         return new(j.GetProperty("sessionEpoch").GetUInt64(), p, j.GetProperty("revision").GetUInt64(), source.RootElement.GetProperty("sourceId").GetString()!);
     }
     private static GuaWebSocketContext Bridge(GuaRuntime r) { var port = Port(); Assert.That(r.StartInspectorBridge(port), Is.True); return new($"ws://127.0.0.1:{port}"); }
+
+    [Test]
+    public void UnrepresentableTargetIdsAreRejectedBeforeQueueingWithoutBreakingTheBridge()
+    {
+        using var r = new GuaRuntime([GuaActionType.Click]);
+        var limit = new string('界', 42) + "X"; // 127 UTF-8 bytes
+        var tooLong = new[] { new string('a', 128), new string('界', 43) };
+        r.BeginFrame("ids");
+        r.RegisterNode(new(limit, "button", "Valid", new(0, 0, 20, 20)));
+        foreach (var id in tooLong)
+            r.RegisterNode(new(id, "button", "Too long", new(0, 0, 20, 20)));
+        r.EndFrame();
+        using var c = Bridge(r);
+        Assert.That(c.EnqueueAction(new(GuaActionType.Click, limit + "missing"), out _), Is.EqualTo(GuaActionError.NodeNotFound));
+        foreach (var id in tooLong)
+        {
+            var result = c.EnqueueAction(new(GuaActionType.Click, id), out var rejected);
+            Assert.That((result, rejected), Is.EqualTo((GuaActionError.InvalidValue, 0UL)));
+        }
+        Assert.That(c.GetContextStatus().IsClean, Is.True);
+        using var tree = JsonDocument.Parse(c.GetUiTreeJson());
+        var nodes = tree.RootElement.GetProperty("nodes").EnumerateArray().ToArray();
+        Assert.That(nodes, Has.Length.EqualTo(3));
+        foreach (var id in tooLong)
+            Assert.That(nodes.Single(n => n.GetProperty("id").GetString() == id).GetProperty("actions").GetArrayLength(), Is.Zero);
+        Assert.That(c.EnqueueAction(new(GuaActionType.Click, limit), out var accepted), Is.EqualTo(GuaActionError.None));
+        Assert.That(accepted, Is.Positive);
+        Assert.That(r.TryConsumeNextAction(out var request), Is.True);
+        Assert.That((request.RequestId, request.NodeId), Is.EqualTo((accepted, limit)));
+        r.EmitActionResult(request, true);
+        Assert.That(c.TryPollActionEvent(accepted, out var completed), Is.True);
+        Assert.That((completed.RequestId, completed.NodeId, completed.Succeeded), Is.EqualTo((accepted, limit, true)));
+        Assert.That(c.GetContextStatus().IsClean, Is.True);
+    }
+
     [Test]
     public void QueuedCancellationCompletesOwnedUiAndReclaimsTransportCapacity() {
         using var r = new GuaRuntime(); Frame(r); using var c = Bridge(r); using var s = c.CreateGuardedDispatchSession();

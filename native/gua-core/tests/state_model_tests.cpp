@@ -116,6 +116,23 @@ int main()
     assert(gua_poll_event_v2_for_request(projected_ui, debug_click_id, &debug_click_event) == 1);
     assert(gua_enqueue_action_for_profile(projected_ui, &projected_click, GUA_OBSERVATION_PROFILE_PLAYER, nullptr) == GUA_ACTION_ERROR_UNSUPPORTED);
 
+    // The host supports click only. Player policy allows focus only. Neither grants the other.
+    auto* limited = gua_create_context_with_ui_actions(UINT64_C(1) << GUA_ACTION_CLICK);
+    gua_begin_frame(limited, "policy");
+    assert(gua_register_node_v4(limited, &projected_node) == 1);
+    gua_end_frame(limited);
+    const int limited_size = gua_copy_ui_tree_json_for_profile(limited, GUA_OBSERVATION_PROFILE_PLAYER, nullptr, 0);
+    assert(limited_size > 0);
+    std::vector<char> limited_json(static_cast<std::size_t>(limited_size));
+    assert(gua_copy_ui_tree_json_for_profile(limited, GUA_OBSERVATION_PROFILE_PLAYER, limited_json.data(), limited_size) > 0);
+    assert(std::string(limited_json.data()).find("\"actions\":[]") != std::string::npos);
+    const gua_action_request_descriptor_t limited_focus { sizeof(gua_action_request_descriptor_t), GUA_ACTION_FOCUS, "public" };
+    for (const auto* request : { &projected_click, &limited_focus })
+        assert(gua_enqueue_action_for_profile(limited, request, GUA_OBSERVATION_PROFILE_PLAYER, nullptr) == GUA_ACTION_ERROR_UNSUPPORTED);
+    assert(gua_enqueue_action(limited, &limited_focus, nullptr) == GUA_ACTION_ERROR_UNSUPPORTED);
+    assert(gua_enqueue_action(limited, &projected_click, nullptr) == GUA_ACTION_ACCEPTED);
+    gua_destroy_context(limited);
+
     const gua_agent_field_rule_v1_t overflowing_rule { sizeof(gua_agent_field_rule_v1_t), "bounds.x",
         GUA_AGENT_FIELD_REPLACE, GUA_WORLD_VALUE_NUMBER, nullptr, 1e308, 0, 0 };
     const gua_agent_policy_v1_t overflowing_policy { sizeof(gua_agent_policy_v1_t), GUA_AGENT_EXPOSURE_AUTO, 0,

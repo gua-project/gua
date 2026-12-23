@@ -150,11 +150,13 @@ fake browser portやpackage unit testから、実browser/engineの成功は推�
 
 ### engine・browser・配布を確認する場合
 
-上記の準備だけではGodot/Unityは起動しません。
+上記の準備だけではGodot、Unity、Strideのゲームは起動しません。
 [Godot test host](../bindings/dotnet/src/Gua.Testing.Godot/README.md)と
 [GDScript sample](../examples/godot-gdscript/README.md)、
 [Unity test host](../bindings/dotnet/src/Gua.Testing.Unity/README.md)と
-[Unity runtime文書](../bindings/unity/Documentation~/index.md)で
+[Unity runtime文書](../bindings/unity/Documentation~/index.md)、
+[Stride test host](../bindings/dotnet/src/Gua.Testing.Stride/README.md)と
+[Windows デスクトップサンプル](../examples/dotnet-stride/README.md)で
 実行ファイル・project・scene・platform・描画環境を準備します。
 起動だけでなく、bridge接続、相関した操作完了、期待状態、engine終了を確認します。
 

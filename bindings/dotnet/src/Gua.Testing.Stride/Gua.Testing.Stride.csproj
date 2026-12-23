@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <PackageId>Gua.Testing.Stride</PackageId>
+        <Version>$(GuaPackageVersion)</Version>
+        <Authors>Gua contributors</Authors>
+        <Title>Gua Testing Stride</Title>
+        <Description>Launch or attach to a prebuilt Windows Stride game from external .NET tests using Gua locators and assertions.</Description>
+        <PackageTags>gua;stride;game-ui;automation;testing</PackageTags>
+        <PackageProjectUrl>https://github.com/gua-project/gua</PackageProjectUrl>
+        <RepositoryUrl>https://github.com/gua-project/gua</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageOutputPath>$(GuaPackageOutputPath)</PackageOutputPath>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <IncludeSymbols>true</IncludeSymbols>
+        <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Gua.Testing\Gua.Testing.csproj" />
+        <None Include="README.md" Pack="true" PackagePath="\" />
+    </ItemGroup>
+</Project>

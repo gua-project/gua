@@ -1,138 +1,132 @@
 # Gua
 
-遠隔機能はビルド時の明示 opt-in になった。ソースの既定は遠隔実装なしの通常出荷版。
-Development/Editor、QA Release、Player 上限固定の AI Player 出荷版を分ける。
-既存 `windows-msvc-*` サンプル preset は Development を明示した検証用であり、通常出荷用ではない。
-[ビルド・配布ガイド](docs/remote-build-variants.ja.md)と[規範仕様](protocol/specs/remote-build-variants.md)を参照。
-
-## Main
-
 [English](README.md) | 日本語
 
-[![License](https://img.shields.io/github/license/link1345/gua)](https://github.com/link1345/gua/blob/main/LICENSE)
+**Gua** を使うと、実行中の **Godot 4.7**・**Unity 6** のゲームを Playwright 風の API でテストできます。
+メニューのボタンを押したり、キャラクターを操作したりして、ゲームの状態や画面の変化を検証できます。
+MCP 経由で AI エージェントからも操作できます。
 
-Guaについての質問・相談は、[サポートDiscordサーバー](https://discord.gg/B495mwsTKK)へどうぞ。
+テストはローカルで実行でき、Gua Cloud への登録は不要です。必要に応じて Gua Cloud で結果をチームに共有できます。
 
-> この日本語版は補助ドキュメントです。内容に差異がある場合は、
-> [英語版README](README.md)を正しい最新情報として扱ってください。
+- [導入手順](https://core.gua-project.dev/ja/start/)で最初のローカルテストを実行する
+- [ログイン不要の公開デモ](https://cloud.gua-project.dev/demo)でテスト結果の例を見る
+- [結果共有の手順](https://core.gua-project.dev/ja/cloud/)で Gua Cloud の使い方を確認する
+- [サポート用 Discord サーバー](https://discord.gg/B495mwsTKK)で質問・相談する
 
-> **Playwrightライクな設計思想をもとに開発された、Godot 4.7・Unity 6向けの
-> ゲームテスト／自動化プロトコル。UI、ゲーム世界、ゲーム入力を意味で扱い、
-> テスト、Inspector、MCP、WebMCPから利用できます。**
+[![License](https://img.shields.io/github/license/gua-project/gua)](https://github.com/gua-project/gua/blob/main/LICENSE)
 
-**Gua**は、Playwrightライクな設計思想をもとに開発された、ゲーム向けの
-ランタイム自動化プロトコルです。実行中のゲームUIをSemantic UI Treeとして公開し、
-壊れやすい画像認識や画面座標に頼らず、ID、role、text、状態からControlを検索して、
-操作、待機、ログ確認、スクリーンショット取得、結果検証を行えます。
+> 日本語版と英語版の内容が異なる場合は、
+> [英語版 README](README.md)を優先してください。
 
-その中核となるUI自動化に加えて、Guaは<strong>ゲーム開発に最適化された機能群</strong>を
-備えています。ゲーム世界を意味情報として公開するWorld Object Tree、ジャンプや移動を
-扱うSemantic Game Actionと必要時だけ有効にするRaw Input、ネイティブゲーム向けMCPと
-ブラウザゲーム向けWebMCP、AIエージェントへ見せる情報とUI操作を制限する公開ポリシー、
-時間依存テストのための仮想時計、RecordingとVisual比較を、同じプロトコル境界で利用できます。
+## Gua の仕組み
 
-Guaは**Godot 4.7 GDScriptアドオン**と**Unity 6**向けのランタイム統合を
-提供します。Unityパッケージは、Windows x64、Linux x64、Intel／Apple Silicon macOSのMono環境でUI Toolkit、uGUI、
-TextMeshProランタイムUIを自動収集します。開発中はAIコーディングエージェントによる
-実装・検証に使えます。リリース版では、ゲームが許可した情報と操作だけを公開し、
-AIエージェントプレイヤーが実際にゲームを遊ぶためにも利用できます。
+Gua は、実行中のゲームを自動で操作・検証するためのプロトコルです。
+Web ページの DOM に相当するのが、ゲームの UI をツリー構造で表す **Semantic UI Tree** です。
+テストや AI エージェントは、画面上の位置や画像認識に頼らず、ID、役割（role）、テキスト、状態から操作対象を探せます。
 
-**実装 → 起動 → 観測 → テスト → 修正 → 再テスト。**
+たとえば、タイトル画面で「開始」ボタンを押し、ロード画面が表示されるまで待ってから、
+ゲームの状態を検証できます。ログやスクリーンショットも取得できます。
 
-WebのDOMをSemantic UI Treeへ置き換え、ロケーター、操作、待機、アサーションを
-実行中ゲームへ適用するのがGuaの基本です。そのPlaywrightライクな操作モデルを核に、
-UIの外側にあるゲーム世界、ゲームプレイ入力、AI接続、安全な情報公開、決定的な時間制御までを
-ゲーム開発向けに拡張した自動化レイヤーだと考えると分かりやすいでしょう。
+Gua は Godot 4.7 と Unity 6 に対応しています。どちらのエンジンでも、同じプロトコルで次の機能を利用できます。
+
+- **ゲーム内の観測と操作**　World Object Tree で敵や目的地の位置を確認し、Semantic Game Action で移動やジャンプを指示できます。必要に応じて Raw Input も有効にできます。
+- **AI エージェントとの接続**　ネイティブ版では MCP、ブラウザー版では WebMCP を使います。公開ポリシーで、AI に見せる情報と許可する UI 操作を制限できます。
+- **テストの再現と比較**　仮想時計で時間の進み方を制御し、操作を記録・再生したり、スクリーンショットを基準画像と比較したりできます。
+
+### 遠隔操作を有効にするビルド
+
+ソースから既定の設定でビルドすると、遠隔操作機能を含まない通常出荷版（Shipping）になります。
+遠隔操作を使う場合は、用途に合わせて開発用（Development/Editor）、QA 用（QA Release）、
+AI Player 出荷用のいずれかを選び、ビルド時に遠隔操作を明示的に有効にしてください。
+AI Player 出荷版の権限上限は Player に固定されています。
+
+`windows-msvc-*` のサンプルプリセットは、検証用に Development を明示的に選択しています。
+通常の出荷には使用しないでください。詳しくは[ビルド・配布ガイド](docs/remote-build-variants.ja.md)と[規範仕様](protocol/specs/remote-build-variants.md)を参照してください。
 
 ## Guaでできること
 
 ### Godot UIテスト
 
-- 標準Godot `Control`をSemantic UI Treeとして公開
-- 座標ではなくID、role、text、value、状態からControlを検索
-- click、focus、値入力、選択、scroll、key入力を実行
-- 通常の.NETテストからUI状態の変化を待機・検証
-- スクリーンショット、Visual baseline比較、失敗診断artifactを取得
-- [`link1345/gua-tester`](https://github.com/link1345/gua-tester)でGodotのE2E UIテストをCI実行
+- Godot の標準 `Control` を Semantic UI Tree として公開できます。
+- ID、役割、テキスト、値、状態からコントロールを検索できます。
+- クリック、フォーカスの移動、値の入力、項目の選択、スクロール、キー入力を実行できます。
+- 通常の .NET テストで UI の状態が変わるまで待ち、結果を検証できます。
+- スクリーンショットを基準画像と比較し、失敗時に診断情報を保存できます。
+- [Gua Cloud](https://cloud.gua-project.dev/) で E2Eテストができます。
 
 ### Unity 6 UIテスト
 
-- UI Toolkit、uGUI、TextMeshProのランタイムUIを自動的に公開
-- Editor Play Modeまたは4 RIDのdesktop Mono Playerでシーンを操作
-- Godotと同じSemantic APIでControlを検索・操作
-- ゲーム側アダプターと外部NUnitテストホストを分離
-- Unityテスト失敗時にログ、スクリーンショット、診断情報を保存
-- [`link1345/gua-tester`](https://github.com/link1345/gua-tester)で4 RIDのMono PlayerをCIビルド・テスト
+- UI Toolkit、uGUI、TextMeshPro のランタイム UI を自動的に公開できます。
+- Editor Play Mode または対応する 4 環境のデスクトップ版 Mono Player でシーンを操作できます。
+- Godot と同じ API でコントロールを検索・操作できます。
+- ゲーム側のアダプターと外部の NUnit テストホストを分けて実行できます。
+- テストに失敗したときにログ、スクリーンショット、診断情報を保存できます。
+- [Gua Cloud](https://cloud.gua-project.dev/) で E2Eテストができます。
+
+### Stride の Windows デスクトップ UI
+
+Stride 4.3.0.2507 と .NET 10 で、画面上のパネル、ボタン、テキスト、入力欄を毎フレーム自動で検出します。
+Inspector からボタンをクリックしたり、入力欄を書き換えたりできます。
+ゲーム側には [Stride サンプル](examples/dotnet-stride/README.md)と同じアダプターをプロジェクト参照で導入します。
+外部 NUnit テストからは [Gua.Testing.Stride](bindings/dotnet/src/Gua.Testing.Stride/README.md)
+でビルド済みゲームを起動したり、起動中のゲームに接続したりできます。
 
 ### AIによるゲーム開発とプレイテスト
 
-`gui-mcp`は、MCP対応AIコーディングエージェントをInspectorと同じブリッジへ
-接続します。AIはUI Treeの観測、SemanticなControl操作、状態変化の待機、ログ確認、
-スクリーンショット取得、RecordingのReplay、Visual比較、小さなテストシーケンスの
-実行を、自ら開発を支援しているゲームに対して行えます。
-
-GuaはAIコーディングエージェントを補完します。AIがゲームを編集し、Guaが
-実行中ゲームの観測・操作・検証を可能にします。ゲームエンジンやAIを置き換える
-ものではなく、Semanticな対象指定は画像認識に依存しません。
+`gui-mcp` を使うと、MCP 対応の AI コーディングエージェントを Inspector と同じブリッジに接続できます。
+エージェントはゲームのコードを編集した後、Gua を通じて実行中のゲームで変更を検証できます。
+たとえば、UI ツリーからボタンを探して操作し、状態が変わるまで待ってからログやスクリーンショットを確認できます。
+記録した操作の再生、画像の比較、短いテストの実行にも対応しています。
 
 ### リリース版を遊ぶAIエージェントプレイヤー
 
-Guaは開発中のテストだけでなく、リリースされたゲームをAIがプレイヤーとして遊ぶ
-用途にも対応します。ゲーム側はPlayer profileを使い、AIに見せてよいUIとWorld Object、
-許可するUI操作を公開します。ジャンプ、移動、キーボード、マウスなどのゲーム入力は
-別権限として明示的に許可します。AIはソースコードを編集したりDebug情報へアクセスしたり
-するのではなく、プレイヤー向けに公開された意味情報を観測し、許可された操作でゲームを
-進めます。
+AI Player 出荷版では、ゲーム側が Player プロファイルで公開する UI と World Object、許可する UI 操作を指定します。
+移動やジャンプ、キーボードやマウスによるゲーム入力には、別途明示的な許可が必要です。
+AI はソースコードを編集したり、Debug ビュー全体にアクセスしたりせずに、公開された情報と許可された操作でゲームを進めます。
 
-ネイティブゲームでは`gui-mcp`、Godot Web ExportやUnity WebGLでは`gua-webmcp`を
-接続経路として利用できます。World Object Treeで目的地、敵、door、checkpointなどを
-把握し、Semantic UI Actionとゲーム入力でメニュー操作やキャラクター操作を行えます。
-公開ポリシーはprivateなobject、内部値、Debug logを隠し、screenshotも既定では拒否します。
-これにより、開発者がゲーム体験の境界を管理したまま、リリース版へAIプレイヤー対応を
-組み込めます。
+ネイティブ版では `gui-mcp`、Godot Web Export や Unity WebGL では `gua-webmcp` を使います。
+AI は World Object Tree で目的地、敵、扉、チェックポイントなどを確認し、UI 操作でメニューを選び、ゲーム入力でキャラクターを動かせます。
+公開ポリシーで非公開のオブジェクトや内部値を隠せます。デバッグログは公開されず、スクリーンショットも既定では取得できません。
 
 ### ブラウザネイティブWebMCP（実験的）
 
-Godot Web ExportとUnity WebGLのページは、実行中の同じSemantic UI Treeを実験的な
-ブラウザ`document.modelContext` APIから公開できます。
-`gua-webmcp`パッケージは、エンジンが
-所有する同一ページ内ブリッジに対して`get_ui_tree`、Semantic action、wait、read-onlyの
-World Object Tree観測ツール、capabilityで制御されたSemantic Game Action / Raw Input、
-任意のscreenshotツールを登録します。world型とselector
-定義は`gua-world-tools`として公開します。`gui-mcp`もWebSocket接続も不要で、WebMCP非対応
-ブラウザでもゲーム本体はそのまま動作します。各タブがゲームとツール登録を所有し、
-独自のブラウザセッションルーターは持ちません。
-成功した呼び出しは、JSON文字列をMCP形式のtext contentで包まず、Guaの構造化結果を
-直接返します。
-ゲーム入力は現在のページが所有し、request-correlatedなhost completionを待ちます。
-timeout、キャンセル、ツール登録解除、engine終了時には全入力を解放します。Raw toolは
-hostが入力pumpとcleanup経路を明示的に初期化するまで公開しません。
-Player/Public Agent向けゲーム入力は別権限として既定拒否です。Debug Inspector用の
-入力経路を有効化してもWebMCPには公開されません。Godotでは`allow_player_agents`引数、
-Unityでは`AllowPlayerAgentSemanticInput` / `AllowPlayerAgentRawInput`を明示指定します。
-組み込み方法は[ブラウザWebMCP編](https://core.gua-project.dev/ja/webmcp/)、詳細なAPIは
-[`gua-webmcp`パッケージリファレンス](packages/webmcp/README.md)を参照してください。
-Godot WebアドオンにはDebug用とRelease用のGDExtensionが個別に含まれます。
-Godot WebのExport presetで`Extension Support`を有効にすると、Godotが
-`web.wasm32.single.debug`または`web.wasm32.single.release`を選択します。
+Godot Web Export と Unity WebGL では、ブラウザーの実験的な API `document.modelContext` を通じて Semantic UI Tree を公開できます。
+各タブがゲームとツールの登録を個別に管理するため、独自のセッションルーター、`gui-mcp`、WebSocket 接続は不要です。
+WebMCP に対応していないブラウザーでもゲーム自体は動作します。
+
+`gua-webmcp` は、同じページ内でエンジンが管理するブリッジに、`get_ui_tree`、UI 操作、待機、World Object Tree の読み取り専用ツールを登録します。
+エンジンが対応する Semantic Game Action と Raw Input のツールや、任意のスクリーンショットツールも登録できます。
+World の共通型とセレクターの定義は `gua-world-tools` で提供しています。
+呼び出しに成功すると、JSON 文字列を MCP のテキストとして包む処理を省き、Gua の構造化された結果を直接返します。
+
+ゲーム入力は現在のページが管理し、各要求に対応するホストの完了通知を待ちます。
+タイムアウト、キャンセル、ツールの登録解除、エンジンの終了時には、すべての入力を解放します。
+ホストが入力処理と解放処理を明示的に初期化するまで、Raw Input のツールは公開されません。
+
+Player／Public Agent のゲーム入力は既定で拒否されます。Debug 用の Inspector で入力を有効にしても、WebMCP には公開されません。
+許可する場合は、Godot では `allow_player_agents` 引数を、Unity では `AllowPlayerAgentSemanticInput` または `AllowPlayerAgentRawInput` を明示的に指定してください。
+
+Godot Web アドオンには Debug 用と Release 用の GDExtension が含まれています。
+エクスポートプリセットで `Extension Support` を有効にすると、Godot が `web.wasm32.single.debug` または `web.wasm32.single.release` を選択します。
+組み込み方法は[ブラウザー WebMCP 編](https://core.gua-project.dev/ja/webmcp/)、API の詳細は [`gua-webmcp` パッケージリファレンス](packages/webmcp/README.md)を参照してください。
 
 ## Godot 4.7対応
 
-推奨Godot統合はGDExtensionを利用するGDScriptアドオンです。標準`Control`を
-自動収集し、GDScriptプロジェクトでも.NET有効Godotプロジェクトでも利用できます。
-別のC#ランタイムサンプルは実験的で、アダプターの全機能は提供しません。
+Godot では、GDExtension を利用する GDScript アドオンを推奨しています。
+標準の `Control` を自動で収集し、GDScript と .NET 対応のどちらのプロジェクトでも利用できます。
+別途用意している C# ランタイムのサンプルは実験的なもので、対応する機能は一部に限られます。
 
-Godot開発では、Semantic UI自動化、外部E2Eテスト、スクリーンショット・Visual
-regressionテスト、CI、Inspectorによる調査、MCPによるAIプレイテストに利用できます。
+UI 操作の自動化、外部からの E2E テスト、画像比較による回帰テスト、CI でのテスト実行に対応しています。
+Inspector での調査や MCP を使った AI プレイテストにも利用できます。
 設定手順は[Godot 4.7 GDScriptアドオン](#godot-47-gdscriptアドオン)を参照してください。
 
 ## Unity 6対応
 
-Unityパッケージはランタイムアダプターを自動起動し、UI Toolkit、uGUI、TextMeshProの
-Controlを手動登録なしで収集します。`Gua.Testing.Unity`を使うと、通常の.NETテストから
-Editor Play Modeまたはビルド済みMono Playerを起動できます。現在の対応範囲は
-Unity 6000.5以降、Windows x64／Linux x64／Intel Mac／Apple Silicon Mac、Monoです。IL2CPP、Unity IMGUI、
-EditorWindowの自動化には未対応です。導入・検証手順は
+Unity パッケージはランタイムアダプターを自動で起動し、UI Toolkit、uGUI、TextMeshPro のコントロールを手動登録なしで収集します。
+`Gua.Testing.Unity` を使うと、通常の .NET テストから Editor Play Mode またはビルド済みの Mono Player を起動できます。
+
+デスクトップでは Unity 6000.5 以降の Mono 環境に対応しています。対象は Windows x64、Linux x64、Intel Mac、Apple Silicon Mac です。
+IL2CPP、Unity IMGUI、EditorWindow の自動化には対応していません。導入と検証の手順は
 [Unity 6 desktop Mono](#unity-6-desktop-mono)を参照してください。
 
 ## ツリー、メニュー、ダイアログ
@@ -146,12 +140,11 @@ EditorWindowの自動化には未対応です。導入・検証手順は
 
 ## GitHub Actions
 
-[`link1345/gua-tester`](https://github.com/link1345/gua-tester)は、Godotと
-Unityの両方に対応する公開CI部品です。Godotでは、Godot本体と配布済みアドオンを
-準備して外部.NETテストを実行します。
+[`gua-project/gua-tester`](https://github.com/gua-project/gua-tester) は Godot と Unity のテストを GitHub Actions で実行するためのツールです。
+次の例では、Godot 本体と公開済みのアドオンを用意し、外部の .NET テストを実行します。
 
 ```yaml
-- uses: link1345/gua-tester/godot@v3.1
+- uses: gua-project/gua-tester/godot@v3.1
   with:
     project-path: game
     test-project: tests/GuaTester.Tests.csproj
@@ -159,14 +152,14 @@ Unityの両方に対応する公開CI部品です。Godotでは、Godot本体と
     godot-status: stable
 ```
 
-Unityでは、指定したdesktop Mono Playerをビルドし、対象runnerへ渡して
-`Gua.Testing.Unity`のNUnitテストを実行します。
+Unity では、指定したデスクトップ版 Mono Player をビルドして対応するランナーに渡し、
+`Gua.Testing.Unity` を使った NUnit テストを実行します。
 
 ```yaml
 jobs:
   unity:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: link1345/gua-tester/.github/workflows/unity.yml@v3.1
+    uses: gua-project/gua-tester/.github/workflows/unity.yml@v3.1
     with:
       project-path: game
       scene-path: Assets/Scenes/Title.unity
@@ -182,33 +175,39 @@ jobs:
       UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
 ```
 
-`gua-tag`で選ぶUPM packageと`Gua.Testing.Unity`のNuGetバージョンは揃えてください。
-fork PRにはUnity credentialsが渡らないため、未信頼forkではUnity jobをskipします。
-reusable workflowはPlayer起動前にWindows test runnerの画面解像度を1920x1080へ固定します。
-Gua v1.0.4以降には、Linux／macOS platformで必要なcross-platform UPM native assetが含まれます。
+`gua-tag` で選ぶ UPM パッケージと `Gua.Testing.Unity` の NuGet パッケージのバージョンをそろえてください。
+フォークからのプルリクエストには Unity の認証情報が渡らないため、信頼できないフォークでは Unity ジョブをスキップしてください。
+再利用可能なワークフローは、Player の起動前に Windows テストランナーの画面解像度を 1920×1080 に固定します。
+Gua v1.0.4 以降の UPM パッケージには、Linux と macOS に必要なネイティブライブラリが含まれています。
 
 ## NuGetパッケージ
 
 - **Gua.Core:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Core)](https://www.nuget.org/packages/Gua.Core) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Core)<br>
-  .NETからGuaのC ABIランタイムを利用するためのP/Invokeバインディングです。
-  Windows x64、Linux x64、Intel Mac、Apple Silicon Mac用ネイティブランタイムも含まれます。
+  .NET から Gua の C ABI ランタイムを利用するための P/Invoke バインディングです。
+  Windows x64、Linux x64、Intel Mac、Apple Silicon Mac 用ネイティブランタイムも含まれます。
 - **Gua.Testing:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing)](https://www.nuget.org/packages/Gua.Testing) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing)<br>
-  通常の.NETテストに、Gua用のロケーター、待機、アサーション、アダプターの
+  通常の .NET テストに、Gua 用のロケーター、待機、アサーション、アダプターの
   テストループを追加します。
 - **Gua.Testing.Godot:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Godot)](https://www.nuget.org/packages/Gua.Testing.Godot) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Godot)<br>
-  Godotプロセスを起動し、Guaブリッジ経由で実行中のシーンを操作・検証する
+  Godot プロセスを起動し、Gua ブリッジ経由で実行中のシーンを操作・検証する
   テストヘルパーです。
 - **Gua.Testing.Unity:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Unity)](https://www.nuget.org/packages/Gua.Testing.Unity) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Unity)<br>
-  Unityプロセスを起動し、Guaブリッジ経由で実行中のシーンを操作・検証する
+  Unity プロセスを起動し、Gua ブリッジ経由で実行中のシーンを操作・検証する
   テストヘルパーです。
+- **[Gua.Testing.Stride](bindings/dotnet/src/Gua.Testing.Stride/README.md)**<br>
+  Windows x64 の Stride ゲームを外部の .NET 10 テストから起動・操作します。テスト側に Stride の参照は不要です。
 - **Gua.Runtime:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Runtime)](https://www.nuget.org/packages/Gua.Runtime) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Runtime)<br>
-  エンジンアダプター開発者向けの共有マネージドラッパーと、同じ4つのdesktop RID用ネイティブランタイムです。P/Invokeを重複実装せず、Semantic frameの公開、actionの処理、スクリーンショット要求の完了、Inspectorブリッジのホストに利用できます。通常のゲームテストでは各エンジン向けパッケージを使用します。
+  エンジンアダプターの開発者向けに、共通のマネージドラッパーと 4 環境向けのネイティブランタイムを提供します。
+  P/Invoke を再実装せずに、フレームの公開、操作の処理、スクリーンショット要求への応答、Inspector ブリッジの起動ができます。通常のゲームテストでは各エンジン向けのパッケージを使用します。
 - **Gua.Testing.Visual:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Visual)](https://www.nuget.org/packages/Gua.Testing.Visual) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Visual)<br>
-  Semantic assertionでは検出できないclipping、Controlの位置ずれ、asset間違い、予期しないoverlayなどの描画regressionをPNG baseline比較で検出します。失敗時はexpected、actual、diff、機械可読な比較結果を保存します。
+  スクリーンショットを PNG の基準画像と比較して、UI の状態だけでは検出できない表示の欠け、位置ずれ、素材の取り違え、意図しない重なりを検出します。
+  失敗時には基準画像、実際の画像、差分画像、機械可読な比較結果を保存します。
 - **Gua.Testing.Snapshots:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Snapshots)](https://www.nuget.org/packages/Gua.Testing.Snapshots) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Snapshots)<br>
-  UIと任意のWorldのdeterministic JSON baselineを比較。意味構造の差分、明示更新、呼び出し側が設定するmask/ignoreに対応します。 [パッケージリファレンス](bindings/dotnet/src/Gua.Testing.Snapshots/README.md)を参照してください。
+  UI と、必要に応じて World の状態を再現性のある JSON 形式で保存し、基準データと比較します。
+  構造の差分確認、基準データの明示的な更新、マスクや除外条件の指定に対応しています。[パッケージリファレンス](bindings/dotnet/src/Gua.Testing.Snapshots/README.md)を参照してください。
 - **Gua.Testing.Recording:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Recording)](https://www.nuget.org/packages/Gua.Testing.Recording) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Recording)<br>
-  再現可能なユーザーフローをSemantic操作として記録し、各stepをホスト側の完了と相関確認しながら再生します。壊れやすい座標や秘密値の平文を保存せず、regression flow、bug再現、scenario共有に利用できます。
+  操作対象を ID などで記録し、再生時には各操作に対応するホストの完了通知を確認します。
+  画面座標や平文の秘密情報を保存せずに、回帰テスト、不具合の再現、シナリオの共有ができます。
 
 パッケージの選び方は[.NETパッケージガイド](https://core.gua-project.dev/docs/dotnet-packages/)、
 具体的な実装・運用は[Gua.Runtime実装ガイド](https://core.gua-project.dev/docs/gua-runtime/)、
@@ -219,27 +218,43 @@ Gua v1.0.4以降には、Linux／macOS platformで必要なcross-platform UPM na
 
 ### World Object Tree
 
-Guaは、明示的にopt-inしたゲーム世界のobjectをSemantic UI Treeとは別に公開できる。各objectはstable ID、意味的なkind、2Dまたは3D座標、hostが決めるplayer可視性、tag、flatなprimitive stateを持つ。Godotでは`gua_world_object` groupと`gua_world_*` metadata、Unityでは`GuaWorldObject` componentを使う。全scene nodeやGameObjectを自動公開することはない。
+Gua は、ゲーム側で明示的に登録したオブジェクトだけを、Semantic UI Tree とは別の World Object Tree で公開します。
+各オブジェクトには、固定 ID、種類、2D または 3D の位置、ホストが決めるプレイヤーへの可視性、タグ、入れ子のない状態データがあります。
+Godot では `gua_world_object` グループと `gua_world_*` メタデータを、Unity では `GuaWorldObject` コンポーネントを使って登録します。
 
-native bridgeの既定はdebug viewである。host processに`GUA_OBSERVATION_PROFILE=player`を設定すると、UIとWorldの双方へancestor visibility、`private`除外、field ruleを適用してから公開する。client入力からdebugへ昇格することはできない。World v1は観測専用であり、MCPは`get_world_object_tree`、`find_world_objects`、`wait_for_world_object`を提供し、Inspectorは独立したWorld Object Tree panelへ表示する。
+World v1 は読み取り専用です。Inspector では専用パネルでツリーを確認できます。
+MCP では `get_world_object_tree`、`find_world_objects`、`wait_for_world_object` を使えます。
 
-World selectorへ`relativeToObjectId`と`maxDistance`、任意の正の`limit`を渡すと半径検索できる。runtimeは同じ投影済みsnapshot上で`world2d`をXY、`world3d`をXYZとして距離を評価し、snapshot metadataとmatchに対応するdistanceを返す。waitは新しいsnapshotごとに再評価する。距離の単位はhost側のworld unitであり、privateな基準IDと未知IDはいずれも空結果になる。
+**範囲検索**では、セレクターに基準点の `relativeToObjectId` と半径の `maxDistance` を指定します。
+必要に応じて正の `limit` で件数を制限できます。距離は公開範囲を適用した同一スナップショット上で、
+`world2d` では XY、`world3d` では XYZ を使い、ホストのワールド単位で計算します。
+検索結果にはスナップショットのメタデータと各対象までの距離が含まれます。待機中は新しいスナップショットごとに再評価します。
+基準 ID が非公開の場合も、存在しない場合も、結果は空になります。
 
-`GuaAgentPolicy`は公開fieldのomit、redact、同型replace、数値quantizeとUI action allowlistを定義する。Debug snapshotは完全なtreeを維持し、Playerではsnapshot、query、wait、diagnostics、action認可に同じ投影を使う。debug logは公開せず、screenshotも既定で拒否する。hostが必要性を判断した場合に限り、bridge開始前に明示的に許可できる。
+**公開範囲**はホスト側で設定します。ネイティブブリッジの既定は Debug ビューです。
+ホストプロセスで `GUA_OBSERVATION_PROFILE=player` を設定すると、通信前に UI と World の両方に公開条件が適用されます。
+UI では祖先を含めて表示されていること、World ではホストがプレイヤーに見えると判定し、祖先が有効であることが必要です。
+`private` の対象は子孫も含めて除外されます。クライアントから Debug に権限を引き上げることはできません。
 
-engine設定、selector、Player向け公開方法は
+`GuaAgentPolicy` では、フィールドの省略、マスク、同じ型の値への置換、数値の量子化を指定し、許可する UI 操作を限定できます。
+Debug ではツリー全体を保持します。Player ではスナップショット、検索、待機、診断、操作の認可に同じ公開条件を適用します。
+デバッグログは公開されません。画面に描画された情報はフィールドのマスクでは隠せないため、スクリーンショットは既定で拒否されます。
+必要な場合に限り、ホストがブリッジの起動前に明示的に許可できます。
+
+**Godot のメタデータ**では `gua_world_id` が必須です。ほかに `gua_world_kind`、`gua_world_label`、
+`gua_world_visible_to_player`、`gua_world_active`、`gua_world_agent_exposure`、`gua_world_tags`、`gua_world_state` を使えます。
+状態の値には文字列、有限の数値、真偽値、`null` だけを使い、秘密情報は含めないでください。
+整数は v1 C ABI の `double` に変換しても元の値に正確に戻せる必要があります。JavaScript のセレクタークライアントは安全な整数の範囲外の値を拒否します。
+
+エンジンの設定、セレクターの使い方、Player 向けの公開方法は
 [World Object Tree](https://core.gua-project.dev/ja/world-object-tree/)と
 [エージェント公開ポリシー](https://core.gua-project.dev/ja/agent-policy/)を参照してください。
 
-Godot metadataは`gua_world_id`（必須）、`gua_world_kind`、`gua_world_label`、`gua_world_visible_to_player`、`gua_world_active`、`gua_world_agent_exposure`、`gua_world_tags`、`gua_world_state`を使う。state値は文字列、有限数値、真偽値、nullだけを許可し、秘密情報を含めてはならない。整数値はv1 C ABIの`double`表現を正確に往復できる必要があり、JavaScript selector clientはsafe integer範囲外の整数を拒否する。
-
 ### 決定論的な仮想時間
 
-GuaClockを時刻源にしたゲームロジックは、停止したり、実時間を待たずに
-進めたりできます。既存のengine timerを自動的に置き換える機能ではありません。
-まずゲーム本体の対象ロジックを、Godotの`Timer`、Unityの`Time.deltaTime`や
-Coroutineなどではなく、GuaClockのScheduleまたはTickを使う実装へ変更します。
-その後、テストから共有ClockをInstallして操作します。
+`GuaClock` を使うと、ゲームロジックを一時停止したり、実時間を待たずに先へ進めたりできます。
+まず、対象のロジックで Godot の `Timer` や Unity の `Time.deltaTime`、コルーチンなどを使っている箇所を、
+`GuaClock` の `Schedule` または `Tick` に切り替えます。次の例では、ゲーム側で共有時計を有効にし、テスト側で 2 秒進めます。
 
 ```csharp
 // ゲーム側の組み込み。production codeで一度行う。
@@ -252,67 +267,66 @@ clock.Pause();
 clock.RunFor(TimeSpan.FromSeconds(2));
 ```
 
-ここで`Install`が行うのは共有仮想Clockの有効化であり、任意のgame objectへ
-Clockを自動注入することではありません。`Pause`の対象は、あらかじめGuaClockの
-SchedulerまたはTickへ接続したゲームロジックだけです。engine標準のTimer、
-物理、Animation、Audio、OS時刻、ネットワークは停止しません。
-bridge、MCP、Inspectorでも`get_clock`、`clock_install`、`clock_pause`、
-`clock_run_for`、`clock_resume`を利用できます。
+`Install` は共有の仮想時計を有効にします。個々のゲームオブジェクトには自動で組み込まれません。
+`Pause` で停止するのは、`GuaClock` のスケジューラーや `Tick` に接続した処理だけです。
+エンジン標準のタイマー、物理演算、アニメーション、音声、OS の時刻、ネットワークは停止しません。
+ブリッジ、MCP、Inspector でも `get_clock`、`clock_install`、`clock_pause`、
+`clock_run_for`、`clock_resume` を利用できます。
 
 ### Semantic Game ActionとRaw Input
 
-大規模なAction Mapではdescriptorに`category`、`tags`、人向けの`aliases`を追加し、
-固定API `find_game_input_actions`で現在のMapを検索できます。条件はAND、複数tagは
-全件一致、結果はAction IDのordinal昇順です。paginationはなく既定20件、最大100件で、
-`truncated`が真なら条件を絞ります。Player投影では`agentExposure: "private"`を件数・
-打ち切り判定より前に除外し、公開Action・公開metadata・contextが変わったときだけ
-Player revisionを進めます。検索結果は実行権限ではなく、enqueue時とhost consume直前に
-最新descriptorを再認可します。ID、description、category、tags、aliasesには、Debug toolや
-recordingに残って困る秘密情報を入れないでください。
+ホストは UI ツリーとは別に Game Action Map を明示的に登録します。
+ボタン、軸、ベクトル、テキストの入力には `press_game_input_action`、`set_game_input_action`、`release_game_input_action` を使います。
+Raw Input を明示的に有効にすると、コマンドスキーマに列挙されたエンジン共通の W3C 物理キーコード、
+ポインターの移動・ボタン・ホイール、Standard Gamepad、テキスト入力も扱えます。
 
-ホストはUI Treeと独立したGame Action Mapを明示登録し、button、axis、vector、
-textを`press_game_input_action`、`set_game_input_action`、
-`release_game_input_action`で操作できます。明示opt-inのRaw toolはcommand schemaに
-列挙されたengine共通のW3C physical key code、pointer移動/button/wheel、
-Standard Gamepad、text inputを扱います。
-保持入力は接続ごとに分離され、leaseは既定5秒・最大60秒です。満了、切断、
-reset、replay失敗、session disposeではneutral状態へ戻します。Inspectorの直接操作
-panelが提供するのは、Semantic Game Action、単発のphysical key入力、保持状態の確認、
-緊急`Release all`です。pointer、gamepad、text inputはInspectorから直接操作できません。
-`gui-mcp`は固定のinput tool群を公開して未対応操作を呼び出し時に拒否し、WebMCPは
-page tool登録時に読み取ったcapabilityで有効なtoolだけを登録します。
-ローカルC++/.NET sessionは返されたrequest IDをpollしてhost完了を確認します。
-enqueue受付だけではadapterが入力を注入したことを意味しません。
+**入力の保持**は接続ごとに管理します。保持期間は既定で 5 秒、最長で 60 秒です。
+期限切れ、切断、リセット、再生の失敗、セッションの破棄時には入力を中立状態に戻します。
 
-Unity 6000.5では`com.unity.inputsystem@1.20.0`のvirtual deviceへ注入し、
-Godotではmain threadから`Input.parse_input_event`へ`InputEvent`を渡します。
-adapterはinput pumpとcleanup経路が初期化済みのcapabilityだけを公開します。
-既存のSemantic UI用`press_key`は変更せず、Raw Keyboard gestureには
-`press_physical_key`を使います。
+- Inspector では、ゲームアクションの実行、物理キーの単発入力、保持状態の確認、緊急時の一括解放（`Release all`）ができます。ポインター、ゲームパッド、テキスト入力は直接操作できません。
+- `gui-mcp` は固定のツール一覧を公開し、未対応の操作は呼び出し時に拒否します。WebMCP は登録時にページから取得した対応機能に基づき、利用できるツールだけを登録します。
+- ローカルの C++ や .NET セッションでは、返された要求 ID を使ってホストの処理が完了するまで問い合わせます。キューへの追加だけでは、アダプターが入力を適用したかどうかは分かりません。
 
-capability、owner、lease、confirmation、engine設定の詳細は
+**アクションの検索**には `find_game_input_actions` を使います。各アクションの定義に `category`、`tags`、人が読みやすい別名（`aliases`）を追加できます。
+すべての条件と指定したすべてのタグに一致する結果を、アクション ID の昇順（序数比較）で返します。
+ページ分割はなく、既定で 20 件、最大で 100 件です。`truncated` が真の場合は条件を絞ってください。
+
+Player では、件数の集計や打ち切りの判定前に `agentExposure: "private"` のアクションを除外します。
+公開アクション、公開メタデータ、コンテキストのいずれかが変わったときだけ Player のリビジョンを更新します。
+検索結果に含まれていても、実行できるとは限りません。キューへの追加時とホストが処理する直前に、最新の定義で権限を再確認します。
+ID、説明、カテゴリー、タグ、別名はデバッグツールや記録に残る場合があるため、秘密情報を含めないでください。
+
+Unity 6000.5 では `com.unity.inputsystem@1.20.0` の仮想デバイスに入力を送り、Godot ではメインスレッドから `Input.parse_input_event` に `InputEvent` を渡します。
+アダプターは、入力処理と解放処理を初期化した機能だけを公開します。
+UI へのキー入力には従来どおり `press_key` を、物理キーの入力には `press_physical_key` を使います。
+
+対応機能、入力の所有者、保持期間、完了確認、エンジンの設定については
 [ゲーム入力編](https://core.gua-project.dev/ja/game-input/)を参照してください。
 
-- **gua-value-tools:** [![NPM Version](https://img.shields.io/npm/v/gua-value-tools)](https://www.npmjs.com/package/gua-value-tools) ![NPM Downloads](https://img.shields.io/npm/dw/gua-value-tools)<br>
-  共通Value v1の型、検証、JSON入出力、enum catalog、等価比較を提供します。[パッケージリファレンス](packages/value/README.md)を参照してください。
-- **gua-webmcp:** [![NPM Version](https://img.shields.io/npm/v/gua-webmcp)](https://www.npmjs.com/package/gua-webmcp) ![NPM Downloads](https://img.shields.io/npm/dw/gua-webmcp)<br>
-  ページのWebMCP APIを通じて、GuaのSemantic UI、World Object Tree、
-  ゲーム入力ツールを登録するブラウザネイティブadapterです。
-- **gui-mcp:** [![NPM Version](https://img.shields.io/npm/v/gui-mcp)](https://www.npmjs.com/package/gui-mcp) ![NPM Downloads](https://img.shields.io/npm/dw/gui-mcp)<br>
-  Inspectorと同じWebSocketブリッジを通じて、Guaのランタイム操作を
-  AIエージェントへ公開する薄いMCPサーバーです。
-- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/link1345/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/link1345/gua/actions/workflows/nuget-publish.yml)<br>
-  Semantic UI Tree、ノード状態、スクリーンショット、ログを確認し、ランタイムへ
-  コマンドを送信できるブラウザー・WindowsデスクトップUIです。
+### npm パッケージと Inspector
 
-概念上は、Web UIをテストするようにゲームUIを操作できます。
+- **gua-value-tools:** [![NPM Version](https://img.shields.io/npm/v/gua-value-tools)](https://www.npmjs.com/package/gua-value-tools) ![NPM Downloads](https://img.shields.io/npm/dw/gua-value-tools)<br>
+  Value v1 の共通の型、検証、JSON 入出力、列挙値の一覧、等価比較を提供します。[パッケージリファレンス](packages/value/README.md)を参照してください。
+- **gua-webmcp:** [![NPM Version](https://img.shields.io/npm/v/gua-webmcp)](https://www.npmjs.com/package/gua-webmcp) ![NPM Downloads](https://img.shields.io/npm/dw/gua-webmcp)<br>
+  ページの WebMCP API を通じて、Gua の Semantic UI、World Object Tree、
+  ゲーム入力ツールを登録するブラウザー向けのアダプターです。
+- **gui-mcp:** [![NPM Version](https://img.shields.io/npm/v/gui-mcp)](https://www.npmjs.com/package/gui-mcp) ![NPM Downloads](https://img.shields.io/npm/dw/gui-mcp)<br>
+  Inspector と同じ WebSocket ブリッジを通じて、Gua のランタイム操作を
+  AI エージェントへ公開する薄い MCP サーバーです。
+- **Gua Inspector:** [![Gua Release](https://img.shields.io/github/actions/workflow/status/gua-project/gua/nuget-publish.yml?label=Gua%20Release)](https://github.com/gua-project/gua/actions/workflows/nuget-publish.yml)<br>
+  Semantic UI Tree、ノード状態、スクリーンショット、ログを確認し、ランタイムへ
+  コマンドを送信できるブラウザー・Windows デスクトップ UI です。
+
+## UI テストの書き方
+
+「Start Game」ボタンを押し、ロード画面が表示されるまで待つテストを、まず Playwright 風の疑似コードで示します。
 
 ```ts
 await game.getByRole("button", { name: "Start Game" }).click()
 await expect(game.getById("loading")).toBeVisible()
 ```
 
-現在の実装では、安定境界となるC ABIの上にC++、C#、RustのAPIを提供し、InspectorとMCPをプロトコルの利用者として接続しています。Godot 4.7とUnity 6向けのアダプターとサンプルも含まれます。
+Gua は共通の C ABI を通じて C++、C#、Rust 向けの API を提供しています。次の C++ と C# の例では、表示されたテキストでロード画面を確認します。
 
 ```cpp
 gua::testing::get_by_role(ctx, "button", "Start Game").click();
@@ -324,50 +338,51 @@ GuaAssertions.GetByRole(ui, "button", "Start Game").Click();
 GuaAssertions.WaitForText(ui, "Loading...").ToBeVisible();
 ```
 
-`Click()`はゲームの状態を直接変更せず、クリック要求をキューへ追加します。
-ImGuiやGodotなどのゲーム側アダプターが後続フレームで要求を消費し、通常のUI入力として処理した結果をイベントとして返します。
+`Click()` はゲームの状態を直接変更せず、クリック要求をキューへ追加します。
+ImGui や Godot などのゲーム側アダプターが後続フレームで要求を消費し、通常の UI 入力として処理した結果をイベントとして返します。
 
-Guaは、ゲームランタイムと自動化ツールをつなぐUIレイヤーです。ゲームエンジン、
-エディターツール、テストランナー、AIコーディングエージェントと役割分担して動作します。
+Gua は、ゲームランタイムと自動化ツールをつなぐ UI レイヤーです。ゲームエンジン、
+エディターツール、テストランナー、AI コーディングエージェントと役割分担して動作します。
 
 ## 対象範囲
 
-初期実装は、小さく安定した中核に集中しています。
+このリポジトリには、次の仕様、実装、サンプルが含まれています。
 
-- プロトコル仕様とJSON Schema
-- C ABIランタイムコア
-- 薄いC++ラッパー
-- ImGuiアダプター
-- C++・C#テストヘルパー
-- C ABIに対する.NET P/Invokeバインディング
-- UI Tree、ノード詳細、スクリーンショット、ログ、操作用Inspector
-- ランタイムブリッジをAIエージェントへ公開するMCPサーバー
-- 共有ネイティブランタイム上で基本的なUI Tree収集とボタンクリックを示す、実験的なGodot 4.7 C#サンプル
-- GDExtension経由で標準Control向けの全機能を提供する、推奨Godot 4.7 GDScriptアドオン
-- UI Toolkit、uGUI、TextMeshPro向けUnity 6ランタイムパッケージと、Editor Play Mode・desktop Mono Player用の外部テストホスト
+- プロトコル仕様と JSON Schema
+- C ABI ランタイムコア
+- 薄い C++ ラッパー
+- ImGui アダプター
+- C++・C# テストヘルパー
+- C ABI に対する .NET P/Invoke バインディング
+- UI Tree、ノード詳細、スクリーンショット、ログ、操作用 Inspector
+- ランタイムブリッジを AI エージェントへ公開する MCP サーバー
+- 共有ネイティブランタイム上で基本的な UI Tree 収集とボタンクリックを示す、実験的な Godot 4.7 C# サンプル
+- GDExtension 経由で標準 Control 向けの全機能を提供する、推奨 Godot 4.7 GDScript アドオン
+- UI Toolkit、uGUI、TextMeshPro 向け Unity 6 ランタイムパッケージと、Editor Play Mode・デスクトップ版 Mono Player 用の外部テストホスト
+- Stride の標準 UI 向けソースアダプターと、Windows x64 向けビルド済みゲーム用の外部テストホスト
 
-エンジン固有機能はGuaの中心ではなく、プロトコル上に構築するアダプターとして扱います。現在はGodotとUnityに対応しており、追加エンジンも同じ境界上へ実装できます。
+エンジン固有の処理はプロトコル上のアダプターに実装します。対応する UI や実行環境はエンジンごとに異なります。
 
 ## ネイティブツールチェーン
 
-Windowsのネイティブ開発ではMSVCを主要ツールチェーンとして使用します。
+Windows のネイティブ開発では MSVC を主要ツールチェーンとして使用します。
 
 ```powershell
 cmake --preset windows-msvc-debug
 cmake --build --preset windows-msvc-debug
 ```
 
-ネイティブコア、WebSocketブリッジ、ランタイム共有ライブラリ、native bridge
-サンプルは、LinuxではGCCまたはClang、Intel・Apple Silicon macOSではApple
-Clangでもビルドできます。Godot・Unityのネイティブアダプター対応範囲は各統合
-セクションの記載どおりで、iOS・Androidは現在の対応対象外です。
+ネイティブコア、WebSocket ブリッジ、ランタイム共有ライブラリ、ネイティブブリッジの
+サンプルは、Linux では GCC または Clang、Intel・Apple Silicon macOS では Apple
+Clang でもビルドできます。Godot・Unity のネイティブアダプター対応範囲は各統合
+セクションの記載どおりで、iOS・Android は現在の対応対象外です。
 
 ## デスクトップの共通 Testing SDK
 
 開発用ビルドでテストプロセス向けの共有ライブラリ `gua_testing` を作ります。
 C++20 では対象の `gua-testing-<rid>-v<version>.zip` を展開し、
 `find_package(GuaTesting CONFIG REQUIRED)` で `gua::testing` をリンクします。
-操作後は host completion と実際の状態をそれぞれ確認します。ゲーム側での要求処理も必要です。
+操作後は ホストからの完了通知 と実際の状態をそれぞれ確認します。ゲーム側での要求処理も必要です。
 [導入と互換性](docs/testing-abi.ja.md)、[C ABI の契約](protocol/specs/testing-abi-v1.md)、
 [独立した C++ サンプル](tests/testing-consumer/consumer.cpp)を参照してください。
 
@@ -381,35 +396,37 @@ C++20 では対象の `gua-testing-<rid>-v<version>.zip` を展開し、
 
 ## .NETテスト
 
-通常は公開済みの`Gua.Testing`パッケージを参照します。このパッケージは対応するバージョンの`Gua.Core`へ依存しています。
+通常は公開済みの `Gua.Testing` パッケージを参照します。このパッケージは対応するバージョンの `Gua.Core` に依存しています。
 
 ```xml
 <PackageReference Include="Gua.Testing" Version="0.5.0-preview.3" />
 ```
 
-`Gua.Core`には`win-x64`、`linux-x64`、`osx-x64`、`osx-arm64`用のネイティブランタイムが含まれます。`Gua.Runtime`にも同じ4 RID用のInspectorブリッジランタイムが含まれ、通常の復元・ビルドによって現在の環境に合うライブラリが出力先へコピーされます。ローカルビルドを使う場合は`GUA_NATIVE_DIR`と`GUA_RUNTIME_NATIVE_DIR`で上書きできます。
+`Gua.Core` には `win-x64`、`linux-x64`、`osx-x64`、`osx-arm64` 用のネイティブランタイムが含まれます。`Gua.Runtime` にも同じ 4 RID 用の Inspector ブリッジランタイムが含まれ、通常の復元・ビルドによって現在の環境に合うライブラリが出力先へコピーされます。ローカルビルドを使う場合は `GUA_NATIVE_DIR` と `GUA_RUNTIME_NATIVE_DIR` で上書きできます。
 
-ローカルで`Gua.Core`または`Gua.Runtime`をpackする場合は、各package READMEに
-記載した4 RIDのディレクトリを先に揃え、その絶対パスを
-`GuaNativeAssetsRoot`として渡します。`Gua.Testing`は同じビルドのSDKを
+ローカルで `Gua.Core` または `Gua.Runtime` をパッケージ化する場合は、各パッケージの README に
+記載した 4 RID のディレクトリを先にそろえ、その絶対パスを
+`GuaNativeAssetsRoot` として渡します。`Gua.Testing` は同じビルドの SDK を
 [配布手順](docs/distribution-contract.md#shared-testing-sdk)に従ってRIDごとに展開し、
-`GuaTestingSdkRoot`にもその親ディレクトリの絶対パスを渡します。
+`GuaTestingSdkRoot` にもその親ディレクトリの絶対パスを渡します。
+次の例は、外部テスト用に遠隔操作を有効にした Development ビルドを使います。
 
 ```powershell
 $nativeAssets = "C:\absolute\path\to\native-assets"
 $testingSdk = "C:\absolute\path\to\testing-sdk"
 bun run --filter @gua/inspector build:trace
-dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
+dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
 dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaTestingSdkRoot=$testingSdk
-dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets
+dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
 dotnet pack bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release
+dotnet pack bindings/dotnet/src/Gua.Testing.Stride/Gua.Testing.Stride.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Visual/Gua.Testing.Visual.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Snapshots/Gua.Testing.Snapshots.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Recording/Gua.Testing.Recording.csproj --configuration Release
 ```
 
-NUnitサンプルは次のコマンドで実行できます。
+NUnit サンプルは次のコマンドで実行できます。
 
 ```powershell
 dotnet test examples/dotnet-nunit/GuaDotNetNUnitSample.csproj
@@ -417,53 +434,52 @@ dotnet test examples/dotnet-nunit/GuaDotNetNUnitSample.csproj
 
 ### ネットワークモックとテスト開始状態の準備
 
-Guaは独自のネットワークモックエンジンを提供せず、任意のゲーム通信を自動的に
+Gua は独自のネットワークモックエンジンを提供せず、任意のゲーム通信を自動的に
 捕捉・差し替えません。既存のモックライブラリ、モックサーバー、ゲーム側の
-テスト実装はGuaと併用できます。ゲームの言語、実行環境、差し替え可能な依存の
+テスト実装は Gua と併用できます。ゲームの言語、実行環境、差し替え可能な依存の
 境界に適した手段を選んでください。
 
-C#/.NETでは、インターフェースやオーバーライド可能なメンバーを通じて依存
+C#/.NET では、インターフェースやオーバーライド可能なメンバーを通じて依存
 オブジェクトを差し替える[Moq](https://github.com/devlooped/moq/wiki/Quickstart)が
 選択肢の一つです。ゲーム自身が差し替えたオブジェクトを使う必要があり、テスト
 ランナー内のモックだけでは別プロセスのゲームの依存は置き換わりません。
-Moqはネイティブ通信や任意の外部プロセスを自動捕捉するツールではありません。
+Moq はネイティブ通信や任意の外部プロセスを自動捕捉するツールではありません。
 全エンジン・全ビルドで使えると想定せず、対象実行環境への対応を確認してください。
 
 開始状態を準備するだけなら、必ずしも通信モックは必要ありません。テスト用
-セーブ、ゲームの初期化処理、テストサーバーの準備APIなどで、必要な所持品、
+セーブ、ゲームの初期化処理、テストサーバーの準備 API などで、必要な所持品、
 進行状況、テストアカウントを用意できます。これらはゲーム側で選ぶ方法であり、
-Guaに組み込まれた準備APIではありません。テストfixtureで状態を準備し、操作前に
-観測可能なゲーム状態から前提条件の成立を確認し、終了後にfixtureが管理する状態と
+Gua に組み込まれた準備 API ではありません。テストフィクスチャで状態を準備し、操作前に
+観測可能なゲーム状態から前提条件の成立を確認し、終了後にフィクスチャが管理する状態と
 リソースを片付けてください。[NUnitサンプル](examples/dotnet-nunit/README.md)は
-setup／teardownとGuaコンテキストの分離を示しています。Guaコンテキストのresetは、
+セットアップと後処理と Gua コンテキストの分離を示しています。Gua コンテキストのリセットは、
 セーブ、アカウント、バックエンドのデータを復元するものではありません。
 
 モックした境界と、本物のサービスを使って試験した範囲を記録してください。
-モック応答に対するクライアントUIの確認は、そのクライアントの振る舞いの検証であり、
+モック応答に対するクライアント UI の確認は、そのクライアントの振る舞いの検証であり、
 実バックエンドや実認証の検証にはなりません。それらを試験対象にする場合は、
 本物のサービスを使う統合テストを別途行ってください。
 
 ### Unity 6 desktop Mono
 
-`Gua.Core`、`Gua.Testing`、`Gua.Testing.Visual`、`Gua.Testing.Recording`は
-`net10.0`と`netstandard2.1`の両方を対象にします。
-既定の**.NET Standard 2.1** API Compatibility Levelを使うUnity 6では、
-native C ABIを変えずにmanaged assemblyを読み込めます。対応対象は
-Windows x64、Linux x64、Intel／Apple Silicon macOSのEditorとStandalone Mono Playerです。managed assemblyとNuGet依存assemblyを
-`Assets/Plugins/Gua/Managed`へ、`gua.dll`を`Assets/Plugins/x86_64`へ配置し、
-UnityのPlugin Import SettingsでWindows EditorとWindows Standalone x86_64を
-有効にします。
+`Gua.Core`、`Gua.Testing`、`Gua.Testing.Visual`、`Gua.Testing.Recording` は、`net10.0` と `netstandard2.1` の両方に対応しています。
+Unity 6 の API Compatibility Level が既定の **.NET Standard 2.1** であれば、ネイティブの C ABI を変更せずにマネージドアセンブリを読み込めます。
+対応環境は Windows x64、Linux x64、Intel Mac、Apple Silicon Mac の Editor とスタンドアロンの Mono Player です。
 
-Unity Package Manager向けのビルド済み`.tgz`は各GitHub Releaseへ添付されます。
+Windows で手動インストールする場合は、マネージドアセンブリと NuGet の依存アセンブリを
+`Assets/Plugins/Gua/Managed` に、`gua.dll` を `Assets/Plugins/x86_64` に配置してください。
+Unity の Plugin Import Settings で Windows Editor と Windows Standalone x86_64 を有効にします。
+
+Unity Package Manager 向けのビルド済み `.tgz` は各 GitHub Release へ添付されます。
 Unity Package Managerの**Add package from tarball**から導入できます。パッケージは
-自動起動し、UI Toolkit、uGUI、TextMeshProのランタイムUIを収集します。
-`Gua.Testing.Unity`はEditor Play Modeとdesktop Mono Playerの外部テストホストを
-提供します。検証済みfixtureは[`examples/unity-smoke`](examples/unity-smoke/README.md)を
-参照してください。IL2CPP、IMGUI、EditorWindow UIには未対応です。
+自動起動し、UI Toolkit、uGUI、TextMeshPro のランタイム UI を収集します。
+`Gua.Testing.Unity` は Editor Play Mode とデスクトップ版 Mono Player の外部テストホストを
+提供します。検証済みフィクスチャは[`examples/unity-smoke`](examples/unity-smoke/README.md)を
+参照してください。IL2CPP、IMGUI、EditorWindow UI には未対応です。
 
 ## Inspector
 
-InspectorはGuaプロトコルのスナップショットを表示するReactアプリケーションです。MCPには依存せず、`GuaInspectorClient`抽象化を通じてWebSocketブリッジやネイティブランタイムへ接続します。
+Inspector は Gua プロトコルのスナップショットを表示する React アプリケーションです。MCP には依存せず、`GuaInspectorClient` 抽象化を通じて WebSocket ブリッジやネイティブランタイムへ接続します。
 
 ブラウザー版を起動します。
 
@@ -471,28 +487,28 @@ InspectorはGuaプロトコルのスナップショットを表示するReactア
 bun run --filter @gua/inspector dev
 ```
 
-別のターミナルでサンプルWebSocketブリッジを起動します。
+別のターミナルでサンプル WebSocket ブリッジを起動します。
 
 ```powershell
 bun run bridge:ws
 ```
 
-Inspectorの接続先は次のとおりです。
+Inspector の接続先は次のとおりです。
 
 ```text
 ws://127.0.0.1:8765
 ```
 
-InspectorのAutomationパネルでは、画面から実行したSemantic操作の記録、
-`recording.schema.json`の読み込み・ダウンロード、全Semantic操作のReplayを
-行えます。秘密値はメモリ上のJSON mapからだけ解決します。Visual comparisonでは、
-現在のスクリーンショットまたは選択した画像をbaselineにしてブラウザー内で比較し、
-Actual・Expected・Diff画像とmanifestをダウンロードできます。ブラウザー版Inspectorが
-任意のローカルパスへ暗黙に書き込むことはありません。
-座標fallbackを含むRecordingもschema v1として読み込めますが、Inspectorは実行せず、
-Replayは既定でSemantic targetだけを使用します。
+Inspector の Automation パネルでは、UI から実行した操作を記録・再生できます。
+`recording.schema.json` に準拠した記録の読み込みとダウンロードにも対応しています。
+再生時の秘密情報はメモリ上の JSON マップからのみ取得します。座標を代替の操作対象に指定した記録もスキーマ v1 として読み込めますが、
+Inspector は座標による操作を実行しません。既定では ID などで対象を特定できる操作だけを再生します。
 
-静的InspectorのビルドとTauriデスクトップシェルの開発起動には、次のコマンドを使用します。TauriにはRustツールチェーンも必要です。
+Visual comparison では、現在のスクリーンショットまたは選択した画像を基準に、ブラウザー内で画像を比較できます。
+比較結果は Actual・Expected・Diff の各画像とマニフェストとしてダウンロードできます。
+ブラウザー版 Inspector が任意のローカルパスに自動で書き込むことはありません。
+
+静的 Inspector のビルドと Tauri デスクトップシェルの開発起動には、次のコマンドを使用します。Tauri には Rust ツールチェーンも必要です。
 
 ```powershell
 bun run --filter @gua/inspector build
@@ -501,28 +517,28 @@ bun run --filter @gua/inspector tauri:dev
 
 ## MCP
 
-MCPサーバーは、Inspectorと同じブリッジを利用する薄いプロトコルクライアントです。ランタイムブリッジを起動してから、stdioサーバーを実行します。
+MCP サーバーは、Inspector と同じブリッジを利用する薄いプロトコルクライアントです。ランタイムブリッジを起動してから、stdio サーバーを実行します。
 
 ```powershell
 bun run bridge:ws
 bun run mcp
 ```
 
-npmで公開されている`gui-mcp`は、MCPクライアントから次のように起動できます。
+npm で公開されている `gui-mcp` は、MCP クライアントから次のように起動できます。
 
 ```powershell
 bunx gui-mcp@latest mcp
 ```
 
-既定では`ws://127.0.0.1:8765`へ接続します。別のランタイムアダプターへ接続する
-場合は、`GUA_BRIDGE_URL`を指定します。
+既定では `ws://127.0.0.1:8765` へ接続します。別のランタイムアダプターへ接続する
+場合は、`GUA_BRIDGE_URL` を指定します。
 
 ```powershell
 $env:GUA_BRIDGE_URL = "ws://127.0.0.1:8765"
 bunx gui-mcp@latest mcp
 ```
 
-提供するMCPツールは次のとおりです。
+提供する MCP ツールは次のとおりです。
 
 ```text
 get_ui_tree
@@ -572,33 +588,31 @@ get_visual_artifacts
 run_test
 ```
 
-Recording、baseline、Visual失敗artifactは既定で`.gua`へ保存します。
-`GUA_ARTIFACT_DIR`で保存rootを変更できますが、MCPツールへ渡した名前からroot外へは
-書き出せません。接続先bridgeが対応している場合、Semantic action toolは
-request IDに対応するhost完了eventまで待機します。
+操作の記録、基準画像、画像比較に失敗したときの診断ファイルは、既定で `.gua` に保存されます。
+保存先は `GUA_ARTIFACT_DIR` で変更できます。MCP ツールに渡す名前で保存先の外に書き出すことはできません。
+接続先のブリッジが対応している場合、UI 操作ツールは要求 ID に対応するホストの完了通知を待ちます。
 
-World Object Treeのtoolはread-onlyであり、公開profileはhost側で固定されます。
-player向けMCPではhost processへ`GUA_OBSERVATION_PROFILE=player`を設定してください。
-tool引数からdebugへ昇格することはできず、world action toolも提供しません。
+World Object Tree のツールは読み取り専用です。Player 向けに公開する場合は、ホストプロセスで `GUA_OBSERVATION_PROFILE=player` を設定してください。
+公開プロファイルはホスト側で固定されるため、ツールの引数で Debug に権限を引き上げることはできません。
 
 ## Godot 4.7 C#サンプル
 
-> **実験的機能 — 基本機能のみ。** このサンプルは、共有ランタイムブリッジ、
-> 基本的なSemantic UI Tree収集、スクリーンショット、ボタンクリックを示すものです。
-> GDScriptアダプターと機能的に等価ではありません。新しいGodot統合では、
-> .NET対応プロジェクトを含め、後述のGDScriptアドオンを使用してください。
-> Godotでは、C#のゲームスクリプトとGDScriptアドオンを併用できます。
+> **この実験的なサンプルで利用できるのは基本機能のみです。** 共有ランタイムブリッジ、
+> 基本的な Semantic UI Tree 収集、スクリーンショット、ボタンクリックを示すものです。
+> GDScript アダプターと機能的に等価ではありません。新しい Godot 統合では、
+> .NET 対応プロジェクトを含め、後述の GDScript アドオンを使用してください。
+> Godot では、C# のゲームスクリプトと GDScript アドオンを併用できます。
 
-`examples/dotnet-godot`には、`Godot.NET.Sdk/4.7.0`と`net10.0`を使用する
+`examples/dotnet-godot` には、`Godot.NET.Sdk/4.7.0` と `net10.0` を使用する
 最小サンプルがあります。
 
 ```powershell
 dotnet build examples/dotnet-godot/GuaGodotSample.csproj -v:minimal
 ```
 
-サンプルは`GuaGodotRuntime`をルート`Control`へ取り付け、標準コントロールをSemantic UI Treeへ自動収集します。また、ゲームプロセス内でInspectorブリッジを起動し、外部のクリック要求をGodotの通常のボタンシグナルとして処理します。
+サンプルは `GuaGodotRuntime` をルート `Control` へ取り付け、標準コントロールを Semantic UI Tree へ自動収集します。また、ゲームプロセス内で Inspector ブリッジを起動し、外部のクリック要求を Godot の通常のボタンシグナルとして処理します。
 
-Godotシーンの外部テストには`Gua.Testing.Godot`を使用できます。
+Godot シーンの外部テストには `Gua.Testing.Godot` を使用できます。
 
 ```csharp
 using var host = GodotSceneTestHost.Load("game/scenes/title_screen.tscn");
@@ -611,16 +625,16 @@ GuaAssertions.GetByRole(host.Context, "button", "Create").ToBeVisible();
 
 ## Godot 4.7 GDScriptアドオン
 
-これはGDScriptプロジェクトと.NET対応プロジェクトの両方に推奨するGodot統合です。
-標準Control向けアダプターは、現在Guaが文書化しているGodot機能一式を実装しています。
+これは GDScript プロジェクトと .NET 対応プロジェクトの両方に推奨する Godot 統合です。
+標準 Control 向けアダプターは、現在 Gua が文書化している Godot 機能一式を実装しています。
 
-`native/gua-godot`は、`native/gua-runtime`上に構築された薄いGDExtension
-アダプターです。Windowsではランタイム実装をGDExtensionへ静的に組み込み、
-Debug・Release両方のアドオンバイナリが、構成を区別できない共通の
-`gua_runtime.dll`へ依存しないようにしています。GDScript側でランタイムコアを
+`native/gua-godot` は、`native/gua-runtime` 上に構築された薄い GDExtension
+アダプターです。Windows ではランタイム実装を GDExtension へ静的に組み込み、
+Debug・Release 両方のアドオンバイナリが、構成を区別できない共通の
+`gua_runtime.dll` へ依存しないようにしています。GDScript 側でランタイムコアを
 再実装しません。
 
-WindowsのDebug版とRelease版GDExtensionは、別々の構成済みビルドツリーで
+Windows の Debug 版と Release 版 GDExtension は、別々の構成済みビルドツリーで
 ビルドします。
 
 ```powershell
@@ -630,9 +644,9 @@ cmake --preset windows-msvc-release
 cmake --build --preset windows-msvc-release --target gua-godot
 ```
 
-構成別のDLLは`examples/godot-gdscript/addons/gua/bin`へ出力されます。Godotは
-エディターとDebug ExportではDebug DLL、最適化したWindows Exportでは
-Release DLLを読み込みます。
+構成別の DLL は `examples/godot-gdscript/addons/gua/bin` へ出力されます。Godot は
+エディターと Debug Export では Debug DLL、最適化した Windows Export では
+Release DLL を読み込みます。
 
 ゲームスクリプトでは、自動収集アダプターを明示的にプリロードします。
 
@@ -642,38 +656,38 @@ const GuaAutoAdapterScript := preload("res://addons/gua/gua_auto_adapter.gd")
 var ui := GuaAutoAdapterScript.new()
 ```
 
-アダプターはルート`Control`から標準コントロールを収集し、ボタンシグナルを監視して、Inspectorからのクリック要求を通常のGodot入力経路へ送ります。
+アダプターはルート `Control` から標準コントロールを収集し、ボタンシグナルを監視して、Inspector からのクリック要求を通常の Godot 入力経路へ送ります。
 
 ## 実装を読み始める開発者へ
 
-ゲーム側adapterが画面を公開し、外部テストやツールが対象を探して操作を送り、
-adapterが適用して完了を報告し、呼び出し側が結果を観測する、という流れが中心です。
-操作を受理しただけではgame上の成功を確認したことにはなりません。
-UIの意味データ、追加状態、物理読取、記録、配布では確認できる内容が異なります。
+ゲーム側のアダプターが UI を公開すると、外部テストやツールが対象を探して操作を要求します。
+アダプターが操作を適用して完了を通知したら、呼び出し側でゲームの状態を確認します。
+要求の受理だけでは、ゲーム内で期待した結果が得られたかどうかは分かりません。
+UI の意味情報、追加の状態、物理情報の読み取り、操作の記録、配布物の検証では、それぞれ確認できる範囲が異なります。
 
 [開発者向けの読む順番とローカル確認](docs/developer-reading-guide.ja.md)から始め、
-各READMEの使用例と規範仕様へ進んでください。
+各 README の使用例と規範仕様へ進んでください。
 古い画面や通信断を含む具体的な操作例は[Guarded dispatchガイド](docs/guarded-dispatch-guide.ja.md)、
-厳密なwire/ABI条件は[基本protocol](protocol/specs/protocol.md)にあります。
-過去の実測結果は対象commitと環境に限る証拠として別に読む構成です。
+通信形式や ABI の厳密な条件は[基本プロトコル](protocol/specs/protocol.md)を参照してください。
+過去の実測結果は、記載されたコミットと環境での検証結果としてお読みください。
 
 ## リリース自動化
 
 `nuget-publish.yml` が `gua-release.yml` を呼び出し、ビルドと利用側のテストを行います。
-全ジョブの成功後に通常版の .NET パッケージ8件を公開し、同じ実行で作った SDK と
+全ジョブの成功後に通常版の .NET パッケージ 9 件を公開し、同じ実行で作った SDK と
 公開済みの Core・Runtime で GameBuild を検証・公開します。公開版の利用テストに
 合格すると GitHub Release に検証済みファイルを添付します。npm は独立して実行します。
 各配布先の公開は一括で取り消せません。途中で失敗した場合は元の実行の失敗ジョブを
 再実行し、検証済み成果物を再利用してください。
 
-手動で作成した`gua-vX.Y.Z`タグをpushすると、リリースワークフローが実行されます。
-Inspector・Godotアドオン・Unityパッケージはまとめてビルドされ、対応する
-GitHub Releaseへ添付されます。MCPと.NETパッケージも同じバージョンでnpm・
-NuGetへ公開されます。`main`への変更だけではパッケージは公開されません。ImGui
-アダプターは引き続きリポジトリ内のソースとして利用できますが、正式なRelease
+手動で作成した `gua-vX.Y.Z` タグをプッシュすると、リリースワークフローが実行されます。
+Inspector・Godot アドオン・Unity パッケージはまとめてビルドされ、対応する
+GitHub Release へ添付されます。MCP と .NET パッケージも同じバージョンで npm・
+NuGet へ公開されます。`main` への変更だけではパッケージは公開されません。ImGui
+アダプターは引き続きリポジトリ内のソースとして利用できますが、正式な Release
 ファイルとしては公開しません。
 
-公開されるGitHub Releaseのファイルは、`1.0.0`を例にすると次の構成です。
+公開される GitHub Release のファイルは、`1.0.0` を例にすると次の構成です。
 
 ```text
 gua-godot-addon-v1.0.0.zip
@@ -690,14 +704,14 @@ Gua.Inspector_<inspector-version>_x64-setup.exe
 Gua.Inspector_<inspector-version>_x64_en-US.msi
 ```
 
-`gua-godot-addon-v1.0.0.zip`には、4 RIDとGodot Web向けのDebug・Release
-GDExtensionを含む単一の
-`addons/gua`ツリーが入ります。
-アドオン内の各ファイル、Unity WebGL用静的ライブラリ、ImGui ZIPはGitHub
-Releaseへ個別公開しません。静的ライブラリはUnity Package Managerアーカイブに
+`gua-godot-addon-v1.0.0.zip` には、4 RID と Godot Web 向けの Debug・Release
+GDExtension を含む単一の
+`addons/gua` ツリーが入ります。
+アドオン内の各ファイル、Unity WebGL 用静的ライブラリ、ImGui ZIP は GitHub
+Release へ個別公開しません。静的ライブラリは Unity Package Manager アーカイブに
 収録されます。
-各`gua-native-<rid>-v1.0.0.zip`には、そのRID向けの`Gua.Core`・`Gua.Runtime`
-共有ライブラリと`LICENSE`が入ります。
+各 `gua-native-<rid>-v1.0.0.zip` には、その RID 向けの `Gua.Core`・`Gua.Runtime`
+共有ライブラリと `LICENSE` が入ります。
 
 ## リポジトリ構成
 
@@ -719,14 +733,14 @@ docs/                 ネイティブツールチェーン・変更監査資料
 
 変更に応じた検証を行い、[監査基準](AGENTS.md#review-and-automatic-audit-gate)に沿って
 累積差分から独立監査の要否を判断します。
-PR全体を意図的に監査する場合は次を実行します。
+PR 全体を監査する場合は次を実行します。
 
 ```powershell
 ./scripts/run-local-pr-audit.ps1 -Base origin/main
 ```
 
-harnessは再現可能なfindingを報告しますが、commit、push、GitHub comment投稿は
-行いません。詳細は[Bug-hunting subagentとlocal PR audit](docs/bug-hunting-subagent.md)
+このスクリプトは再現可能な問題を報告します。コミット、プッシュ、GitHub へのコメント投稿は行いません。
+詳しくは[サブエージェントとローカルでの PR 監査](docs/bug-hunting-subagent.md)
 または[変更監査Docs](https://core.gua-project.dev/ja/docs/change-audit/)を参照してください。
 
 ## ライセンス

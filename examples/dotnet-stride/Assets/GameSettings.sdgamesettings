@@ -1,0 +1,9 @@
+!GameSettingsAsset
+Id: 01187057-94b6-4f4a-a73b-4b30fdd01542
+SerializedVersion: {Stride: 3.1.0.1}
+DefaultScene: null
+GraphicsCompositor: null
+Defaults:
+    - !Stride.Graphics.RenderingSettings,Stride.Graphics
+        DefaultGraphicsProfile: Level_10_0
+        ColorSpace: Gamma

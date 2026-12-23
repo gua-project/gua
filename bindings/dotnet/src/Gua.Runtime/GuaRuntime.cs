@@ -31,12 +31,25 @@ public sealed partial class GuaRuntime : IDisposable
 {
     private nint _handle;
 
-    public GuaRuntime()
+    public GuaRuntime() : this(null) { }
+
+    /// <summary>Limit UI actions to implemented host paths in both profiles. Null retains all role defaults.</summary>
+    public GuaRuntime(IEnumerable<GuaActionType>? supportedUiActions)
     {
+        ulong mask = 0;
+        if (supportedUiActions is not null)
+        {
+            foreach (var action in supportedUiActions)
+            {
+                if (action is < GuaActionType.Click or > GuaActionType.Collapse)
+                    throw new ArgumentOutOfRangeException(nameof(supportedUiActions));
+                mask |= 1UL << (int)action;
+            }
+        }
         try {
             if (CopyJson(0, JsonSource.BuildInfo) != GuaBuildInfo.GetJson())
                 throw new InvalidOperationException("Gua core/runtime build variants do not match.");
-            _handle = Native.gua_runtime_create();
+            _handle = supportedUiActions is null ? Native.gua_runtime_create() : Native.gua_runtime_create_with_ui_actions(mask);
             if (_handle == 0) throw new InvalidOperationException("Failed to create a Gua runtime.");
             _observations = new GuaContext(Native.gua_runtime_borrow_context(_handle));
             Clock = new GuaRuntimeClock(this);
@@ -143,6 +156,13 @@ public sealed partial class GuaRuntime : IDisposable
 
     public void RegisterNode(GuaNodeDescriptor descriptor)
     {
+        if (!TryRegisterNode(descriptor))
+            throw new InvalidOperationException($"Failed to register Gua runtime node '{descriptor.Id}'.");
+    }
+
+    /// <summary>Returns false when the runtime rejects a node, including after a reset interrupted the frame.</summary>
+    public bool TryRegisterNode(GuaNodeDescriptor descriptor)
+    {
         ThrowIfDisposed();
         if (descriptor is null) throw new ArgumentNullException(nameof(descriptor));
         var known = descriptor.GetKnownState();
@@ -184,18 +204,19 @@ public sealed partial class GuaRuntime : IDisposable
                 };
                 registered = Native.gua_runtime_register_node_v5(_handle, in extended);
             }
-            if (registered == 0)
-                throw new InvalidOperationException($"Failed to register Gua runtime node '{descriptor.Id}'.");
+            return registered != 0;
         }
         finally { foreach (var pointer in pointers.Where(pointer => pointer != 0)) Marshal.FreeCoTaskMem(pointer); }
     }
 
-    public bool TryConsumeNextAction(out GuaActionRequest request) => Consume(null, null, out request);
-
     public bool TryConsumeAction(GuaActionType action, string? nodeId, out GuaActionRequest request)
-        => Consume(action, nodeId, out request);
+        => ConsumeAction(action, nodeId, out request);
 
-    private unsafe bool Consume(GuaActionType? action, string? nodeId, out GuaActionRequest request)
+    /// <summary>Report failures for rejected requests and return the next valid request, if any.</summary>
+    public bool TryConsumeNextAction(out GuaActionRequest request)
+        => ConsumeAction(null, null, out request);
+
+    private unsafe bool ConsumeAction(GuaActionType? action, string? nodeId, out GuaActionRequest request)
     {
         ThrowIfDisposed();
         var native = new Native.ActionRequest { StructSize = (uint)sizeof(Native.ActionRequest) };
@@ -279,6 +300,14 @@ public sealed partial class GuaRuntime : IDisposable
 
     public void EmitActionResult(GuaActionRequest request, bool succeeded, GuaActionError error = GuaActionError.None, string? value = null)
     {
+        if (!TryEmitActionResult(request, succeeded, error, value))
+            throw new InvalidOperationException(
+                $"Failed to emit Gua action result {request.RequestId} (action={(int)request.Action}, node='{request.NodeId ?? "<null>"}', structSize={Marshal.SizeOf<Native.ActionResult>()}).");
+    }
+
+    /// <summary>Returns false if the runtime rejected the result, including after a reset discarded the request.</summary>
+    public bool TryEmitActionResult(GuaActionRequest request, bool succeeded, GuaActionError error = GuaActionError.None, string? value = null)
+    {
         ThrowIfDisposed();
         nint node = request.NodeId is null ? default : (nint)Marshal.StringToCoTaskMemUTF8(request.NodeId);
         nint output = value is null ? default : (nint)Marshal.StringToCoTaskMemUTF8(request.Sensitive ? string.Empty : value);
@@ -289,9 +318,7 @@ public sealed partial class GuaRuntime : IDisposable
                 StructSize = (uint)Marshal.SizeOf<Native.ActionResult>(), RequestId = request.RequestId, Action = (int)request.Action,
                 Status = succeeded ? 1 : 2, ErrorCode = succeeded ? 0 : (int)error, NodeId = node, Value = output, Sensitive = request.Sensitive ? 1 : 0,
             };
-            if (Native.gua_runtime_emit_action_result(_handle, in result) == 0)
-                throw new InvalidOperationException(
-                    $"Failed to emit Gua action result {request.RequestId} (action={(int)request.Action}, node='{request.NodeId ?? "<null>"}', structSize={result.StructSize}).");
+            return Native.gua_runtime_emit_action_result(_handle, in result) != 0;
         }
         finally { if (node != 0) Marshal.FreeCoTaskMem(node); if (output != 0) Marshal.FreeCoTaskMem(output); }
     }

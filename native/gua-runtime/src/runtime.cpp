@@ -549,9 +549,14 @@ std::string reset_report_json(gua_runtime_t* runtime, unsigned long long expecte
 
 extern "C" gua_runtime_t* gua_runtime_create(void)
 {
+    return gua_runtime_create_with_ui_actions(UINT64_MAX);
+}
+
+extern "C" gua_runtime_t* gua_runtime_create_with_ui_actions(uint64_t supported_actions)
+{
     if (GUA_COMPILED_PLAYER_ONLY && observation_profile_from_environment() == "debug") return nullptr;
     auto runtime = std::make_unique<gua_runtime_t>();
-    runtime->context = gua_create_context();
+    runtime->context = gua_create_context_with_ui_actions(supported_actions);
     if (runtime->context == nullptr) {
         return nullptr;
     }
@@ -1615,6 +1620,13 @@ extern "C" int gua_runtime_consume_action_request(gua_runtime_t* runtime, int ac
     if (!valid_runtime(runtime)) return 0;
     const std::lock_guard lock(runtime->context_mutex);
     return gua_consume_action_request_for_profile(runtime->context, action, node_id, runtime->observation_profile, out_request);
+}
+
+extern "C" int gua_runtime_consume_next_action_request(gua_runtime_t* runtime, gua_action_request_t* out_request)
+{
+    if (!valid_runtime(runtime)) return 0;
+    const std::lock_guard lock(runtime->context_mutex);
+    return gua_consume_next_action_request_for_profile(runtime->context, runtime->observation_profile, out_request);
 }
 
 extern "C" int gua_runtime_emit_action_result(gua_runtime_t* runtime, const gua_action_result_t* result)
