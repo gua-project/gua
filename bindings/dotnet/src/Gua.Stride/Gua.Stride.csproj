@@ -3,10 +3,23 @@
         <TargetFramework>net10.0-windows</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
-        <IsPackable>false</IsPackable>
+        <PackageId>Gua.Stride</PackageId>
         <Version>$(GuaPackageVersion)</Version>
+        <Authors>Gua contributors</Authors>
+        <Title>Gua Stride</Title>
+        <Description>Expose standard full-screen Stride UI controls to Gua Inspector and external tests in Windows desktop games.</Description>
+        <PackageTags>gua;stride;game-ui;automation;testing</PackageTags>
+        <PackageProjectUrl>https://github.com/gua-project/gua</PackageProjectUrl>
+        <RepositoryUrl>https://github.com/gua-project/gua</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageOutputPath>$(GuaPackageOutputPath)</PackageOutputPath>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <IncludeSymbols>true</IncludeSymbols>
+        <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     </PropertyGroup>
     <ItemGroup>
+        <None Include="README.md" Pack="true" PackagePath="\" />
         <InternalsVisibleTo Include="Gua.Stride.Tests" />
         <ProjectReference Include="..\Gua.Runtime\Gua.Runtime.csproj" />
         <PackageReference Include="Stride.UI" Version="4.3.0.2507" />
