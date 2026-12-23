@@ -376,6 +376,17 @@ public sealed class UnityIntegrationTests
         Assert.That(sensitiveDiagnostics, Does.Not.Contain(exceptionSecret));
         Assert.That(sensitiveDiagnostics, Does.Contain("[redacted]"));
 
+        // The adapter creates a fresh wrapper each frame. The stable ID must still protect later exceptions.
+        Assert.That(host.Context.EnqueueAction(new GuaActionRequest(GuaActionType.SetValue, "throwing-input", "public-retry"),
+            out var followUpId), Is.EqualTo(GuaActionError.None));
+        Assert.That(followUpId, Is.GreaterThan(throwingRequestId));
+        Assert.That(WaitForActionEvent(host, followUpId, out var followUpResult), Is.True);
+        Assert.That((followUpResult.RequestId, followUpResult.Succeeded, followUpResult.Error, followUpResult.Sensitive),
+            Is.EqualTo((followUpId, false, GuaActionError.InvalidValue, true)));
+        var followUpDiagnostics = host.RemoteContext.GetDiagnosticsJson();
+        Assert.That(followUpDiagnostics, Does.Not.Contain(exceptionSecret));
+        Assert.That(followUpDiagnostics, Does.Contain($"Unity action {followUpId} (SetValue, node='throwing-input') failed: [redacted]"));
+
         var keyError = host.Context.EnqueueAction(new GuaActionRequest(GuaActionType.PressKey, "sample-input", Key: "A", Modifiers: 1), out var keyRequestId);
         Assert.That(keyError, Is.EqualTo(GuaActionError.None));
         Assert.That(WaitForActionEvent(host, keyRequestId, out var keyResult), Is.True);

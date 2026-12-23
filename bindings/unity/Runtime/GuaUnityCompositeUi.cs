@@ -420,7 +420,9 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
             catch (Exception exception)
             {
                 error = GuaActionError.InvalidValue;
-                var detail = request.Sensitive || target?.Provider != null ? "[redacted]" : exception.Message;
+                var redact = request.Sensitive || target?.Provider != null ||
+                    IsSensitiveTarget(target?.Node.Id ?? request.NodeId, target?.Value);
+                var detail = redact ? "[redacted]" : exception.Message;
                 var message = $"Unity action {request.RequestId} ({request.Action}, node='{request.NodeId ?? "<null>"}') failed: {detail}";
                 runtime.AddLog(3, message);
                 Debug.LogError(message);

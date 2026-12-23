@@ -445,6 +445,9 @@ public sealed class GuaUnityThrowingAdapter : IGuaUnityControlAdapter
     {
         value = null;
         if (target is not Target wrapper || request.Action != GuaActionType.SetValue) return false;
+        // A later callback can include the previous value even when its own input is public.
+        if (!request.Sensitive)
+            throw new InvalidOperationException("Previous value: " + wrapper.Control.Value);
         wrapper.Control.Value = request.Value ?? string.Empty;
         throw new InvalidOperationException("Rejected sensitive value: " + request.Value);
     }

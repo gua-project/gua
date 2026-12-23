@@ -1034,6 +1034,7 @@ func _collect_tab_items(tab_container: TabContainer, parent_id: String) -> void:
 			"id": id,
 			"parent_id": parent_id,
 			"role": "tab",
+			"actions": ["click", "select"],
 			"label": label,
 			"text": label,
 			"bounds": Rect2(tab_container.global_position, tab_container.size),
@@ -1094,7 +1095,7 @@ func _dispatch_bound_action(id: String, action: String, request: Dictionary) -> 
 	if composite.blocked_now(host):
 		return -4
 	if target.has("derived"):
-		return _select_derived_item(target.derived, request)
+		return _select_derived_item(target.derived, action, request)
 	if target.has("kind"):
 		return composite.apply(self, id, target, request)
 	if host is Control:
@@ -1656,7 +1657,7 @@ func _semantic_scroll_extent(control: Control, horizontal: bool) -> float:
 	return maxf(1.0, float(control.get_theme_default_font_size()))
 
 
-func _select_derived_item(target: Dictionary, request: Dictionary) -> int:
+func _select_derived_item(target: Dictionary, action: String, request: Dictionary) -> int:
 	var index := int(target["index"])
 	if target.has("list"):
 		var item_list := target["list"] as ItemList
@@ -1670,7 +1671,7 @@ func _select_derived_item(target: Dictionary, request: Dictionary) -> int:
 		item_list.item_selected.emit(index)
 		return 0
 	var tab_container := target["container"] as TabContainer
-	if not _agent_action_allowed(tab_container, "select", request):
+	if action not in ["click", "select"] or not _agent_action_allowed(tab_container, action, request):
 		return -2
 	if not tab_container.is_visible_in_tree():
 		return -3

@@ -1015,8 +1015,11 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         sensitiveTargets.GetValue(target, static _ => new SensitiveTarget());
     }
 
+    private bool IsSensitiveTarget(string id, object target) =>
+        sensitiveTargetIds.Contains(id) || (target != null && sensitiveTargets.TryGetValue(target, out _));
+
     private GuaActionRequest ProtectSensitiveResult(GuaActionRequest request, string id, object target) =>
-        request.Sensitive || sensitiveTargetIds.Contains(id) || sensitiveTargets.TryGetValue(target, out _)
+        request.Sensitive || IsSensitiveTarget(id, target)
             ? new GuaActionRequest(request.Action, request.NodeId, request.Value, request.DeltaX, request.DeltaY,
                 request.BoolValue, request.Key, request.Modifiers, true, request.ScrollUnit, request.RequestId,
                 request.ObservationProfile)
