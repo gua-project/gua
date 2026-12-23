@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Version
 )
 $ErrorActionPreference = 'Stop'
-$ids = 'Gua.Core', 'Gua.Runtime', 'Gua.Testing', 'Gua.Testing.Godot', 'Gua.Testing.Unity', 'Gua.Testing.Stride',
+$ids = 'Gua.Core', 'Gua.Runtime', 'Gua.Stride', 'Gua.Testing', 'Gua.Testing.Godot', 'Gua.Testing.Unity', 'Gua.Testing.Stride',
        'Gua.Testing.Snapshots', 'Gua.Testing.Visual', 'Gua.Testing.Recording'
 $expected = @($ids | ForEach-Object { "$_.$Version.nupkg" })
 $actual = @(Get-ChildItem -LiteralPath $Directory -File -Filter '*.nupkg' | ForEach-Object Name)

@@ -103,7 +103,8 @@ require their binaries.
 
 The [Stride test host](../bindings/dotnet/src/Gua.Testing.Stride/README.md) has
 a Windows x64 route. Run [test-stride-package.ps1](../scripts/test-stride-package.ps1)
-against the local Release feed to exercise the packaged host with a headless
+against the local Release feed to load [Gua.Stride](../bindings/dotnet/src/Gua.Stride/README.md)
+in a separate Windows game project and exercise the packaged host with a headless
 process fixture. Pass `-SamplePath` on a Direct3D 11 desktop to also run the
 [counter test](../bindings/dotnet/tests/Gua.Testing.Stride.Tests/CounterTests.cs)
 against the prebuilt Stride sample. The table below covers Godot and Unity.

@@ -56,7 +56,7 @@ Windows x64 のテストプロジェクトからは [Gua.Testing.Stride](../../b
 
 `.github/workflows/syntax-check.yml` の `gua-native-nuget` 成果物を
 `artifacts/packages` に展開するか、[配布手順](../../docs/distribution-contract.md#shared-testing-sdk)
-に沿って同じ版の `Gua.Core`、`Gua.Runtime`、`Gua.Testing`、`Gua.Testing.Stride` を
+に沿って同じ版の `Gua.Core`、`Gua.Runtime`、`Gua.Stride`、`Gua.Testing`、`Gua.Testing.Stride` を
 Release で pack してください。CI 版は `0.0.0-ci` です。ローカルの既定版では
 `-Version` に [GuaPackageVersion](../../Directory.Build.props) を指定します。
 
@@ -90,9 +90,13 @@ $sample = "$PWD\examples\dotnet-stride\bin\Release\net10.0-windows\win-x64\GuaSt
 
 ## 既存のゲームに組み込む
 
-ゲームのプロジェクトから [Gua.Stride.csproj](../../bindings/dotnet/src/Gua.Stride/Gua.Stride.csproj)
-をプロジェクト参照し、上と同じビルドの `gua.dll` と `gua_runtime.dll` を指定してください。
-現段階ではソースから利用します。ゲーム側の依存先は Stride.UI と Gua.Runtime です。
+ゲームのプロジェクトで、外部テストと同じリリースの版を `$version` に指定してください。
+
+```powershell
+dotnet add package Gua.Stride --version $version
+```
+
+Stride.UI と Gua.Runtime は依存パッケージとして復元されます。
 テスト用の Gua.Testing は不要です。
 
 標準の `UIRenderFeature` が画面全体に描くシーンを用意します。

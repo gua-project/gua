@@ -74,7 +74,7 @@ Do not use them for Shipping builds. See the
 The [Stride desktop sample and setup guide (Japanese)](examples/dotnet-stride/README.md)
 use Stride 4.3.0.2507 and .NET 10. The game-side adapter discovers full-screen
 panels, buttons, text and edit boxes each frame. Use the Inspector to click a
-button or edit a value. The adapter is available as a source project reference.
+button or edit a value. Add [Gua.Stride](bindings/dotnet/src/Gua.Stride/README.md) to the game project.
 Use [Gua.Testing.Stride](bindings/dotnet/src/Gua.Testing.Stride/README.md)
 from a separate NUnit project to launch a prebuilt game or attach to a running one.
 
@@ -168,6 +168,8 @@ schemas, the embedded offline Viewer, package-only consumers and acceptance gate
   Starts a Godot process and provides helpers for controlling and verifying a running scene through the Gua bridge.
 - **Gua.Testing.Unity:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Testing.Unity)](https://www.nuget.org/packages/Gua.Testing.Unity) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Testing.Unity)<br>
   Starts a Unity process and provides helpers for controlling and verifying a running scene through the Gua bridge.
+- **[Gua.Stride](bindings/dotnet/src/Gua.Stride/README.md)**<br>
+  Exposes full-screen Stride UI to Gua in Windows desktop games.
 - **[Gua.Testing.Stride](bindings/dotnet/src/Gua.Testing.Stride/README.md)**<br>
   Launches or connects to a Windows x64 Stride game from .NET 10 tests. Only the game references Stride.
 - **Gua.Runtime:** [![NuGet Version](https://img.shields.io/nuget/v/Gua.Runtime)](https://www.nuget.org/packages/Gua.Runtime) ![NuGet Downloads](https://img.shields.io/nuget/dt/Gua.Runtime)<br>
@@ -559,6 +561,7 @@ dotnet pack bindings/dotnet/src/Gua.Core/Gua.Core.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing/Gua.Testing.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaTestingSdkRoot=$testingSdk
 dotnet pack bindings/dotnet/src/Gua.Runtime/Gua.Runtime.csproj --configuration Release -p:GuaNativeAssetsRoot=$nativeAssets -p:GuaDistributionFlavor=development -p:GuaEnableRemoteAutomation=true
 dotnet pack bindings/dotnet/src/Gua.Testing.Unity/Gua.Testing.Unity.csproj --configuration Release
+dotnet pack bindings/dotnet/src/Gua.Stride/Gua.Stride.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Stride/Gua.Testing.Stride.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Godot/Gua.Testing.Godot.csproj --configuration Release
 dotnet pack bindings/dotnet/src/Gua.Testing.Visual/Gua.Testing.Visual.csproj --configuration Release
@@ -830,7 +833,7 @@ completion when the connected bridge supports it.
 ## Release automation
 
 `nuget-publish.yml` calls `gua-release.yml` to build and test the release once.
-All build and smoke jobs must pass before the nine .NET packages are pushed.
+All build and smoke jobs must pass before the ten .NET packages are pushed.
 GameBuild then uses the staged SDK and the public Core and Runtime packages.
 After public GameBuild consumer tests pass, the same staged assets go to
 GitHub Releases. npm runs independently. Publication across registries is

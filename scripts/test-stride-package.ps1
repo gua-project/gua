@@ -37,7 +37,7 @@ $work = [IO.Directory]::CreateTempSubdirectory('gua-stride-').FullName
 try {
     $feed = Join-Path $work 'feed'
     New-Item -ItemType Directory -Force $output, $feed | Out-Null
-    foreach ($id in 'Gua.Core','Gua.Testing','Gua.Testing.Stride','Gua.Runtime') {
+    foreach ($id in 'Gua.Core','Gua.Testing','Gua.Testing.Stride','Gua.Runtime','Gua.Stride') {
         Copy-Item -LiteralPath (Join-Path $source "$id.$Version.nupkg") -Destination $feed
     }
     $fixture = 'Gua.Stride.TestGame'
@@ -65,12 +65,27 @@ try {
 </configuration>
 "@ | Set-Content -LiteralPath $config -Encoding utf8NoBOM
     $seed = Join-Path $work 'seed'
-    dotnet restore $project $property --configfile $config --packages $seed
-    if ($LASTEXITCODE) { throw 'Failed to acquire NUnit dependencies.' }
+    $adapter = New-Item -ItemType Directory (Join-Path $work 'AdapterConsumer')
+    $consumer = Join-Path $adapter 'AdapterConsumer.csproj'
+    @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup>
+  <ItemGroup><PackageReference Include="Gua.Stride" Version="[$Version]" /></ItemGroup>
+</Project>
+"@ | Set-Content $consumer
+    @"
+using var adapter = new Gua.Stride.StrideUiAdapter();
+System.Action<Stride.Engine.Game, string> afterDraw = adapter.AfterDraw;
+System.Console.WriteLine(adapter.Runtime.GetType().FullName);
+"@ | Set-Content "$adapter/Program.cs"
+    foreach ($item in $project, $consumer) {
+        dotnet restore $item $property --configfile $config --packages $seed
+        if ($LASTEXITCODE) { throw "Failed to acquire dependencies for $item" }
+    }
     Get-ChildItem -LiteralPath $seed -Filter '*.nupkg' -Recurse -File |
         Where-Object Name -NotLike 'Gua.*' | Copy-Item -Destination $feed
 
-    foreach ($item in $game, $project) {
+    foreach ($item in $game, $project, $consumer) {
         dotnet restore $item $property --source $feed --packages "$work/packages" --no-http-cache -p:NuGetAudit=false
         if ($LASTEXITCODE) { throw "Local package restore failed for $item" }
     }
@@ -88,6 +103,8 @@ try {
     $env:GUA_NATIVE_DIR = $null
     $env:GUA_RUNTIME_NATIVE_DIR = $null
     $env:GUA_TESTING_NATIVE_DIR = $null
+    dotnet run --project $consumer -c Release --no-restore
+    if ($LASTEXITCODE) { throw 'Failed to load the packaged Stride adapter and runtime.' }
     $env:GUA_STRIDE_FIXTURE = Join-Path $work "game/$fixture.exe"
     Invoke-StrideTests 'HostTests'
     Invoke-StrideTests 'BridgeTests'
