@@ -12,7 +12,7 @@ using Stride.UI.Panels;
 namespace Gua.Stride;
 
 /// <summary>Owns one runtime and reflects Stride's full-screen UI after layout on the game thread.</summary>
-public sealed class StrideUiAdapter : IDisposable
+public sealed partial class StrideUiAdapter : IDisposable
 {
     private readonly int gameThread = Environment.CurrentManagedThreadId;
     private readonly Dictionary<string, UIElement> targets = new(StringComparer.Ordinal);
@@ -23,10 +23,12 @@ public sealed class StrideUiAdapter : IDisposable
     private RoutedEventArgs? automatedClick;
     private bool disposed;
 
-    public GuaRuntime Runtime { get; } = new([GuaActionType.Click, GuaActionType.SetValue]);
+    public GuaRuntime Runtime { get; } = new([GuaActionType.Click, GuaActionType.SetValue,
+        GuaActionType.Select, GuaActionType.Expand, GuaActionType.Collapse, GuaActionType.Scroll]);
 
     public StrideUiAdapter()
     {
+        Runtime.EnableCompositeUi();
         var assembly = typeof(StrideUiAdapter).Assembly;
         var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         Runtime.SetAdapterVersion("stride", version?.Split('+')[0] ?? assembly.GetName().Version!.ToString());
@@ -70,19 +72,21 @@ public sealed class StrideUiAdapter : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         nextIds.Clear();
         targets.Clear();
+        frame.Clear();
+        logical.Clear();
+        nextBindings.Clear();
+        var version = providerVersion;
         Runtime.BeginFrame(string.IsNullOrWhiteSpace(screen) ? "stride" : screen);
         foreach (var component in components)
         {
             if (component is not { Enabled: true, IsFullScreen: true, Page.RootElement: { } root }) continue;
             var viewport = new StrideViewport(component, width, height);
-            if (!Visit(root, viewport, null, true, true))
-            {
-                // A bridge reset can discard a frame between any two registrations.
-                Runtime.EndFrame();
-                return;
-            }
+            Visit(root, viewport, null, true, true);
         }
-        if (!Runtime.TryEndFrame()) return;
+        // A provider removed while collecting another subtree must never receive an old request.
+        if (disposed || version != providerVersion || !PublishFrame()) return;
+        (bindings, nextBindings) = (nextBindings, bindings);
+        nextBindings.Clear();
 
         foreach (var element in ids.Keys)
             if (element is Button button && !nextIds.ContainsKey(button))
@@ -97,10 +101,10 @@ public sealed class StrideUiAdapter : IDisposable
         if (Runtime.TryConsumeNextAction(out var request)) Dispatch(request);
     }
 
-    private bool Visit(UIElement element, StrideViewport viewport, string? parent, bool visible, bool enabled)
+    private void Visit(UIElement element, StrideViewport viewport, string? parent, bool visible, bool enabled)
     {
-        if (nextIds.ContainsKey(element)) return true;
-        if (element is not (Panel or Button or TextBlock or EditText) && element.VisualChildren.Count == 0) return true;
+        if (nextIds.ContainsKey(element)) return;
+        if (element is not (Panel or Button or TextBlock or EditText or ModalElement) && element.VisualChildren.Count == 0) return;
         // Names, sibling indices and even serialized element GUIDs can be reused by a new page.
         if (!ids.TryGetValue(element, out var id)) id = $"stride-{++sequence}";
         nextIds.Add(element, id);
@@ -111,6 +115,9 @@ public sealed class StrideUiAdapter : IDisposable
         var node = new GuaNodeDescriptor(id, "panel", name, bounds, visible, enabled, parent);
         switch (element)
         {
+            case ModalElement dialog:
+                node = node with { Role = "dialog", Modal = dialog.IsModal };
+                break;
             case Button button:
                 var caption = button.Content is TextBlock { IsVisible: true, Opacity: > 0 } content ? content.Text : null;
                 node = node with
@@ -138,10 +145,25 @@ public sealed class StrideUiAdapter : IDisposable
                 targets.Add(id, edit);
                 break;
         }
-        if (!Runtime.TryRegisterNode(node)) return false;
+        // Standard IDs are unique per live element. Never infer additional operations from a role.
+        node = node with
+        {
+            Lifetime = 1,
+            Actions = node.Role switch
+            {
+                "button" => [GuaActionType.Click],
+                "textbox" => [GuaActionType.SetValue],
+                _ => []
+            }
+        };
+        frame.Add(node);
+        if (element is Panel panel && providers.TryGetValue(panel, out var provider))
+        {
+            if (provider.Read() is { } model) CollectModel(provider, id, model, node);
+            return;
+        }
         foreach (var child in element.VisualChildren)
-            if (!Visit(child, viewport, id, visible, enabled)) return false;
-        return true;
+            Visit(child, viewport, id, visible, enabled);
     }
 
     private void OnClick(object? sender, RoutedEventArgs args)
@@ -152,16 +174,12 @@ public sealed class StrideUiAdapter : IDisposable
 
     private void Dispatch(GuaActionRequest request)
     {
-        if (!targets.TryGetValue(request.NodeId!, out var target))
-        {
-            Runtime.TryEmitActionResult(request, false, GuaActionError.NodeNotFound);
-            return;
-        }
-
         var error = GuaActionError.None;
         try
         {
-            switch (target)
+            if (logical.TryGetValue(request.NodeId!, out var item)) error = item.Apply(request);
+            else if (!targets.TryGetValue(request.NodeId!, out var target)) error = GuaActionError.NodeNotFound;
+            else switch (target)
             {
                 case Button button when request.Action == GuaActionType.Click:
                     automatedClick = new RoutedEventArgs(ButtonBase.ClickEvent);
@@ -202,6 +220,11 @@ public sealed class StrideUiAdapter : IDisposable
         ids.Clear();
         nextIds.Clear();
         targets.Clear();
+        frame.Clear();
+        logical.Clear();
+        providers.Clear();
+        bindings.Clear();
+        nextBindings.Clear();
         Runtime.Dispose();
     }
 }

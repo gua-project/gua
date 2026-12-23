@@ -148,6 +148,7 @@ protected override void Destroy()
 | `Panel` 派生型、子を持つその他のコンテナー | `panel` | `Name` | 階層と配置 |
 | `Button` | `button` | 直接の子である表示中の `TextBlock` の文字列、表示文字がなければ `Name` | 表示中のキャプション、`pressed`、`click` |
 | `TextBlock` | `text` | 表示文字列 | `text` |
+| `ModalElement` | `dialog` | `Name` | `IsModal`、配下の標準 UI |
 | `EditText` | `textbox` | `Name` | `text`、`value`、フォーカス、キャレットと選択範囲、`set_value` |
 
 - 各ノードに `id`、親があれば `parentId`、`bounds`、`visible`、`enabled` を付けます。
@@ -202,3 +203,38 @@ dotnet test bindings/dotnet/tests/Gua.Stride.Tests/Gua.Stride.Tests.csproj --fil
 [RenderedBoundsTests](../../bindings/dotnet/tests/Gua.Stride.Tests/RenderedBoundsTests.cs)
 が仮想解像度 800 × 450 のパネル、ボタン、入力欄について PNG の塗り色から各辺を測り、
 公開された矩形との誤差が各辺 1 ピクセル以内であることを確認します。PNG はテスト結果に添付されます。
+
+## Composite UI
+
+標準の `ModalElement` は登録不要です。`Name` をタイトル、`IsModal` をモーダル状態として公開し、本文とボタンは通常どおり自動で収集します。
+モーダルが見えている間は最前面のダイアログとその子だけが操作できます。同じパネル内では Stride の描画順に従います。独自の描画順を使う場合や複数の UIComponent にまたがる場合は、最後に収集されるモーダルが最前面になるようにしてください。
+
+独自のツリー、メニュー、ダイアログは専用の `Panel` に登録します。以下は `Grid` を画面に追加してから、ゲームの初期化時に一度だけ実行する例です。`adapter` は既存の `StrideUiAdapter`、`savesPanel` はその `Grid` です。
+
+```csharp
+var folder = new object();
+var save = new object();
+bool expanded = false, selected = false;
+registration = adapter.RegisterComposite(savesPanel, () =>
+    new StrideUiNode("saves", "tree", "Saves", savesPanel)
+    {
+        Children = [new("folder", "treeitem", "Folder", folder)
+        {
+            Expanded = expanded,
+            SetExpanded = open => expanded = open,
+            Children = [new("save-7", "treeitem", "Save 7", save)
+            {
+                Selected = selected,
+                Select = () => selected = true
+            }]
+        }]
+    });
+```
+
+- `registration` は `IDisposable` フィールドに保持し、画面を破棄するときにゲームスレッドで `Dispose()` します。同じパネルへの二重登録はできません。登録中はパネルの子に対する自動収集を置き換えます。閉じているときは読み取り関数から `null` を返してください。
+- 毎フレームの読み取り関数はゲームの状態を変更せず、操作は `Click`、`Select`、`SetExpanded`、`Scroll` にゲーム本来の処理を渡します。葉では `Expanded` を省きます。座標が分かる行には物理ピクセルの `Bounds` を設定できます。未指定なら v3 の座標は未知です。
+- `Key` はパネル内で一意のモデルキーです。並べ替えやラベル変更時に維持します。`Instance` は同じ実体を表す参照です。行の差し替えやポップアップの再表示時は新しい参照にします。親の差し替えも古い要求を無効にします。
+- `menu` の下に `menuitem`、その下にサブメニューの `menu` を置けます。チェック項目だけ `Checked` を指定します。`dialog` の下には `text`、`button`、追加の `dialog` を置けます。表示中のモーダルには `Modal = true` を指定します。
+- `Policy` で Player の公開範囲と操作を制限できます。v2 ではツリーと各行は操作できないパネルになります。テストからは [v3 対応のロケーター](../../docs/composite-ui.ja.md)を使います。
+
+[操作テスト](../../bindings/dotnet/tests/Gua.Stride.Tests/StrideUiAdapterTests.cs)の `DeleteFlowUsesTheSelectedModelAndCorrelatesCancelAndConfirm` に、行の選択、削除メニュー、取消と確定をつなぐ例があります。

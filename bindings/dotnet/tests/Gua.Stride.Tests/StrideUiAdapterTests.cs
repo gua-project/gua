@@ -123,6 +123,288 @@ public sealed class StrideUiAdapterTests
         Assert.That(visible.GetProperty("revision").GetUInt64(), Is.GreaterThan(player.GetProperty("revision").GetUInt64()));
     }
 
+    private JsonElement Extended() => JsonSerializer.Deserialize<JsonElement>(adapter.Runtime.GetUiTreeV3Json());
+
+    [Test]
+    public void RegisteredTreeUsesV3LocatorsAndPreservesIdentityAcrossReordering()
+    {
+        var expanded = false;
+        var transitions = 0;
+        var selections = 0;
+        var folder = new object();
+        var key = new string('界', 90);
+        var reverse = false;
+        var saved = new StrideUiNode(key, "treeitem", "Save 7", new object()) { Select = () => selections++ };
+        var other = new StrideUiNode("other", "treeitem", "Save 8", new object());
+        using var registration = adapter.RegisterComposite(panel, () => new("saves", "tree", "Saves", panel)
+        {
+            Children = [new("a/b~c", "treeitem", "Folder", folder)
+            {
+                Expanded = expanded, SetExpanded = value => { transitions++; expanded = value; },
+                Children = reverse ? [other, saved] : [saved, other]
+            }]
+        });
+        Frame();
+        using var client = Connect();
+        Assert.That(client.GetVersion().Capabilities, Is.SupersetOf(new[]
+            { "semantic_ui_tree_v3", "ui_tree_items_v1", "ui_popup_menu_v1", "ui_dialog_v1" }));
+        var legacy = JsonSerializer.Deserialize<JsonElement>(client.GetUiTreeJson());
+        Assert.That(legacy.GetProperty("schemaVersion").GetInt32(), Is.EqualTo(2));
+        var fallback = legacy.GetProperty("nodes").EnumerateArray().Single(n => n.GetProperty("label").GetString() == "Folder");
+        Assert.That(fallback.GetProperty("role").GetString(), Is.EqualTo("panel"));
+        Assert.That(fallback.GetProperty("actions").GetArrayLength(), Is.Zero);
+        var query = GuaAssertions.Query(client);
+        var branch = query.ByRole("treeitem", "Folder");
+        var id = branch.WhereExpanded(false).Get().Id;
+        Assert.That(id, Does.EndWith("/a~1b~0c"));
+        var file = query.Within(id).ByRole("treeitem", "Save 7");
+        var row = file.Get().Id;
+        Assert.That(adapter.Runtime.EnqueueAction(new(GuaActionType.Select, row, row), out var rejected),
+            Is.EqualTo(GuaActionError.Hidden));
+        Assert.That(rejected, Is.Zero);
+        var receipts = new HashSet<ulong>();
+        void Complete(Task<GuaActionEvent> pending, GuaActionType action, string node)
+        {
+            Frame();
+            var result = pending.GetAwaiter().GetResult();
+            Assert.That(result.RequestId, Is.Positive);
+            Assert.That(receipts.Add(result.RequestId), Is.True);
+            Assert.That((result.Succeeded, result.Action, result.NodeId), Is.EqualTo((true, action, node)));
+            Frame();
+        }
+        Complete(branch.ExpandAsync(), GuaActionType.Expand, id);
+        Complete(branch.ExpandAsync(), GuaActionType.Expand, id);
+        reverse = true;
+        Frame();
+        Assert.That(file.Get().Id, Is.EqualTo(row));
+        Complete(file.SelectAsync(), GuaActionType.Select, row);
+        Complete(branch.CollapseAsync(), GuaActionType.Collapse, id);
+        Assert.That((expanded, transitions, selections), Is.EqualTo((false, 2, 1)));
+        Assert.That(client.GetContextStatus().UnconsumedEventCount, Is.Zero);
+    }
+
+    [Test]
+    public void MenuSessionReplacementAndUnregistrationInvalidateQueuedCommands()
+    {
+        var calls = 0;
+        var session = new object();
+        var command = new StrideUiNode("delete", "menuitem", "Delete", new object()) { Click = () => calls++ };
+        var opened = false;
+        using var handle = adapter.RegisterComposite(panel, () => new("menu", "menu", "Actions", session)
+        {
+            Children = [new("more", "menuitem", "More", panel)
+            {
+                Click = () => opened = true,
+                Children = [new("sub", "menu", "Submenu", panel) { Visible = opened, Children = [command] }]
+            }]
+        });
+        Assert.Throws<InvalidOperationException>(() => adapter.RegisterComposite(panel, () => null));
+        Frame();
+        string Find(string label) => Id(Extended().GetProperty("nodes").EnumerateArray()
+            .Single(n => n.GetProperty("label").GetString() == label));
+        var node = Find("Delete");
+        Assert.That(adapter.Runtime.EnqueueAction(new(GuaActionType.Click, node), out _), Is.EqualTo(GuaActionError.Hidden));
+        var more = Find("More");
+        var open = Enqueue(new(GuaActionType.Click, more));
+        Frame();
+        ExpectResult(open, more, GuaActionType.Click, GuaActionError.None);
+        Frame();
+        var click = new GuaActionRequest(GuaActionType.Click, node);
+        var stale = Enqueue(click);
+        session = new object();
+        Frame();
+        ExpectResult(stale, node, click.Action, GuaActionError.NodeNotFound);
+        Assert.That(calls, Is.Zero);
+        var valid = Enqueue(click);
+        Frame();
+        ExpectResult(valid, node, click.Action, GuaActionError.None);
+        var retired = Enqueue(click);
+        handle.Dispose();
+        Frame();
+        ExpectResult(retired, node, click.Action, GuaActionError.NodeNotFound);
+        Assert.That(calls, Is.EqualTo(1));
+        Assert.That(Single(Snapshot(), "button").GetProperty("label").GetString(), Is.EqualTo("Increment"));
+    }
+
+    [Test]
+    public void NativeModalBlocksQueuedBackgroundClickAndRoutesOnlyTheDialogButton()
+    {
+        var calls = 0;
+        var ok = new Button { Name = "Increment" };
+        var modal = new ModalElement { Name = "Confirm", IsModal = true, Content = ok };
+        ok.Click += (_, _) => calls++;
+        button.Click += (_, _) => calls += 10;
+        Frame();
+        var background = Id(Single(Snapshot(), "button"));
+        var queued = Enqueue(new(GuaActionType.Click, background));
+        panel.Children.Add(modal);
+        Frame();
+        ExpectResult(queued, background, GuaActionType.Click, GuaActionError.Disabled);
+        var tree = Extended();
+        var dialog = Single(tree, "dialog");
+        Assert.That(dialog.GetProperty("state").GetProperty("modal").GetBoolean(), Is.True);
+        var confirm = Id(tree.GetProperty("nodes").EnumerateArray().Single(n =>
+            n.TryGetProperty("parentId", out var parent) && parent.GetString() == Id(dialog)));
+        var click = Enqueue(new(GuaActionType.Click, confirm));
+        Frame();
+        ExpectResult(click, confirm, GuaActionType.Click, GuaActionError.None);
+        Assert.That(calls, Is.EqualTo(1));
+        modal.IsModal = false;
+        Frame();
+        var resumed = Enqueue(new(GuaActionType.Click, background));
+        Frame();
+        ExpectResult(resumed, background, GuaActionType.Click, GuaActionError.None);
+        Assert.That(calls, Is.EqualTo(11));
+    }
+
+    [Test]
+    public void PrivateAndRevokedCommandsNeverReachTheProvider()
+    {
+        var calls = 0;
+        var policy = new GuaAgentPolicy();
+        using var handle = adapter.RegisterComposite(panel, () => new("menu", "menu", "Commands", panel)
+        {
+            Children = [new("secret", "menuitem", "Secret", button) { Policy = policy, Click = () => calls++ }]
+        });
+        Frame();
+        var node = Id(Single(Extended(), "menuitem"));
+        var click = new GuaActionRequest(GuaActionType.Click, node);
+        Assert.That(adapter.Runtime.EnqueuePlayerAction(click, out var id), Is.EqualTo(GuaActionError.None));
+        Assert.That(id, Is.Positive);
+        policy = new(AllowedActions: []);
+        Frame();
+        ExpectResult(id, node, click.Action, GuaActionError.Unsupported);
+        policy = new(GuaAgentExposure.Private);
+        Frame();
+        Assert.That(adapter.Runtime.GetPlayerUiTreeV3Json(), Does.Not.Contain("Secret"));
+        Assert.That(adapter.Runtime.EnqueuePlayerAction(click, out var denied), Is.EqualTo(GuaActionError.NodeNotFound));
+        Assert.That(denied, Is.Zero);
+        Assert.That(calls, Is.Zero);
+    }
+
+
+    [Test]
+    public void DeleteFlowUsesTheSelectedModelAndCorrelatesCancelAndConfirm()
+    {
+        var tree = new Grid();
+        var menu = new Grid();
+        var dialog = new Grid();
+        panel.Children.Add(tree);
+        panel.Children.Add(menu);
+        panel.Children.Add(dialog);
+        var saves = new[] { "Save 7", "Save 8" }.ToList();
+        string? selected = null;
+        object? popup = null;
+        object? confirmation = null;
+        using var rows = adapter.RegisterComposite(tree, () => new("tree", "tree", "Saves", tree)
+        {
+            Children = saves.Select(name => new StrideUiNode(name, "treeitem", name, name)
+            {
+                Selected = name == selected, Select = () => { selected = name; popup = new object(); }
+            }).ToArray()
+        });
+        using var commands = adapter.RegisterComposite(menu, () => popup == null ? null :
+            new("file", "menu", "File", popup)
+            {
+                Children = [new("delete", "menuitem", "Delete", menu)
+                {
+                    Click = () => { popup = null; confirmation = new object(); }
+                }]
+            });
+        using var overlay = adapter.RegisterComposite(dialog, () => confirmation == null ? null :
+            new("dialog", "dialog", "Delete save?", confirmation)
+            {
+                Modal = true,
+                Children = [
+                    new("body", "text", selected!, dialog),
+                    new("cancel", "button", "Cancel", dialog) { Click = () => confirmation = null },
+                    new("confirm", "button", "OK", dialog)
+                    {
+                        Click = () => { saves.Remove(selected!); confirmation = null; }
+                    }
+                ]
+            });
+        Frame();
+        using var client = Connect();
+        var query = GuaAssertions.Query(client);
+        var ids = new HashSet<ulong>();
+        void Apply(GuaLocatorQuery locator, GuaActionType action)
+        {
+            var target = locator.Get().Id;
+            var pending = action == GuaActionType.Click ? locator.ClickAsync() : locator.SelectAsync();
+            Frame();
+            var result = pending.GetAwaiter().GetResult();
+            Assert.That(result.RequestId, Is.Positive);
+            Assert.That(ids.Add(result.RequestId), Is.True);
+            Assert.That((result.Succeeded, result.NodeId, result.Action), Is.EqualTo((true, target, action)));
+            Frame();
+        }
+        foreach (var answer in new[] { "Cancel", "OK" })
+        {
+            Apply(query.ByRole("treeitem", "Save 7"), GuaActionType.Select);
+            Apply(query.ByRole("menuitem", "Delete"), GuaActionType.Click);
+            var scope = query.Within(query.ByRole("dialog", "Delete save?").WhereModal(true).Get().Id);
+            scope.ByRole("text", "Save 7").AssertCount(1);
+            Apply(scope.ByRole("button", answer), GuaActionType.Click);
+            query.ByRole("dialog", "Delete save?").AssertCount(0);
+            query.ByRole("treeitem", "Save 7").AssertCount(answer == "Cancel" ? 1 : 0);
+            query.ByRole("treeitem", "Save 8").AssertCount(1);
+        }
+        Assert.That(ids, Has.Count.EqualTo(6));
+        Assert.That(client.GetContextStatus().IsClean, Is.True);
+    }
+
+    [Test]
+    public void DuplicateKeysCannotPublishPartialStateOrDispatchAnAction()
+    {
+        var duplicate = false;
+        var calls = 0;
+        var command = new StrideUiNode("pin", "menuitem", "Pin", button) { Click = () => calls++ };
+        using var handle = adapter.RegisterComposite(panel, () => new("menu", "menu", "Commands", panel)
+        {
+            Children = duplicate ? [command, command] : [command]
+        });
+        Frame();
+        var before = Extended();
+        var node = Id(Single(before, "menuitem"));
+        var id = Enqueue(new(GuaActionType.Click, node));
+        duplicate = true;
+        Assert.Throws<ArgumentException>(Frame);
+        Assert.That(Extended().GetRawText(), Is.EqualTo(before.GetRawText()));
+        Assert.That(calls, Is.Zero);
+        duplicate = false;
+        Frame();
+        ExpectResult(id, node, GuaActionType.Click, GuaActionError.None);
+        Assert.That(calls, Is.EqualTo(1));
+    }
+
+
+    [Test]
+    public void HigherModalWinsEvenWhenAddedFirst()
+    {
+        var front = new ModalElement { Name = "Front", IsModal = true, Content = new Button { Name = "OK" } };
+        var back = new ModalElement { Name = "Back", IsModal = true, Content = new Button { Name = "OK" } };
+        front.SetPanelZIndex(4);
+        panel.Children.Add(front);
+        panel.Children.Add(back);
+        Frame();
+        var nodes = Extended().GetProperty("nodes").EnumerateArray().ToArray();
+        string Ok(string label)
+        {
+            var dialog = Id(nodes.Single(n => n.GetProperty("label").GetString() == label));
+            return Id(nodes.Single(n => n.TryGetProperty("parentId", out var p) && p.GetString() == dialog));
+        }
+        var lower = Ok("Back");
+        var upper = Ok("Front");
+        Assert.That(adapter.Runtime.EnqueueAction(new(GuaActionType.Click, lower), out var denied),
+            Is.EqualTo(GuaActionError.Disabled));
+        Assert.That(denied, Is.Zero);
+        var id = Enqueue(new(GuaActionType.Click, upper));
+        Frame();
+        ExpectResult(id, upper, GuaActionType.Click, GuaActionError.None);
+    }
+
+
     private GuaWebSocketContext Connect()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
