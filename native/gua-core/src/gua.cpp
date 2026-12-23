@@ -1,5 +1,6 @@
 #include "gua/gua.h"
 #include "build_info.hpp"
+#include "ui_capabilities.hpp"
 #include "gua/semantic_lint.h"
 #include "input_targets.hpp"
 #include "input_value_schema.hpp"
@@ -91,6 +92,11 @@ struct Node {
     double scroll_x = 0, scroll_y = 0, scroll_max_x = 0, scroll_max_y = 0;
     double range_value = 0, range_min = 0, range_max = 0;
     long long selected_index = -1;
+    uint64_t actions = gua_ui::legacy(role);
+    uint64_t lifetime = 0;
+    bool expanded = false;
+    bool modal = false;
+    bool bounds_unknown = false;
     AgentPolicy agent_policy;
     std::unordered_set<std::string> omitted_fields;
 };
@@ -153,6 +159,11 @@ struct ActionRequest {
     unsigned long long trace_epoch = 0;
     unsigned long long owner_id = 0;
     unsigned long long guard_revision = 0;
+    uint64_t lifetime = 0;
+    int invalidated = 0;
+    // Player authorizes an implicit key against one focused binding. Keep the
+    // wire node_id empty for correlation, including failed completions.
+    std::string focused_id;
 };
 
 struct LogEntry {
@@ -442,29 +453,7 @@ static_assert(action_id_capacity == sizeof(gua_event_v2_t::node_id));
 
 bool supports_action(const Node& node, int action)
 {
-    if (action == GUA_ACTION_PRESS_KEY) {
-        return node.role == "textbox";
-    }
-    if (action == GUA_ACTION_FOCUS) {
-        return node.role == "button" || node.role == "checkbox" || node.role == "radio" || node.role == "tab" ||
-            node.role == "textbox" || node.role == "slider" || node.role == "combobox" || node.role == "list";
-    }
-    if (action == GUA_ACTION_CLICK) {
-        return node.role == "button" || node.role == "checkbox" || node.role == "radio" || node.role == "tab";
-    }
-    if (action == GUA_ACTION_SET_VALUE) {
-        return node.role == "textbox" || node.role == "slider";
-    }
-    if (action == GUA_ACTION_SET_CHECKED) {
-        return node.role == "checkbox" || node.role == "radio";
-    }
-    if (action == GUA_ACTION_SELECT) {
-        return node.role == "combobox" || node.role == "list" || node.role == "listitem" || node.role == "tablist" || node.role == "tab";
-    }
-    if (action == GUA_ACTION_SCROLL) {
-        return node.role == "list" || node.role == "scrollarea";
-    }
-    return false;
+    return (node.actions & gua_ui::bit(action)) != 0;
 }
 
 bool policy_allows_action(const Node& node, int action)
@@ -484,7 +473,8 @@ bool valid_field_path(std::string_view path, bool world)
     return path == "label" || path == "text" || path == "value" || path == "bounds.x" ||
         path == "bounds.y" || path == "bounds.w" || path == "bounds.h" ||
         path == "state.focused" || path == "state.hovered" || path == "state.pressed" ||
-        path == "state.checked" || path == "state.selected" || path == "state.caretPosition" ||
+        path == "state.checked" || path == "state.selected" || path == "state.expanded" ||
+        path == "state.modal" || path == "state.caretPosition" ||
         path == "state.selectionStart" || path == "state.selectionEnd" || path == "state.scrollX" ||
         path == "state.scrollY" || path == "state.scrollMaxX" || path == "state.scrollMaxY" ||
         path == "state.rangeValue" || path == "state.rangeMin" || path == "state.rangeMax" || path == "state.selectedIndex";
@@ -499,7 +489,7 @@ bool valid_rule_mode(std::string_view path, int mode, int replacement_type, bool
     if (path.starts_with("state.")) {
         if (world) return replacement_type >= GUA_WORLD_VALUE_NULL && replacement_type <= GUA_WORLD_VALUE_BOOLEAN;
         const auto key = path.substr(6);
-        const bool boolean = key == "focused" || key == "hovered" || key == "pressed" || key == "checked" || key == "selected";
+        const bool boolean = key == "focused" || key == "hovered" || key == "pressed" || key == "checked" || key == "selected" || key == "expanded" || key == "modal";
         return replacement_type == (boolean ? GUA_WORLD_VALUE_BOOLEAN : GUA_WORLD_VALUE_NUMBER);
     }
     const bool numeric = path.starts_with("bounds.") || path.starts_with("position.");
@@ -658,6 +648,8 @@ void apply_node_policy(Node& node)
                 else if (key == "hovered") { node.known_mask &= ~GUA_NODE_KNOWN_HOVERED; node.hovered = false; }
                 else if (key == "pressed") { node.known_mask &= ~GUA_NODE_KNOWN_PRESSED; node.pressed = false; }
                 else if (key == "checked") { node.known_mask &= ~GUA_NODE_KNOWN_CHECKED; node.checked = false; }
+                else if (key == "expanded") { node.known_mask &= ~GUA_NODE_KNOWN_EXPANDED; node.expanded = false; }
+                else if (key == "modal") { node.known_mask &= ~GUA_NODE_KNOWN_MODAL; node.modal = false; }
                 else if (key == "selected") { node.known_mask &= ~GUA_NODE_KNOWN_SELECTED; node.selected = false; }
                 else if (key == "caretPosition") { node.known_mask &= ~GUA_NODE_KNOWN_CARET_POSITION; node.caret_position = 0; }
                 else if (key == "selectionStart") node.selection_start = 0;
@@ -681,6 +673,8 @@ void apply_node_policy(Node& node)
                 else if (key == "hovered") node.known_mask |= GUA_NODE_KNOWN_HOVERED;
                 else if (key == "pressed") node.known_mask |= GUA_NODE_KNOWN_PRESSED;
                 else if (key == "checked") node.known_mask |= GUA_NODE_KNOWN_CHECKED;
+                else if (key == "expanded") node.known_mask |= GUA_NODE_KNOWN_EXPANDED;
+                else if (key == "modal") node.known_mask |= GUA_NODE_KNOWN_MODAL;
                 else if (key == "selected") node.known_mask |= GUA_NODE_KNOWN_SELECTED;
                 else if (key == "caretPosition") node.known_mask |= GUA_NODE_KNOWN_CARET_POSITION;
                 else if (key == "selectionStart" || key == "selectionEnd") {
@@ -700,9 +694,10 @@ void apply_node_policy(Node& node)
                 else if (key == "rangeMax") node.known_mask |= GUA_NODE_KNOWN_RANGE_MAX;
                 else if (key == "selectedIndex") node.known_mask |= GUA_NODE_KNOWN_SELECTED_INDEX;
             }
-            const bool boolean = key == "focused" || key == "hovered" || key == "pressed" || key == "checked" || key == "selected";
+            const bool boolean = key == "focused" || key == "hovered" || key == "pressed" || key == "checked" || key == "selected" || key == "expanded" || key == "modal";
             if (boolean) {
-                bool* value = key == "focused" ? &node.focused : key == "hovered" ? &node.hovered : key == "pressed" ? &node.pressed : key == "checked" ? &node.checked : &node.selected;
+                bool* value = key == "focused" ? &node.focused : key == "hovered" ? &node.hovered : key == "pressed" ? &node.pressed : key == "checked" ? &node.checked :
+                    key == "expanded" ? &node.expanded : key == "modal" ? &node.modal : &node.selected;
                 if (rule.mode == GUA_AGENT_FIELD_REDACT) *value = false;
                 else if (rule.mode == GUA_AGENT_FIELD_REPLACE) *value = rule.bool_value;
             } else {
@@ -746,7 +741,8 @@ std::vector<Node> project_nodes(const std::vector<Node>& nodes, int profile)
 }
 
 int action_authorization_error(
-    const std::vector<Node>& nodes, std::string_view node_id, int action, int observation_profile)
+    const std::vector<Node>& nodes, std::string_view node_id, int action, int observation_profile,
+    std::string* focused_id = nullptr)
 {
     const auto authorized = project_nodes(nodes, observation_profile);
     const Node* target = nullptr;
@@ -762,6 +758,7 @@ int action_authorization_error(
             target = &node;
         }
         if (target == nullptr) return GUA_ACTION_ERROR_NODE_NOT_FOUND;
+        if (focused_id != nullptr) *focused_id = target->id;
     } else {
         return GUA_ACTION_ACCEPTED;
     }
@@ -1135,16 +1132,7 @@ std::string build_world_query_v2_json(const std::vector<WorldObject>& source, co
 
 const char* action_name(int action)
 {
-    switch (action) {
-    case GUA_ACTION_CLICK: return "click";
-    case GUA_ACTION_FOCUS: return "focus";
-    case GUA_ACTION_SET_VALUE: return "set_value";
-    case GUA_ACTION_SET_CHECKED: return "set_checked";
-    case GUA_ACTION_SELECT: return "select";
-    case GUA_ACTION_SCROLL: return "scroll";
-    case GUA_ACTION_PRESS_KEY: return "press_key";
-    default: return "";
-    }
+    return gua_ui::name(action);
 }
 
 } // namespace
@@ -1749,7 +1737,7 @@ bool owner_requires_game_input_cleanup(const gua_context_t& ctx, unsigned long l
 }
 
 std::string build_semantic_snapshot_json(const std::string& screen, const std::vector<Node>& nodes,
-    bool apply_action_policy, uint64_t supported_ui_actions)
+    bool apply_action_policy, uint64_t supported_ui_actions, bool extended = false)
 {
     std::string json = "{\"screen\":\"" + escape_json(screen) + "\",\"nodes\":[";
 
@@ -1763,7 +1751,8 @@ std::string build_semantic_snapshot_json(const std::string& screen, const std::v
         if ((node.known_mask & GUA_NODE_KNOWN_PARENT_ID) != 0U) {
             json += ",\"parentId\":\"" + escape_json(node.parent_id) + "\"";
         }
-        json += ",\"role\":\"" + escape_json(node.role) + "\"";
+        const bool fallback = !extended && gua_ui::tree_role(node.role);
+        json += ",\"role\":\"" + escape_json(fallback ? "panel" : node.role) + "\"";
         if (!node.omitted_fields.contains("label")) json += ",\"label\":\"" + escape_json(node.label) + "\"";
         if ((node.known_mask & GUA_NODE_KNOWN_TEXT) != 0U) {
             json += ",\"text\":\"" + escape_json(node.text) + "\"";
@@ -1778,7 +1767,7 @@ std::string build_semantic_snapshot_json(const std::string& screen, const std::v
         json += ",\"bounds\":{";
         bool wrote_bound = false;
         const auto append_bound = [&](const char* name, float value) {
-            if (node.omitted_fields.contains(std::string("bounds.") + name)) return;
+            if (node.bounds_unknown || node.omitted_fields.contains(std::string("bounds.") + name)) return;
             char number[48]; std::snprintf(number, sizeof(number), "%.3f", value);
             if (wrote_bound) json += ',';
             json += "\"" + std::string(name) + "\":" + number; wrote_bound = true;
@@ -1788,11 +1777,13 @@ std::string build_semantic_snapshot_json(const std::string& screen, const std::v
         json += "}";
         const unsigned long long boolean_state_mask =
             GUA_NODE_KNOWN_FOCUSED | GUA_NODE_KNOWN_HOVERED | GUA_NODE_KNOWN_PRESSED |
-            GUA_NODE_KNOWN_CHECKED | GUA_NODE_KNOWN_SELECTED;
+            GUA_NODE_KNOWN_CHECKED | GUA_NODE_KNOWN_SELECTED |
+            (extended ? (GUA_NODE_KNOWN_EXPANDED | GUA_NODE_KNOWN_MODAL) : 0);
         const unsigned long long detailed_state_mask = GUA_NODE_KNOWN_CARET_POSITION | GUA_NODE_KNOWN_SELECTION |
             GUA_NODE_KNOWN_SCROLL | GUA_NODE_KNOWN_SCROLL_MAX | GUA_NODE_KNOWN_RANGE_VALUE |
             GUA_NODE_KNOWN_RANGE_MIN | GUA_NODE_KNOWN_RANGE_MAX | GUA_NODE_KNOWN_SELECTED_INDEX;
-        if ((node.known_mask & (boolean_state_mask | detailed_state_mask)) != 0U) {
+        // The v2 panel projection has no tree selection or scroll state.
+        if (!fallback && (node.known_mask & (boolean_state_mask | detailed_state_mask)) != 0U) {
             json += ",\"state\":{";
             bool wrote_state = false;
             const auto append_state = [&](const char* name, bool value) {
@@ -1810,6 +1801,8 @@ std::string build_semantic_snapshot_json(const std::string& screen, const std::v
             if ((node.known_mask & GUA_NODE_KNOWN_PRESSED) != 0U && !node.omitted_fields.contains("state.pressed")) append_state("pressed", node.pressed);
             if ((node.known_mask & GUA_NODE_KNOWN_CHECKED) != 0U && !node.omitted_fields.contains("state.checked")) append_state("checked", node.checked);
             if ((node.known_mask & GUA_NODE_KNOWN_SELECTED) != 0U && !node.omitted_fields.contains("state.selected")) append_state("selected", node.selected);
+            if (extended && (node.known_mask & GUA_NODE_KNOWN_EXPANDED)) append_state("expanded", node.expanded);
+            if (extended && (node.known_mask & GUA_NODE_KNOWN_MODAL)) append_state("modal", node.modal);
             const auto append_number = [&](const char* name, auto value) {
                 if (wrote_state) json += ",";
                 json += "\"" + std::string(name) + "\":" + std::to_string(value);
@@ -1827,9 +1820,9 @@ std::string build_semantic_snapshot_json(const std::string& screen, const std::v
         }
         json += ",\"actions\":[";
         bool wrote_action = false;
-        for (int action = GUA_ACTION_CLICK; action <= GUA_ACTION_PRESS_KEY; ++action) {
+        for (int action = GUA_ACTION_CLICK; action <= GUA_ACTION_COLLAPSE; ++action) {
             if (node.id.size() >= action_id_capacity || (supported_ui_actions & (UINT64_C(1) << action)) == 0) continue;
-            if (!node.enabled || !supports_action(node, action) || (apply_action_policy && !policy_allows_action(node, action))) continue;
+            if (fallback || !node.enabled || !supports_action(node, action) || (apply_action_policy && !policy_allows_action(node, action))) continue;
             if (wrote_action) json += ",";
             json += "\"" + std::string(action_name(action)) + "\"";
             wrote_action = true;
@@ -1855,15 +1848,18 @@ std::string build_ui_tree_json(const gua_context_t& ctx)
         ",\"revision\":" + std::to_string(ctx.revision) + "," + semantic;
 }
 
-std::string build_ui_tree_json(const gua_context_t& ctx, int profile)
+std::string projected_ui_tree_json(const gua_context_t& ctx, int profile, const std::vector<Node>& nodes, bool extended)
 {
-    const auto nodes = project_nodes(ctx.nodes, profile);
-    std::string semantic = build_semantic_snapshot_json(ctx.screen, nodes,
-        profile == GUA_OBSERVATION_PROFILE_PLAYER, ctx.supported_ui_actions);
+    std::string semantic = build_semantic_snapshot_json(ctx.screen, nodes, profile == GUA_OBSERVATION_PROFILE_PLAYER, ctx.supported_ui_actions, extended);
     semantic.erase(semantic.begin());
-    return "{\"schemaVersion\":2,\"sessionEpoch\":" + std::to_string(ctx.session_epoch) +
+    return std::string(extended ? "{\"schemaVersion\":3" : "{\"schemaVersion\":2") + ",\"sessionEpoch\":" + std::to_string(ctx.session_epoch) +
         ",\"frameSequence\":" + std::to_string(ctx.frame_sequence) +
         ",\"revision\":" + std::to_string(profile == GUA_OBSERVATION_PROFILE_PLAYER ? ctx.player_revision : ctx.revision) + "," + semantic;
+}
+
+std::string build_ui_tree_json(const gua_context_t& ctx, int profile, bool extended = false)
+{
+    return projected_ui_tree_json(ctx, profile, project_nodes(ctx.nodes, profile), extended);
 }
 
 void fill_reset_summary(const gua_context_t& ctx, gua_reset_report_t& report)
@@ -2072,18 +2068,80 @@ extern "C" void gua_begin_frame(gua_context_t* ctx, const char* screen)
     ctx->staging_valid = true;
 }
 
+namespace {
+bool validate_bindings(std::vector<Node>& nodes)
+{
+    if (std::none_of(nodes.begin(), nodes.end(), [](const Node& n) { return n.lifetime != 0; })) return true;
+    std::unordered_map<std::string_view, Node*> index;
+    for (auto& node : nodes) {
+        const auto [it, inserted] = index.emplace(node.id, &node);
+        if (!inserted && (node.lifetime || it->second->lifetime)) return false;
+    }
+    for (auto& node : nodes) {
+        if (!node.lifetime) continue;
+        const Node* ancestor = &node;
+        for (size_t depth = 0; !ancestor->parent_id.empty(); ++depth) {
+            const auto parent = index.find(ancestor->parent_id);
+            if (parent == index.end() || depth >= nodes.size()) return false;
+            ancestor = parent->second;
+            if (depth == 0 && ((node.role == "treeitem" && !gua_ui::tree_role(ancestor->role)) ||
+                (node.role == "menuitem" && ancestor->role != "menu"))) return false;
+            if (ancestor->role == "treeitem" && !ancestor->expanded) node.visible = false;
+            if (!ancestor->visible && (ancestor->role == "tree" || ancestor->role == "menu" ||
+                ancestor->role == "menuitem" || ancestor->role == "dialog")) node.visible = false;
+        }
+    }
+    return true;
+}
+
+// A stable child key may occur in successive instances of the same menu,
+// dialog or tree. A request belongs to the entire chain it was scoped to.
+bool same_ui_binding(const std::vector<Node>& previous, const std::vector<Node>& current, const Node& target)
+{
+    const Node* node = &target;
+    for (size_t depth = 0; depth <= current.size(); ++depth) {
+        const auto prior = std::find_if(previous.begin(), previous.end(),
+            [&](const Node& candidate) { return candidate.id == node->id; });
+        if (prior == previous.end() || prior->lifetime != node->lifetime ||
+            prior->role != node->role || prior->parent_id != node->parent_id) return false;
+        if (node->parent_id.empty()) return true;
+        const auto parent = std::find_if(current.begin(), current.end(),
+            [&](const Node& candidate) { return candidate.id == node->parent_id; });
+        if (parent == current.end()) return false;
+        node = &*parent;
+    }
+    return false;
+}
+
+// Include the binding generation in the revision (including guarded dispatch),
+// but never serialize a host instance id or include a private node in Player.
+std::string revision_key(const std::string& screen, const std::vector<Node>& nodes, bool player, uint64_t supported_ui_actions)
+{
+    auto key = build_semantic_snapshot_json(screen, nodes, player, supported_ui_actions, true);
+    for (const auto& node : nodes) {
+        if (node.lifetime) key += "|" + std::to_string(node.id.size()) + ":" + node.id + ":" + std::to_string(node.lifetime);
+    }
+    return key;
+}
+} // namespace
+
 extern "C" void gua_end_frame(gua_context_t* ctx)
 {
+    (void)gua_end_frame_checked_v1(ctx);
+}
+
+extern "C" int gua_end_frame_checked_v1(gua_context_t* ctx)
+{
     if (ctx == nullptr) {
-        return;
+        return 0;
     }
 
     const std::lock_guard lock(ctx->mutex);
-    if (!ctx->frame_in_progress || !ctx->staging_valid) {
+    if (!ctx->frame_in_progress || !ctx->staging_valid || !validate_bindings(ctx->staging_nodes)) {
         ctx->staging_nodes.clear();
         ctx->frame_in_progress = false;
         ctx->staging_valid = true;
-        return;
+        return 0;
     }
     const auto focused_count = std::count_if(ctx->staging_nodes.begin(), ctx->staging_nodes.end(), [](const Node& node) {
         return (node.known_mask & GUA_NODE_KNOWN_FOCUSED) != 0U && node.focused;
@@ -2091,7 +2149,7 @@ extern "C" void gua_end_frame(gua_context_t* ctx)
     if (focused_count > 1) {
         ctx->staging_nodes.clear();
         ctx->frame_in_progress = false;
-        return;
+        return 0;
     }
     const auto player_nodes = project_nodes(ctx->staging_nodes, GUA_OBSERVATION_PROFILE_PLAYER);
     const auto player_focused_count = std::count_if(player_nodes.begin(), player_nodes.end(), [](const Node& node) {
@@ -2100,13 +2158,12 @@ extern "C" void gua_end_frame(gua_context_t* ctx)
     if (player_focused_count > 1) {
         ctx->staging_nodes.clear();
         ctx->frame_in_progress = false;
-        return;
+        return 0;
     }
-    const std::string semantic_snapshot = build_semantic_snapshot_json(ctx->staging_screen, ctx->staging_nodes, false, ctx->supported_ui_actions);
-    const std::string player_semantic_snapshot = build_semantic_snapshot_json(ctx->staging_screen, player_nodes, true, ctx->supported_ui_actions);
+    const std::string semantic_snapshot = revision_key(ctx->staging_screen, ctx->staging_nodes, false, ctx->supported_ui_actions);
+    const std::string player_semantic_snapshot = revision_key(ctx->staging_screen, player_nodes, true, ctx->supported_ui_actions);
     ctx->screen.swap(ctx->staging_screen);
     ctx->nodes.swap(ctx->staging_nodes);
-    ctx->staging_nodes.clear();
     ctx->frame_in_progress = false;
     ++ctx->frame_sequence;
     if (ctx->clock_awaiting_frame_operation_sequence != 0) {
@@ -2122,8 +2179,28 @@ extern "C" void gua_end_frame(gua_context_t* ctx)
         ++ctx->player_revision;
         ctx->previous_player_semantic_snapshot = player_semantic_snapshot;
     }
+    // A removal or loss of access is terminal even if the owner reappears
+    // before the pump gets to the request. Completion stays on the normal queue.
+    for (auto& request : ctx->action_requests) {
+        const bool implicit_key = !request.focused_id.empty();
+        if ((!request.lifetime && !implicit_key) || request.invalidated) continue;
+        const auto& view = request.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER ? player_nodes : ctx->nodes;
+        const auto& target_id = implicit_key ? request.focused_id : request.node_id;
+        const auto found = std::find_if(view.begin(), view.end(), [&](const Node& n) { return n.id == target_id; });
+        if (found == view.end() || found->lifetime != request.lifetime || found->role != request.role ||
+            (implicit_key && (!(found->known_mask & GUA_NODE_KNOWN_FOCUSED) || !found->focused)) ||
+            (request.lifetime && !same_ui_binding(ctx->staging_nodes, ctx->nodes, *found)))
+            request.invalidated = GUA_ACTION_ERROR_NODE_NOT_FOUND;
+        else if (!found->visible) request.invalidated = GUA_ACTION_ERROR_HIDDEN;
+        else if (!found->enabled) request.invalidated = GUA_ACTION_ERROR_DISABLED;
+        else if (!supports_action(*found, request.action) ||
+            (request.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && !policy_allows_action(*found, request.action)))
+            request.invalidated = GUA_ACTION_ERROR_UNSUPPORTED;
+    }
+    ctx->staging_nodes.clear();
     observe_frame(*ctx, true);
     ctx->json_cache.clear();
+    return 1;
 }
 
 extern "C" void gua_register_node(
@@ -2246,6 +2323,69 @@ extern "C" int gua_register_node_v4(gua_context_t* ctx, const gua_node_descripto
     return 1;
 }
 
+extern "C" uint64_t gua_ui_action_preset_v1(const char* role, uint64_t known_mask)
+{
+    return role ? gua_ui::preset(role, known_mask) : 0;
+}
+
+extern "C" int gua_compose_ui_actions_v1(const char* role, uint64_t known_mask, const int* actions,
+    uint32_t count, uint64_t* out_mask)
+{
+    if (!out_mask || !role || !gua_ui::known_role(role) || (count && !actions) || count > GUA_ACTION_COLLAPSE) return 0;
+    const auto allowed = gua_ui::preset(role, known_mask);
+    uint64_t result = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto bit = gua_ui::bit(actions[i]);
+        if (!(allowed & bit) || (result & bit)) return 0;
+        result |= bit;
+    }
+    *out_mask = result;
+    return 1;
+}
+
+extern "C" int gua_register_node_v5(gua_context_t* ctx, const gua_node_descriptor_v5_t* descriptor)
+{
+    if (!ctx) return 0;
+    const std::lock_guard lock(ctx->mutex);
+    AgentPolicy policy;
+    if (!descriptor || descriptor->struct_size < sizeof(*descriptor) ||
+        descriptor->base.struct_size < sizeof(descriptor->base) || !descriptor->lifetime ||
+        !copy_agent_policy(descriptor->base.agent_policy, policy, false) ||
+        !register_node_v3_locked(*ctx, &descriptor->base.base)) {
+        ctx->staging_valid = false;
+        return 0;
+    }
+    Node& node = ctx->staging_nodes.back();
+    const auto boolean = [](int v) { return v == 0 || v == 1; };
+    if (node.id.empty() || node.id.size() >= sizeof(gua_action_request_t::node_id) || !gua_ui::known_role(node.role) ||
+        node.known_mask >= (uint64_t(GUA_NODE_KNOWN_MODAL) << 1) ||
+        (node.parent_id.empty() != ((node.known_mask & GUA_NODE_KNOWN_PARENT_ID) == 0)) ||
+        ((node.role == "treeitem" || node.role == "menuitem") && node.parent_id.empty()) ||
+        (descriptor->action_mask & ~gua_ui::preset(node.role, node.known_mask)) ||
+        ((node.known_mask & GUA_NODE_KNOWN_EXPANDED) && node.role != "treeitem") ||
+        ((node.known_mask & GUA_NODE_KNOWN_MODAL) && node.role != "dialog") ||
+        !boolean(descriptor->expanded) || !boolean(descriptor->modal) || !boolean(descriptor->bounds_unknown) ||
+        !std::isfinite(node.bounds.x) || !std::isfinite(node.bounds.y) || !std::isfinite(node.bounds.w) ||
+        !std::isfinite(node.bounds.h) || node.bounds.w < 0 || node.bounds.h < 0) {
+        ctx->staging_valid = false;
+        return 0;
+    }
+    for (const auto& rule : policy.field_rules) {
+        if ((rule.path == "state.expanded" && node.role != "treeitem") ||
+            (rule.path == "state.modal" && node.role != "dialog")) {
+            ctx->staging_valid = false;
+            return 0;
+        }
+    }
+    node.agent_policy = std::move(policy);
+    node.actions = descriptor->action_mask;
+    node.lifetime = descriptor->lifetime;
+    node.expanded = descriptor->expanded && (node.known_mask & GUA_NODE_KNOWN_EXPANDED);
+    node.modal = descriptor->modal != 0;
+    node.bounds_unknown = descriptor->bounds_unknown != 0;
+    return 1;
+}
+
 extern "C" const char* gua_get_ui_tree_json(gua_context_t* ctx)
 {
     if (ctx == nullptr) {
@@ -2279,6 +2419,18 @@ extern "C" int gua_copy_ui_tree_json_for_profile(gua_context_t* ctx, int observa
     return copy_json_string(build_ui_tree_json(*ctx, observation_profile), out_json, out_json_size);
 }
 
+extern "C" int gua_copy_ui_tree_v3_json(gua_context_t* ctx, char* out_json, int out_json_size)
+{
+    return gua_copy_ui_tree_v3_json_for_profile(ctx, GUA_DEFAULT_OBSERVATION_PROFILE, out_json, out_json_size);
+}
+
+extern "C" int gua_copy_ui_tree_v3_json_for_profile(gua_context_t* ctx, int profile, char* out_json, int out_json_size)
+{
+    if (!ctx || !gua_build_profile_allowed(profile)) return 0;
+    const std::lock_guard lock(ctx->mutex);
+    return copy_json_string(build_ui_tree_json(*ctx, profile, true), out_json, out_json_size);
+}
+
 extern "C" int gua_semantic_lint_analyze(gua_context_t* ctx, const gua_semantic_lint_options_v1_t* options,
     gua_semantic_lint_report_t** out_report)
 {
@@ -2290,7 +2442,9 @@ extern "C" int gua_semantic_lint_analyze(gua_context_t* ctx, const gua_semantic_
     try {
         const std::lock_guard lock(ctx->mutex);
         const auto profile = options->observation_profile;
-        const auto ui = build_ui_tree_json(*ctx, profile);
+        const auto nodes = project_nodes(ctx->nodes, profile);
+        const bool extended = std::any_of(nodes.begin(), nodes.end(), [](const Node& n) { return n.lifetime != 0; });
+        const auto ui = projected_ui_tree_json(*ctx, profile, nodes, extended);
         const auto world = options->include_world ? build_world_tree_json(ctx->world_scene, ctx->world_objects, ctx->session_epoch,
             ctx->world_frame_sequence, profile == GUA_OBSERVATION_PROFILE_PLAYER ? ctx->player_world_revision : ctx->world_revision, profile) : "";
         return gua_semantic_lint_analyze_snapshots(ui.c_str(), options->include_world ? world.c_str() : nullptr, profile, out_report);
@@ -3118,13 +3272,13 @@ static int enqueue_action(gua_context_t* ctx, const gua_action_request_descripto
     int observation_profile, uint64_t* out_request_id, uint64_t owner_id = 0, uint64_t epoch = 0, uint64_t revision = 0)
 {
     if (ctx == nullptr || descriptor == nullptr || descriptor->struct_size < sizeof(gua_action_request_descriptor_t) ||
-        descriptor->action < GUA_ACTION_CLICK || descriptor->action > GUA_ACTION_PRESS_KEY ||
+        descriptor->action < GUA_ACTION_CLICK || descriptor->action > GUA_ACTION_COLLAPSE ||
         (!gua_build_profile_allowed(observation_profile))) {
         return GUA_ACTION_ERROR_INVALID_ARGUMENT;
     }
 
     const std::string node_id = descriptor->node_id != nullptr ? descriptor->node_id : "";
-    const std::string value = descriptor->value != nullptr ? descriptor->value : "";
+    std::string value = descriptor->value != nullptr ? descriptor->value : "";
     const std::string key = descriptor->key != nullptr ? descriptor->key : "";
 	if ((descriptor->action != GUA_ACTION_PRESS_KEY && node_id.empty()) ||
 		(descriptor->action == GUA_ACTION_PRESS_KEY && key.empty()) ||
@@ -3147,29 +3301,39 @@ static int enqueue_action(gua_context_t* ctx, const gua_action_request_descripto
         const auto node = std::find_if(authorized.begin(), authorized.end(),
             [&](const Node& candidate) { return candidate.id == node_id; });
         if (node == authorized.end()) return GUA_ACTION_ERROR_NODE_NOT_FOUND;
-        if (node->role != "listitem" && node->role != "tab")
-            return GUA_ACTION_ERROR_INVALID_VALUE;
+        if (node->role == "treeitem") value = node_id;
+        else if (node->role != "listitem" && node->role != "tab") return GUA_ACTION_ERROR_INVALID_VALUE;
     }
-    const int authorization = action_authorization_error(ctx->nodes, node_id, descriptor->action, observation_profile);
+    std::string focused_id;
+    const int authorization = action_authorization_error(ctx->nodes, node_id, descriptor->action, observation_profile, &focused_id);
     if (authorization != GUA_ACTION_ACCEPTED) return authorization;
     if ((ctx->supported_ui_actions & (UINT64_C(1) << descriptor->action)) == 0) return GUA_ACTION_ERROR_UNSUPPORTED;
     if (node_id.size() >= action_id_capacity) return GUA_ACTION_ERROR_INVALID_VALUE;
 
-    const unsigned long long request_id = ctx->next_request_id++;
+    if ((descriptor->action == GUA_ACTION_EXPAND || descriptor->action == GUA_ACTION_COLLAPSE) &&
+        (!key.empty() || !value.empty() || descriptor->delta_x || descriptor->delta_y ||
+         descriptor->modifiers || descriptor->bool_value || descriptor->scroll_unit || descriptor->sensitive))
+        return GUA_ACTION_ERROR_INVALID_VALUE;
+    uint64_t lifetime = 0;
     AgentPolicy request_policy;
     std::string request_role;
-    if (observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && !node_id.empty()) {
+    const auto& target_id = node_id.empty() ? focused_id : node_id;
+    if (!target_id.empty()) {
         const auto source = std::find_if(ctx->nodes.begin(), ctx->nodes.end(),
-            [&](const Node& node) { return node.id == node_id; });
+            [&](const Node& node) { return node.id == target_id; });
         if (source != ctx->nodes.end()) {
-            request_policy = source->agent_policy;
+            if (source->role == "treeitem" && descriptor->action == GUA_ACTION_SELECT &&
+                !value.empty() && value != node_id) return GUA_ACTION_ERROR_INVALID_VALUE;
+            if (observation_profile == GUA_OBSERVATION_PROFILE_PLAYER) request_policy = source->agent_policy;
             request_role = source->role;
+            lifetime = source->lifetime;
         }
     }
+    const unsigned long long request_id = ctx->next_request_id++;
     ctx->action_requests.push_back(ActionRequest {
         request_id, descriptor->action, node_id, value, descriptor->delta_x, descriptor->delta_y,
         descriptor->bool_value, key, descriptor->modifiers, descriptor->sensitive != 0, descriptor->scroll_unit,
-        observation_profile, request_policy, request_role, ctx->session_epoch, owner_id, revision
+        observation_profile, request_policy, request_role, ctx->session_epoch, owner_id, revision, lifetime, 0, std::move(focused_id)
     });
     if (owner_id != 0) ctx->owned_action_requests.emplace(request_id, owner_id);
     trace_phase(*ctx, "ui", 0, request_id, ctx->session_epoch, "enqueue",
@@ -3241,32 +3405,36 @@ extern "C" int gua_get_action_request_observation_profile(gua_context_t* ctx, ui
     return consumed == ctx->consumed_requests.end() ? -1 : consumed->observation_profile;
 }
 
-static int consume_action_request(gua_context_t* ctx, int action, const char* node_id,
+static int consume_ui_request(gua_context_t* ctx, int action, const char* node_id,
     int current_profile, gua_action_request_t* out_request, bool next)
 {
 #if GUA_COMPILED_PLAYER_ONLY
     if (current_profile == GUA_OBSERVATION_PROFILE_DEBUG) return 0;
-    current_profile=GUA_OBSERVATION_PROFILE_PLAYER;
 #endif
-
+    // Legacy targeted consumption rejects a guard with unknown authority by
+    // completing it as stale. The FIFO accepts only known profiles or -1.
+    if (next && current_profile != -1 && !gua_build_profile_allowed(current_profile)) return 0;
     if (ctx == nullptr || out_request == nullptr || out_request->struct_size < sizeof(gua_action_request_t)) return 0;
     const std::string target = node_id != nullptr ? node_id : "";
     const std::lock_guard lock(ctx->mutex);
-    auto request = ctx->action_requests.begin();
-    if (!next) {
-        request = std::find_if(request, ctx->action_requests.end(), [&](const ActionRequest& candidate) {
-            return candidate.action == action && candidate.node_id == target;
-        });
-    }
+    const auto request = next ? ctx->action_requests.begin() :
+        std::find_if(ctx->action_requests.begin(), ctx->action_requests.end(), [&](const ActionRequest& candidate) {
+        return candidate.action == action && candidate.node_id == target;
+    });
     if (request == ctx->action_requests.end()) return 0;
     const ActionRequest value = *request;
-    if (next || value.owner_id != 0 || !value.node_id.empty() || value.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER) {
+    const bool narrowed = current_profile == GUA_OBSERVATION_PROFILE_PLAYER &&
+        value.observation_profile == GUA_OBSERVATION_PROFILE_DEBUG;
+    if (next || narrowed || value.owner_id != 0 || !value.node_id.empty() || value.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER) {
         const bool stale = value.owner_id != 0 && (!ctx->game_input_owners.contains(value.owner_id) ||
             value.trace_epoch != ctx->session_epoch ||
             value.guard_revision != (value.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER ? ctx->player_revision : ctx->revision) ||
             (current_profile != value.observation_profile));
-        int error_code = stale ? GUA_ACTION_ERROR_STALE_GUARD : action_authorization_error(
-            ctx->nodes, value.node_id, value.action, value.observation_profile);
+        int error_code = stale ? GUA_ACTION_ERROR_STALE_GUARD :
+            narrowed ? GUA_ACTION_ERROR_NODE_NOT_FOUND :
+            value.invalidated ? value.invalidated :
+            (next && value.node_id.size() >= sizeof(out_request->node_id)) ? GUA_ACTION_ERROR_INVALID_VALUE :
+            action_authorization_error(ctx->nodes, value.node_id, value.action, value.observation_profile);
         // The FIFO host must not act on a truncated payload.
         if (next && error_code == GUA_ACTION_ACCEPTED &&
             (value.value.size() >= sizeof(out_request->value) || value.key.size() >= sizeof(out_request->key))) {
@@ -3284,7 +3452,7 @@ static int consume_action_request(gua_context_t* ctx, int action, const char* no
                 value.node_id, GUA_ACTION_STATUS_FAILED, error_code, "", value.sensitive,
                 value.delta_x, value.delta_y, value.bool_value, value.key, value.modifiers,
                 value.scroll_unit, value.observation_profile, &value.agent_policy, value.role);
-            return 0;
+            return -1;
         }
     }
     ctx->action_requests.erase(request);
@@ -3311,13 +3479,20 @@ static int consume_action_request(gua_context_t* ctx, int action, const char* no
 extern "C" int gua_consume_action_request_for_profile(gua_context_t* ctx, int action, const char* node_id,
     int current_profile, gua_action_request_t* out_request)
 {
-    return consume_action_request(ctx, action, node_id, current_profile, out_request, false);
+    return consume_ui_request(ctx, action, node_id, current_profile, out_request, false) > 0;
+}
+
+extern "C" int gua_consume_next_action_request_v1(gua_context_t* ctx, int current_profile, gua_action_request_t* out_request)
+{
+    int result;
+    do { result = consume_ui_request(ctx, 0, nullptr, current_profile, out_request, true); } while (result < 0);
+    return result;
 }
 
 extern "C" int gua_consume_next_action_request_for_profile(gua_context_t* ctx, int current_profile,
     gua_action_request_t* out_request)
 {
-    return consume_action_request(ctx, 0, nullptr, current_profile, out_request, true);
+    return consume_ui_request(ctx, 0, nullptr, current_profile, out_request, true) > 0;
 }
 
 extern "C" int gua_consume_action_request(gua_context_t* ctx, int action, const char* node_id, gua_action_request_t* out_request)
@@ -3326,7 +3501,7 @@ extern "C" int gua_consume_action_request(gua_context_t* ctx, int action, const 
 extern "C" int gua_emit_action_result(gua_context_t* ctx, const gua_action_result_t* result)
 {
     if (ctx == nullptr || result == nullptr || result->struct_size < sizeof(gua_action_result_t) ||
-        result->action < GUA_ACTION_CLICK || result->action > GUA_ACTION_PRESS_KEY) return 0;
+        result->action < GUA_ACTION_CLICK || result->action > GUA_ACTION_COLLAPSE) return 0;
     const std::lock_guard lock(ctx->mutex);
     auto consumed = ctx->consumed_requests.end();
     if (result->request_id != 0) {

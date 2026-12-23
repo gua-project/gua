@@ -6,6 +6,16 @@ using Gua.Core;
 
 namespace Gua.Runtime;
 
+[Flags]
+public enum GuaUiFeatures : uint
+{
+    TreeV3 = 1,
+    TreeItems = 2,
+    PopupMenu = 4,
+    Dialog = 8,
+    All = TreeV3 | TreeItems | PopupMenu | Dialog,
+}
+
 public enum GuaScreenshotAvailability
 {
     Available = 1,
@@ -31,7 +41,7 @@ public sealed partial class GuaRuntime : IDisposable
         {
             foreach (var action in supportedUiActions)
             {
-                if (action is < GuaActionType.Click or > GuaActionType.PressKey)
+                if (action is < GuaActionType.Click or > GuaActionType.Collapse)
                     throw new ArgumentOutOfRangeException(nameof(supportedUiActions));
                 mask |= 1UL << (int)action;
             }
@@ -125,6 +135,25 @@ public sealed partial class GuaRuntime : IDisposable
         lock (observations.ObserveGate) { ThrowIfDisposed(); observations.SampleObservations(true); if (_handle != 0) Native.gua_runtime_end_frame(_handle); }
     }
 
+    /// <summary>Opt in only when the host implements composite UI collection and action delivery.</summary>
+    public void EnableCompositeUi(GuaUiFeatures features = GuaUiFeatures.All)
+    {
+        ThrowIfDisposed();
+        if (Native.gua_runtime_enable_composite_ui_v1(_handle, (uint)features) == 0)
+            throw new ArgumentOutOfRangeException(nameof(features));
+    }
+
+    public bool TryEndFrame()
+    {
+        var observations = Observations;
+        lock (observations.ObserveGate)
+        {
+            ThrowIfDisposed();
+            observations.SampleObservations(true);
+            return _handle != 0 && Native.gua_runtime_end_frame_checked_v1(_handle) != 0;
+        }
+    }
+
     public void RegisterNode(GuaNodeDescriptor descriptor)
     {
         if (!TryRegisterNode(descriptor))
@@ -136,23 +165,7 @@ public sealed partial class GuaRuntime : IDisposable
     {
         ThrowIfDisposed();
         if (descriptor is null) throw new ArgumentNullException(nameof(descriptor));
-        var known = GuaNodeKnownState.None;
-        if (descriptor.ParentId is not null) known |= GuaNodeKnownState.ParentId;
-        if (descriptor.Text is not null) known |= GuaNodeKnownState.Text;
-        if (descriptor.Value is not null) known |= GuaNodeKnownState.Value;
-        if (descriptor.Focused.HasValue) known |= GuaNodeKnownState.Focused;
-        if (descriptor.Hovered.HasValue) known |= GuaNodeKnownState.Hovered;
-        if (descriptor.Pressed.HasValue) known |= GuaNodeKnownState.Pressed;
-        if (descriptor.Checked.HasValue) known |= GuaNodeKnownState.Checked;
-        if (descriptor.Selected.HasValue) known |= GuaNodeKnownState.Selected;
-        if (descriptor.CaretPosition.HasValue) known |= GuaNodeKnownState.CaretPosition;
-        if (descriptor.SelectionStart.HasValue && descriptor.SelectionEnd.HasValue) known |= GuaNodeKnownState.Selection;
-        if (descriptor.ScrollX.HasValue && descriptor.ScrollY.HasValue) known |= GuaNodeKnownState.Scroll;
-        if (descriptor.ScrollMaxX.HasValue && descriptor.ScrollMaxY.HasValue) known |= GuaNodeKnownState.ScrollMax;
-        if (descriptor.RangeValue.HasValue) known |= GuaNodeKnownState.RangeValue;
-        if (descriptor.RangeMin.HasValue) known |= GuaNodeKnownState.RangeMin;
-        if (descriptor.RangeMax.HasValue) known |= GuaNodeKnownState.RangeMax;
-        if (descriptor.SelectedIndex.HasValue) known |= GuaNodeKnownState.SelectedIndex;
+        var known = descriptor.GetKnownState();
 
         var values = new[] { descriptor.Id, descriptor.ParentId, descriptor.Role, descriptor.Label, descriptor.Text, descriptor.Value };
         var pointers = values.Select<string?, nint>(value => value is null ? 0 : Marshal.StringToCoTaskMemUTF8(value)).ToArray();
@@ -176,7 +189,22 @@ public sealed partial class GuaRuntime : IDisposable
                 SelectedIndex = descriptor.SelectedIndex ?? -1,
             };
             var secured = new Native.NodeV4 { StructSize = (uint)Marshal.SizeOf<Native.NodeV4>(), Base = node, AgentPolicy = policy.Value };
-            return Native.gua_runtime_register_node_v4(_handle, in secured) != 0;
+            int registered;
+            if (descriptor.Lifetime == 0)
+                registered = Native.gua_runtime_register_node_v4(_handle, in secured);
+            else
+            {
+                var extended = new Native.NodeV5
+                {
+                    StructSize = (uint)Marshal.SizeOf<Native.NodeV5>(), Base = secured, Lifetime = descriptor.Lifetime,
+                    ActionMask = descriptor.Actions is { } actions ? GuaNodeDescriptor.ActionMask(actions)
+                        : Native.gua_runtime_ui_action_preset_v1(pointers[2], (ulong)known),
+                    Expanded = descriptor.Expanded == true ? 1 : 0, Modal = descriptor.Modal == true ? 1 : 0,
+                    BoundsUnknown = descriptor.BoundsUnknown ? 1 : 0,
+                };
+                registered = Native.gua_runtime_register_node_v5(_handle, in extended);
+            }
+            return registered != 0;
         }
         finally { foreach (var pointer in pointers.Where(pointer => pointer != 0)) Marshal.FreeCoTaskMem(pointer); }
     }
@@ -184,7 +212,7 @@ public sealed partial class GuaRuntime : IDisposable
     public bool TryConsumeAction(GuaActionType action, string? nodeId, out GuaActionRequest request)
         => ConsumeAction(action, nodeId, out request);
 
-    /// <summary>Revalidate the queue head. A rejected head produces a failure event and returns false.</summary>
+    /// <summary>Report failures for rejected requests and return the next valid request, if any.</summary>
     public bool TryConsumeNextAction(out GuaActionRequest request)
         => ConsumeAction(null, null, out request);
 
@@ -194,7 +222,7 @@ public sealed partial class GuaRuntime : IDisposable
         var native = new Native.ActionRequest { StructSize = (uint)sizeof(Native.ActionRequest) };
         var consumed = action.HasValue
             ? Native.gua_runtime_consume_action_request(_handle, (int)action.Value, nodeId, ref native)
-            : Native.gua_runtime_consume_next_action_request(_handle, ref native);
+            : Native.gua_runtime_consume_next_action_request_v1(_handle, ref native);
         if (consumed == 0) { request = default; return false; }
         byte* node = native.NodeId;
         byte* value = native.Value;
@@ -318,6 +346,8 @@ public sealed partial class GuaRuntime : IDisposable
 
     public void AddLog(int level, string message) { ThrowIfDisposed(); Native.gua_runtime_add_log(_handle, level, message); }
     public string GetUiTreeJson() { ThrowIfDisposed(); return CopyUiTree(_handle); }
+    public string GetUiTreeV3Json() { ThrowIfDisposed(); return CopyJson(_handle, JsonSource.UiTreeV3); }
+    public string GetPlayerUiTreeV3Json() { ThrowIfDisposed(); return CopyJson(_handle, JsonSource.PlayerUiTreeV3); }
     public string GetPlayerUiTreeJson() { ThrowIfDisposed(); return CopyJson(_handle, JsonSource.PlayerUiTree); }
     public string GetBuildInfoJson() { ThrowIfDisposed(); return CopyJson(_handle, JsonSource.BuildInfo); }
     public string GetVersionJson() { ThrowIfDisposed(); return CopyVersion(_handle); }
@@ -366,10 +396,12 @@ public sealed partial class GuaRuntime : IDisposable
     private static unsafe int CopyJson(JsonSource source, nint handle, byte* buffer, int bufferSize) => source switch
     {
         JsonSource.UiTree => Native.gua_runtime_copy_ui_tree_json(handle, buffer, bufferSize),
+        JsonSource.UiTreeV3 => Native.gua_runtime_copy_ui_tree_v3_json(handle, buffer, bufferSize),
+        JsonSource.PlayerUiTreeV3 => Native.gua_runtime_copy_player_ui_tree_v3_json(handle, buffer, bufferSize),
         JsonSource.PlayerUiTree => Native.gua_runtime_copy_player_ui_tree_json(handle, buffer, bufferSize),
         JsonSource.BuildInfo => Native.gua_runtime_copy_build_info_json(buffer, bufferSize),
         JsonSource.Version => Native.gua_runtime_copy_version_json(handle, buffer, bufferSize),
         _ => throw new ArgumentOutOfRangeException(nameof(source), source, null),
     };
-    private enum JsonSource { UiTree, PlayerUiTree, Version, BuildInfo }
+    private enum JsonSource { UiTree, PlayerUiTree, Version, BuildInfo, UiTreeV3, PlayerUiTreeV3 }
 }

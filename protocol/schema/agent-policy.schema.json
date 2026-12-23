@@ -12,7 +12,7 @@
     "allowedActions": {
       "type": "array",
       "uniqueItems": true,
-      "items": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"] }
+      "items": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse"] }
     },
     "passRule": {
       "type": "object",
@@ -134,7 +134,7 @@
         { "allOf": [{ "$ref": "#/$defs/nonNegativeNumberRule" }, { "properties": { "path": { "enum": ["bounds.w", "bounds.h", "state.scrollMaxX", "state.scrollMaxY"] } } }] },
         { "allOf": [{ "$ref": "#/$defs/nonNegativeIntegerRule" }, { "properties": { "path": { "enum": ["state.caretPosition", "state.selectionStart", "state.selectionEnd"] } } }] },
         { "allOf": [{ "$ref": "#/$defs/selectedIndexNumberRule" }, { "properties": { "path": { "const": "state.selectedIndex" } } }] },
-        { "allOf": [{ "$ref": "#/$defs/booleanRule" }, { "properties": { "path": { "enum": ["state.focused", "state.hovered", "state.pressed", "state.checked", "state.selected"] } } }] }
+        { "allOf": [{ "$ref": "#/$defs/booleanRule" }, { "properties": { "path": { "enum": ["state.focused", "state.hovered", "state.pressed", "state.checked", "state.selected", "state.expanded", "state.modal"] } } }] }
       ]
     },
     "worldFieldRule": {

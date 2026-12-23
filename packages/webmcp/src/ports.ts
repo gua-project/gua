@@ -2,9 +2,9 @@ import {
   GuaWebError, guaGameInputCapabilities, type GuaBridgeCallOptions, type GuaBrowserBridge,
   type GuaGameInputActionMap, type GuaGameInputCapability, type GuaGameInputCompletion, type GuaGameInputRequest,
   type GuaGameInputActionSearchResult, type GuaGameInputActionSelector,
-  type GuaGameInputState, type GuaScreenshot, type GuaUiTree, type GuaWebActionCompletion, type GuaWebActionRequest,
+  type GuaGameInputState, type GuaScreenshot, type GuaUiTree, type GuaUiTreeV3, type GuaWebActionCompletion, type GuaWebActionRequest,
 } from "./index.js";
-import { parseObserveTransport, observeSubscriptionId, type ObserveSubscription } from "gua-value-tools";
+import { matchesUiCompletion, parseObserveTransport, observeSubscriptionId, type ObserveSubscription } from "gua-value-tools";
 import { parseInputActionMetadataJson, validInputActionMetadata } from "./input-metadata.js";
 import {
   parseWorldObjectTree,
@@ -21,7 +21,7 @@ export interface GuaInPagePort {
 export type GuaInPageCommand =
   | { type: "get_observe_snapshot" | "subscribe_observations" }
   | { type: "poll_observations" | "unsubscribe_observations"; subscriptionId: number }
-  | { type: "get_ui_tree" }
+  | { type: "get_ui_tree" | "get_ui_tree_v3" }
   | { type: "get_world_object_tree" }
   | ({ type: "query_world_objects" } & GuaWorldWireSelector)
   | { type: "perform_action"; request: GuaWebActionRequest }
@@ -58,10 +58,16 @@ interface GuaWorldWireSelector {
 
 export function createGuaInPageBridge(port: GuaInPagePort, options: GuaInPageBridgeOptions = {}): GuaBrowserBridge {
   const bridge: GuaBrowserBridge = {
-    getUiTree: async () => parseTree(await invoke(port, { type: "get_ui_tree" })),
+    getUiTree: async () => parseTree(await invoke(port, { type: "get_ui_tree" }), 2),
+    ...(port.capabilities?.includes("semantic_ui_tree_v3") ? {
+      treeItems: port.capabilities.includes("ui_tree_items_v1"),
+      getUiTreeV3: async () => parseTree(await invoke(port, { type: "get_ui_tree_v3" }), 3),
+    } : {}),
     performAction: async (request, callOptions) => {
       const validatedRequest = validateActionRequest(request);
-      return parseCompletion(await invoke(port, { type: "perform_action", request: validatedRequest }, callOptions));
+      if ((validatedRequest.action === "expand" || validatedRequest.action === "collapse") && !bridge.treeItems)
+        throw new GuaWebError("engine_unsupported", "The engine does not support tree items.");
+      return parseCompletion(await invoke(port, { type: "perform_action", request: validatedRequest }, callOptions), validatedRequest);
     },
   };
   if (options.screenshot) bridge.getScreenshot = async () => parseScreenshot(await invoke(port, { type: "get_screenshot" }));
@@ -197,27 +203,29 @@ async function invoke(port: GuaInPagePort, command: GuaInPageCommand, options?: 
   }
 }
 
-function parseTree(value: unknown): GuaUiTree {
+function parseTree(value: unknown, version: 2): GuaUiTree;
+function parseTree(value: unknown, version: 3): GuaUiTreeV3;
+function parseTree(value: unknown, version: 2 | 3): GuaUiTree | GuaUiTreeV3 {
   const parsed = parseJson(value);
   const record = asRecord(parsed);
   if (!record || !hasOnlyProperties(record, treeProperties) ||
       typeof record.screen !== "string" || record.screen.length === 0 ||
-      !Array.isArray(record.nodes) || !record.nodes.every(isProtocolNode)) {
+      !Array.isArray(record.nodes) || !record.nodes.every(node => isProtocolNode(node, version === 3))) {
     throw new GuaWebError("invalid_request", "The engine returned an invalid protocol UI tree.");
   }
   const hasMetadata = record.schemaVersion !== undefined || record.sessionEpoch !== undefined ||
     record.frameSequence !== undefined || record.revision !== undefined;
-  if (!hasMetadata) {
+  if (!hasMetadata && version === 2) {
     return { ...record, schemaVersion: 2, frameSequence: 0, revision: 0 } as unknown as GuaUiTree;
   }
-  if (record.schemaVersion !== 2 ||
+  if (record.schemaVersion !== version ||
       (record.sessionEpoch !== undefined &&
         (!Number.isInteger(record.sessionEpoch) || (record.sessionEpoch as number) < 1)) ||
       !Number.isInteger(record.frameSequence) || (record.frameSequence as number) < 0 ||
       !Number.isInteger(record.revision) || (record.revision as number) < 0) {
     throw new GuaWebError("invalid_request", "The engine returned an invalid protocol UI tree.");
   }
-  return parsed as GuaUiTree;
+  return parsed as GuaUiTree | GuaUiTreeV3;
 }
 
 const treeProperties = new Set(["schemaVersion", "sessionEpoch", "frameSequence", "revision", "screen", "nodes"]);
@@ -235,29 +243,36 @@ const nodeRoles = new Set([
 ]);
 const nodeActions = new Set(["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"]);
 
-function isProtocolNode(value: unknown): boolean {
+const extendedState = new Set([...stateProperties, "expanded", "modal"]);
+
+function isProtocolNode(value: unknown, extended: boolean): boolean {
   const node = asRecord(value);
   const bounds = asRecord(node?.bounds);
   if (!node || !hasOnlyProperties(node, nodeProperties) ||
       !isNonEmptyString(node.id) || !isOptionalNonEmptyString(node.parentId) ||
-      typeof node.role !== "string" || !nodeRoles.has(node.role) ||
+      typeof node.role !== "string" ||
+      !(nodeRoles.has(node.role) || (extended && (node.role === "tree" || node.role === "treeitem"))) ||
+      (node.role === "treeitem" && !isNonEmptyString(node.parentId)) ||
       !isOptionalString(node.label) || !isOptionalString(node.text) || !isOptionalProtocolValue(node.value) ||
       typeof node.visible !== "boolean" || typeof node.enabled !== "boolean" ||
       !bounds || !hasOnlyProperties(bounds, boundProperties) ||
       !isOptionalFiniteNumber(bounds.x) || !isOptionalFiniteNumber(bounds.y) ||
       !isOptionalNonNegativeNumber(bounds.w) || !isOptionalNonNegativeNumber(bounds.h) ||
-      !isProtocolState(node.state) || !Array.isArray(node.actions) ||
-      !node.actions.every(action => typeof action === "string" && nodeActions.has(action)) ||
+      !isProtocolState(node.state, extended, node.role) || !Array.isArray(node.actions) ||
+      !node.actions.every(action => typeof action === "string" && (nodeActions.has(action) ||
+        (extended && node.role === "treeitem" && (action === "expand" || action === "collapse")))) ||
       new Set(node.actions).size !== node.actions.length) {
     return false;
   }
   return true;
 }
 
-function isProtocolState(value: unknown): boolean {
+function isProtocolState(value: unknown, extended: boolean, role: string): boolean {
   if (value === undefined) return true;
   const state = asRecord(value);
-  if (!state || !hasOnlyProperties(state, stateProperties)) return false;
+  if (!state || !hasOnlyProperties(state, extended ? extendedState : stateProperties)) return false;
+  if (state.expanded !== undefined && (role !== "treeitem" || typeof state.expanded !== "boolean")) return false;
+  if (state.modal !== undefined && (role !== "dialog" || typeof state.modal !== "boolean")) return false;
   for (const key of ["focused", "hovered", "pressed", "checked", "selected"]) {
     if (state[key] !== undefined && typeof state[key] !== "boolean") return false;
   }
@@ -280,7 +295,7 @@ function hasOnlyProperties(record: Record<string, unknown>, allowed: Set<string>
 }
 
 function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
+  return typeof value === "string" && value.length > 0 && !value.includes("\0");
 }
 
 function isOptionalNonEmptyString(value: unknown): boolean {
@@ -316,6 +331,8 @@ function validateActionRequest(value: unknown): GuaWebActionRequest {
   if (!request || !hasProperty(request, "action") || typeof request.action !== "string") invalidActionRequest();
   switch (request.action) {
     case "click":
+    case "expand":
+    case "collapse":
     case "focus":
       if (!hasOnlyProperties(request, new Set(["action", "nodeId"])) ||
           !hasProperty(request, "nodeId") || !isNonEmptyString(request.nodeId)) invalidActionRequest();
@@ -381,11 +398,11 @@ function invalidActionRequest(): never {
   throw new GuaWebError("invalid_request", "The browser supplied an invalid Gua action request.");
 }
 
-function parseCompletion(value: unknown): GuaWebActionCompletion {
+function parseCompletion(value: unknown, request: GuaWebActionRequest): GuaWebActionCompletion {
   const parsed = parseJson(value);
   const record = asRecord(parsed);
-  if (!record || !Number.isInteger(record.requestId) || (record.requestId as number) < 1 ||
-      typeof record.succeeded !== "boolean") {
+  if (!record || !Number.isSafeInteger(record.requestId) || (record.requestId as number) < 1 ||
+      !matchesUiCompletion(request, record, request.action === "expand" || request.action === "collapse")) {
     throw new GuaWebError("invalid_request", "The engine returned an invalid action completion.");
   }
   return parsed as GuaWebActionCompletion;

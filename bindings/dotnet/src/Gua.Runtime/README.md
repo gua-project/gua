@@ -18,6 +18,19 @@ GuaClockも、明示的に利用したゲーム処理だけを制御します。
 [ObserveTransportTests](../../tests/Gua.Selector.Tests/ObserveTransportTests.cs)等のruntime経路と
 [共通の確認準備とsuite別手順](../../../../docs/developer-reading-guide.ja.md)を参照してください。APIの条件は以下に説明しています。受理結果だけではゲーム上の成功を確認できません。
 
+## 複合 UI の公開
+
+新しいアダプターでは、ブリッジの起動前に実装したグループだけを
+`EnableCompositeUi(GuaUiFeatures.TreeItems | GuaUiFeatures.Dialog)` のように宣言します。
+`GuaNodeDescriptor` の `Lifetime` にゼロ以外の世代を指定し、同じ ID で実体が
+変わったら世代を更新します。`Actions` は省略時に Role の既定値、空配列なら操作なしです。
+`Expanded` は枝、`Modal` はダイアログで既知の場合だけ指定してください。
+仮想行の座標が取れない場合は `BoundsUnknown` を立てます。
+`TryEndFrame()` で公開を確かめ、`TryConsumeNextAction` で順に取り出し、
+対象を再確認してから `EmitActionResult` で一度だけ完了を報告します。
+
+## Game input metadata
+
 Semantic Game Action descriptor v2 exposes `Category`, `Aliases`, `Tags`, and
 `AgentExposure`. Use `FindGameInputActions` with a `GuaGameInputActionSelector`
 for bounded, profile-aware discovery; its result revision must be treated as a
@@ -86,8 +99,9 @@ IDs remain observable, expose no UI actions and cannot be queued, since
 the request and completion buffers must preserve the complete target ID.
 
 After publishing a frame, `TryConsumeNextAction` checks the oldest request
-against the current tree, including removed targets. A rejected head produces
-a correlated failure and returns false. A host that can switch pages in a
+against the current tree, including removed targets. Each rejected request produces
+a correlated failure. The call skips rejected requests and returns false
+when no valid request remains. A host that can switch pages in a
 handler should rebuild before consuming another request. `TryRegisterNode` and
 `TryEmitActionResult` allow recovery when a context reset discards a frame or
 an in-flight request. See the [Stride sample](../../../../examples/dotnet-stride/README.md).

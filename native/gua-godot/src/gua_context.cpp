@@ -52,6 +52,8 @@ int action_type(const godot::String& name)
     if (name == "select") return GUA_ACTION_SELECT;
     if (name == "scroll") return GUA_ACTION_SCROLL;
     if (name == "press_key") return GUA_ACTION_PRESS_KEY;
+    if (name == "expand") return GUA_ACTION_EXPAND;
+    if (name == "collapse") return GUA_ACTION_COLLAPSE;
     return 0;
 }
 
@@ -124,6 +126,8 @@ const char* action_name(int action)
     case GUA_ACTION_SELECT: return "select";
     case GUA_ACTION_SCROLL: return "scroll";
     case GUA_ACTION_PRESS_KEY: return "press_key";
+    case GUA_ACTION_EXPAND: return "expand";
+    case GUA_ACTION_COLLAPSE: return "collapse";
     default: return "none";
     }
 }
@@ -194,6 +198,16 @@ void GuaContext::begin_frame(const String& screen)
 {
     const CharString screen_utf8 = screen.utf8();
     gua_runtime_begin_frame(runtime_, screen_utf8.get_data());
+}
+
+void GuaContext::enable_composite_ui()
+{
+    gua_runtime_enable_composite_ui_v1(runtime_, GUA_UI_FEATURE_ALL);
+}
+
+bool GuaContext::end_frame_checked()
+{
+    return gua_runtime_end_frame_checked_v1(runtime_) != 0;
 }
 
 void GuaContext::end_frame()
@@ -301,6 +315,8 @@ bool GuaContext::register_node_v2(const Dictionary& source)
     if (source.has("range_min")) known_mask |= GUA_NODE_KNOWN_RANGE_MIN;
     if (source.has("range_max")) known_mask |= GUA_NODE_KNOWN_RANGE_MAX;
     if (source.has("selected_index")) known_mask |= GUA_NODE_KNOWN_SELECTED_INDEX;
+    if (source.has("expanded")) known_mask |= GUA_NODE_KNOWN_EXPANDED;
+    if (source.has("modal")) known_mask |= GUA_NODE_KNOWN_MODAL;
 
     const gua_node_descriptor_v2_t descriptor {
         sizeof(gua_node_descriptor_v2_t),
@@ -332,7 +348,22 @@ bool GuaContext::register_node_v2(const Dictionary& source)
     AgentPolicyStorage policy;
     if (!agent_policy(source, policy)) return false;
     const gua_node_descriptor_v4_t secured { sizeof(gua_node_descriptor_v4_t), detailed, policy.policy };
-    return gua_runtime_register_node_v4(runtime_, &secured) != 0;
+    if (!source.has("lifetime")) return gua_runtime_register_node_v4(runtime_, &secured) != 0;
+
+    uint64_t mask = gua_ui_action_preset_v1(role_utf8.get_data(), known_mask);
+    if (source.has("actions")) {
+        const Array actions = source["actions"];
+        std::vector<int> types;
+        for (int i = 0; i < actions.size(); ++i) types.push_back(action_type(String(actions[i])));
+        if (!gua_compose_ui_actions_v1(role_utf8.get_data(), known_mask, types.data(),
+                static_cast<uint32_t>(types.size()), &mask)) return false;
+    }
+    const gua_node_descriptor_v5_t binding {
+        sizeof(gua_node_descriptor_v5_t), secured, mask, static_cast<uint64_t>(int64_t(source["lifetime"])),
+        source.get("expanded", false) ? 1 : 0, source.get("modal", false) ? 1 : 0,
+        source.get("bounds_unknown", false) ? 1 : 0
+    };
+    return gua_runtime_register_node_v5(runtime_, &binding) != 0;
 }
 
 bool GuaContext::begin_world_frame(const String& scene)
@@ -453,6 +484,16 @@ String GuaContext::query_world_objects_json_with_projection(const Dictionary& so
     return required > 0 ? String::utf8(json.data()) : String("{\"valid\":false,\"error\":\"unsupported\",\"matches\":[]}");
 }
 void GuaContext::enable_world_object_tree_adapter() { gua_runtime_set_world_object_tree_enabled(runtime_, 1); }
+
+String GuaContext::get_ui_tree_v3_json() const
+{
+    return copy_runtime_json(runtime_, gua_runtime_copy_ui_tree_v3_json);
+}
+
+String GuaContext::get_player_ui_tree_v3_json() const
+{
+    return copy_runtime_json(runtime_, gua_runtime_copy_player_ui_tree_v3_json);
+}
 
 String GuaContext::get_ui_tree_json() const
 {
@@ -582,6 +623,18 @@ Dictionary GuaContext::consume_action_request(const String& action, const String
     const CharString node_utf8 = node_id.utf8();
     gua_action_request_t request { sizeof(gua_action_request_t) };
     if (gua_runtime_consume_action_request(runtime_, action_type(action), node_utf8.get_data(), &request) == 0) return Dictionary();
+    return action_dictionary(request);
+}
+
+Dictionary GuaContext::consume_next_action_request()
+{
+    gua_action_request_t request { sizeof(gua_action_request_t) };
+    if (!gua_runtime_consume_next_action_request_v1(runtime_, &request)) return Dictionary();
+    return action_dictionary(request);
+}
+
+Dictionary GuaContext::action_dictionary(const gua_action_request_t& request) const
+{
     Dictionary result;
     result["request_id"] = request.request_id;
     result["observation_profile"] = gua_runtime_get_action_request_observation_profile(runtime_, request.request_id);
@@ -1102,6 +1155,11 @@ void GuaContext::_bind_methods()
     ClassDB::bind_method(D_METHOD("observe_command", "client", "command", "subscription"), &GuaContext::observe_command);
     ClassDB::bind_method(D_METHOD("begin_frame", "screen"), &GuaContext::begin_frame);
     ClassDB::bind_method(D_METHOD("end_frame"), &GuaContext::end_frame);
+    ClassDB::bind_method(D_METHOD("end_frame_checked"), &GuaContext::end_frame_checked);
+    ClassDB::bind_method(D_METHOD("enable_composite_ui"), &GuaContext::enable_composite_ui);
+    ClassDB::bind_method(D_METHOD("consume_next_action_request"), &GuaContext::consume_next_action_request);
+    ClassDB::bind_method(D_METHOD("get_ui_tree_v3_json"), &GuaContext::get_ui_tree_v3_json);
+    ClassDB::bind_method(D_METHOD("get_player_ui_tree_v3_json"), &GuaContext::get_player_ui_tree_v3_json);
     ClassDB::bind_method(
         D_METHOD("register_node", "id", "role", "label", "bounds", "visible", "enabled"),
         &GuaContext::register_node,

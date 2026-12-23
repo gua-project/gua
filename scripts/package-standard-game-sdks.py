@@ -31,7 +31,7 @@ def godot(standard, windows, linux, output, stage):
     backup.mkdir()
     (backup / ".gdignore").touch()
     shutil.copyfile(addon / "gua.gdextension", backup / "descriptor.txt")
-    for name in ["gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_spatial.gd", "gua_webmcp_bridge.gd"]:
+    for name in ["gua_auto_adapter.gd", "gua_observe_owner.gd", "gua_composite_ui.gd", "gua_spatial.gd", "gua_webmcp_bridge.gd"]:
         shutil.copyfile(addon / name, backup / (name + ".txt"))
     prefixes = tuple("addons/gua/" + d for d in [".variants/", ".web_variants/", ".linux_variants/", "editor/"])
     for path in [windows, linux]:

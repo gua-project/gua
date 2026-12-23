@@ -35,6 +35,16 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
         throw new TimeoutException($"Timed out connecting to Gua bridge at {uri}.", last);
     }
 
+    public GuaRemoteTree GetRemoteTreeV3() => JsonSerializer.Deserialize<GuaRemoteTree>(GetUiTreeV3Json(), JsonOptions)
+        ?? throw new InvalidDataException("Missing Gua UI Tree v3.");
+
+    public string GetUiTreeV3Json()
+    {
+        var channel = new ActionChannel(this);
+        channel.RequireExtendedTree(requestTimeout, CancellationToken.None);
+        return channel.Tree(requestTimeout, CancellationToken.None, extended: true);
+    }
+
     private static readonly Lazy<JsonSchema> UiTreeSchema = new(() =>
         JsonSchema.FromText(GuaDistribution.ReadSchema("ui-tree.schema.json")));
 
@@ -174,7 +184,7 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
     }
     public GuaNodeState GetNodeState(string id) { var node = Tree().Nodes.FirstOrDefault(n => n.Id == id) ?? throw new InvalidOperationException($"Gua node not found: {id}"); return new(node.Visible, node.Enabled); }
     public string FindNodeById(string id) => Tree().Nodes.FirstOrDefault(n => n.Id == id)?.Id ?? throw new InvalidOperationException($"Gua node not found by id: {id}");
-    public string FindNodeByRole(string role, string? name = null) => Tree().Nodes.FirstOrDefault(n => n.Role == role && (name == null || n.Label == name))?.Id ?? throw new InvalidOperationException($"Gua node not found by role: {role}, {name}");
+    public string FindNodeByRole(string role, string? name = null) => (role is "tree" or "treeitem" ? GetRemoteTreeV3() : Tree()).Nodes.FirstOrDefault(n => n.Role == role && (name == null || n.Label == name))?.Id ?? throw new InvalidOperationException($"Gua node not found by role: {role}, {name}");
     public string FindNodeByText(string text) => Tree().Nodes.FirstOrDefault(n => n.Text == text || n.Label == text)?.Id ?? throw new InvalidOperationException($"Gua node not found by text: {text}");
     public GuaQueryResult Query(GuaSelector selector)
     {
@@ -191,9 +201,16 @@ public sealed partial class GuaWebSocketContext : IGuaContext, IGuaClockContext,
             CancellationToken.None, allowLegacyNull: true).GetAwaiter().GetResult();
         return true;
     }
+    internal static bool ValidBranchAction(GuaActionRequest request) =>
+        !string.IsNullOrEmpty(request.NodeId) && string.IsNullOrEmpty(request.Value) && string.IsNullOrEmpty(request.Key) &&
+        request is { BoolValue: false, DeltaX: 0, DeltaY: 0, Modifiers: 0, ScrollUnit: 0, Sensitive: false };
+
     private static object ActionCommand(GuaActionRequest request)
     {
-        var type = request.Action switch { GuaActionType.Click => "click_node", GuaActionType.Focus => "focus_node", GuaActionType.SetValue => "set_value", GuaActionType.SetChecked => "set_checked", GuaActionType.Select => "select", GuaActionType.Scroll => "scroll", GuaActionType.PressKey => "press_key", _ => throw new ArgumentOutOfRangeException(nameof(request)) };
+        var type = request.Action switch { GuaActionType.Click => "click_node", GuaActionType.Focus => "focus_node", GuaActionType.SetValue => "set_value", GuaActionType.SetChecked => "set_checked", GuaActionType.Select => "select", GuaActionType.Scroll => "scroll", GuaActionType.Expand => "expand", GuaActionType.Collapse => "collapse",
+            GuaActionType.PressKey => "press_key", _ => throw new ArgumentOutOfRangeException(nameof(request)) };
+        if (request.Action is GuaActionType.Expand or GuaActionType.Collapse)
+            return new { type, nodeId = request.NodeId };
         return new { type, nodeId = request.NodeId, value = request.Value, deltaX = request.DeltaX, deltaY = request.DeltaY,
             @checked = request.BoolValue, key = request.Key, modifiers = request.Modifiers, sensitive = request.Sensitive, scrollUnit = request.ScrollUnit };
     }

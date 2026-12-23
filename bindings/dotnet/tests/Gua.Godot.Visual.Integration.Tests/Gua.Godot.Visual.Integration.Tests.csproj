@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../CompositeUiScenario.cs" />
     <ProjectReference Include="..\..\src\Gua.Testing.Godot\Gua.Testing.Godot.csproj" />
     <ProjectReference Include="..\..\src\Gua.Testing.Visual\Gua.Testing.Visual.csproj" />
     <ProjectReference Include="..\..\src\Gua.Testing.Recording\Gua.Testing.Recording.csproj" />

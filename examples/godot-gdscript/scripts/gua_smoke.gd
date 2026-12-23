@@ -549,6 +549,34 @@ func _run() -> void:
 	if tabs.current_tab != 0 or tab_item_event.get("request_id", 0) != tab_item_select.get("request_id", 0) or not tab_item_event.get("succeeded", false):
 		_fail("Gua smoke did not route a synthetic tab selection: %s" % tab_item_event)
 		return
+	# Player must need only the requested action, even when click and select share a handler.
+	for allowed in ["click", "select"]:
+		tabs.set_meta(&"gua_agent_allowed_actions", [allowed])
+		ui.update("title")
+		var index := 1 - tabs.current_tab
+		var tab_id := "tabs$tab:%d" % index
+		var denied := "select" if allowed == "click" else "click"
+		var tab = _find_node(JSON.parse_string(ui.get_player_ui_tree_json()), tab_id)
+		if tab == null or tab.get("actions", []) != [allowed]:
+			_fail("Unexpected Player tab actions for %s: %s" % [allowed, tab])
+			return
+		var rejected := ui.enqueue_player_action({"action": denied, "node_id": tab_id})
+		var accepted := ui.enqueue_player_action({"action": allowed, "node_id": tab_id})
+		ui.update("title")
+		var completed := ui.poll_event_v2()
+		if (rejected.get("error_code", 0) != -5 or rejected.get("request_id", 0) != 0
+				or accepted.get("error_code", -1) != 0 or accepted.get("request_id", 0) <= 0
+				or completed.get("request_id", 0) != accepted.request_id or completed.get("action") != allowed
+				or not completed.get("succeeded", false) or tabs.current_tab != index):
+			_fail("Player tab %s failed: %s / %s / %s" % [allowed, rejected, accepted, completed])
+			return
+	tabs.set_meta(&"gua_agent_allowed_actions", ["focus"])
+	ui.update("title")
+	var tab_focus := ui.enqueue_player_action({"action": "focus", "node_id": "tabs$tab:1"})
+	ui.update("title")
+	if tab_focus.get("error_code", 0) != -5 or tab_focus.get("request_id", 0) != 0 or tabs.current_tab != 0:
+		_fail("Focus-only permission must not activate a derived tab: %s / %s" % [tab_focus, tabs.current_tab])
+		return
 	var locked_spin_action := ui.enqueue_action({"action": "set_value", "node_id": "locked_count", "value": "3"})
 	if locked_spin_action.get("error_code", 0) != -4:
 		_fail("Gua smoke accepted set_value for a read-only SpinBox: %s" % locked_spin_action)
@@ -865,6 +893,11 @@ func _run() -> void:
 		_fail("Gua adapter did not clear button connections after a button was freed.")
 		return
 
+	var composite_errors: String = await preload("res://scripts/gua_composite_smoke.gd").new().run(get_tree())
+	if not composite_errors.is_empty():
+		_fail("Composite UI failed: " + composite_errors)
+		return
+	print("Gua composite UI passed.")
 	print("Gua GDScript smoke passed.")
 	call_deferred("_finish", 0)
 

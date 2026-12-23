@@ -25,8 +25,7 @@ namespace Gua.Unity
 [DefaultExecutionOrder(-32000)]
 public sealed partial class GuaUnityRuntime : MonoBehaviour
 {
-    private readonly Dictionary<string, Target> targets = new(StringComparer.Ordinal);
-    private readonly HashSet<string> ids = new(StringComparer.Ordinal);
+    private Dictionary<string, Target> targets = new(StringComparer.Ordinal);
     private readonly Dictionary<object, string> clickTargetIds = new();
     private readonly ConditionalWeakTable<object, SensitiveTarget> sensitiveTargets = new();
     private readonly HashSet<string> sensitiveTargetIds = new(StringComparer.Ordinal);
@@ -73,6 +72,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
             SceneManager.activeSceneChanged += HandleGameInputActiveSceneChanged;
             InitializeGameInput();
             runtime.EnableWorldObjectTreeAdapter();
+            runtime.EnableCompositeUi();
             using (var build = JsonDocument.Parse(runtime.GetBuildInfoJson())) {
                 if (build.RootElement.GetProperty("remoteEnabled").GetBoolean() != GuaUnityCompiledBuild.RemoteEnabled ||
                     (build.RootElement.GetProperty("remotePermissionCeiling").GetString() == "player") != GuaUnityCompiledBuild.PlayerOnly)
@@ -210,15 +210,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         {
             if (gameInputMapRefreshPending) InitializeGameInput();
             runtime.Clock.AdvanceMilliseconds((double)Time.unscaledDeltaTime * 1000.0);
-            targets.Clear();
-            ids.Clear();
-            clickTargetIds.Clear();
-            frameFocusTarget = ResolveFocusTarget();
-            runtime.BeginFrame(CurrentScreen());
-            CollectUiToolkit();
-            CollectUGui();
-            PruneClickObservers();
-            runtime.EndFrame();
+            PublishUi();
             try { CollectWorldObjects(); }
             catch (Exception error) { Debug.LogError("Gua Unity world publication failed: " + error); }
             DispatchActions();
@@ -283,6 +275,11 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         try { envelope = JsonUtility.FromJson<WebEnvelope>(json); }
         catch (Exception error) { Debug.LogError("Invalid Gua WebGL request: " + error.Message); return; }
         if (envelope == null || envelope.command == null) return;
+        if (envelope.command.type == "get_ui_tree_v3")
+        {
+            GuaUnityWebResolve(webOwnerId, envelope.callId, runtime.GetPlayerUiTreeV3Json(), 0);
+            return;
+        }
         if (envelope.command.type == "get_ui_tree")
         {
             GuaUnityWebResolve(webOwnerId, envelope.callId, runtime.GetPlayerUiTreeJson(), 0);
@@ -559,7 +556,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         {
             "click" => GuaActionType.Click, "focus" => GuaActionType.Focus, "set_value" => GuaActionType.SetValue,
             "set_checked" => GuaActionType.SetChecked, "select" => GuaActionType.Select, "scroll" => GuaActionType.Scroll,
-            "press_key" => GuaActionType.PressKey, _ => 0,
+            "press_key" => GuaActionType.PressKey, "expand" => GuaActionType.Expand, "collapse" => GuaActionType.Collapse, _ => 0,
         };
         return action != 0;
     }
@@ -826,6 +823,11 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
 
     private void CollectVisualElement(VisualElement element, string id, string? parentId, int index, bool hostVisible, bool documentVisible, string? tabListId = null)
     {
+        if (GuaUnityAdapterRegistry.TryProvider(element, out var provider))
+        {
+            CollectProvider(provider, parentId, hostVisible);
+            return;
+        }
         var explicitId = !string.IsNullOrWhiteSpace(element.viewDataKey) ? element.viewDataKey : element.name;
         var resolved = FitNodeId(string.IsNullOrWhiteSpace(explicitId)
             ? $"{id}/{element.GetType().Name}[{index}]"
@@ -838,7 +840,8 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         if (sensitive) range.value = null;
         // A Tab's content is hidden when inactive; its header remains actionable.
         var interactionElement = element is Tab tab ? tab.tabHeader : element;
-        var contentVisible = hostVisible && element.resolvedStyle.display != DisplayStyle.None && element.resolvedStyle.visibility == Visibility.Visible;
+        var contentVisible = hostVisible && element.resolvedStyle.display != DisplayStyle.None &&
+            element.resolvedStyle.visibility == Visibility.Visible && element.resolvedStyle.opacity > 0f;
         // TabView reparents headers outside its content container. Follow that
         // actual hierarchy, while keeping hidden content hidden in the tree.
         var visible = element is Tab ? documentVisible && IsVisualHierarchyVisible(interactionElement) : contentVisible;
@@ -848,8 +851,13 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
             text: !sensitive && (role is "text" or "textbox") ? label : null,
             value: sensitive ? null : VisualValue(element), focused: ReferenceEquals(frameFocusTarget, element),
             checkedValue: element is UnityEngine.UIElements.Toggle toggle ? toggle.value : null,
-            selectedValue: null, range: range, target: new Target(element, role));
+            selectedValue: null, range: range, target: new Target(element));
         if (registered && element is UnityEngine.UIElements.Button button) ObserveClick(button, resolved);
+        if (element is TreeView tree)
+        {
+            if (registered) CollectTreeItems(tree, resolved, visible, enabled);
+            return;
+        }
         if (element is ListView listView)
         {
             CollectListViewItems(listView, resolved, visible, enabled);
@@ -873,7 +881,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
             Register(FitNodeId($"{parentId}/item[{index}]"), "listitem", label, bounds, visible, parentEnabled, parentId,
                 text: label, value: label, focused: ReferenceEquals(frameFocusTarget, itemElement),
                 checkedValue: null, selectedValue: selectedIndices.Contains(index), range: default,
-                target: new Target(new ListItemTarget(listView, index), "listitem"));
+                target: new Target(new ListItemTarget(listView, index)));
         }
     }
 
@@ -890,6 +898,11 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
     private void CollectTransform(Transform transform, string? parentId, Canvas canvas, HashSet<Transform> visited, string? ancestorSelectableLabel, bool parentVisible)
     {
         if (!visited.Add(transform)) return;
+        if (GuaUnityAdapterRegistry.TryProvider(transform, out var provider))
+        {
+            CollectProvider(provider, parentId, parentVisible);
+            return;
+        }
         var attachedCanvas = transform.GetComponent<Canvas>();
         var localCanvas = attachedCanvas != null ? attachedCanvas : canvas;
         var id = FitNodeId(ExplicitOrObjectId(transform.gameObject, transform.GetSiblingIndex().ToString(CultureInfo.InvariantCulture)));
@@ -918,7 +931,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
             text: !sensitive && (role is "text" or "textbox") ? label : null, value: sensitive ? null : value,
             focused: ReferenceEquals(frameFocusTarget, transform.gameObject),
             checkedValue: checkedValue, selectedValue: null, range: range,
-            target: new Target(actionTarget, role, visible, enabled, transform.gameObject));
+            target: new Target(actionTarget, transform.gameObject));
         if (registered && actionTarget is Button button) ObserveClick(button, id);
         var childParentId = suppressAsSelectableLabel ? parentId : id;
         var childSelectableLabel = selectable != null ? selectableContentLabel : ancestorSelectableLabel;
@@ -930,81 +943,15 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         string? text, string? value, bool? focused, bool? checkedValue, bool? selectedValue,
         (double? value, double? min, double? max) range, Target target)
     {
-        if (!ids.Add(id)) { runtime!.AddLog(3, $"Duplicate Unity Gua id ignored: {id}"); return false; }
         var agentPolicy = GuaUnityAdapterRegistry.PolicyFor(AgentPolicyTarget(target.Value));
         // A Tab's semantic parent is its tablist rather than its hidden body
         // container. Preserve private restrictions from both physical branches.
         if (target.Value is Tab tab && (IsPrivateVisualHierarchy(tab.hierarchy.parent) || IsPrivateVisualHierarchy(tab.tabHeader)))
             agentPolicy = new GuaAgentPolicy(Exposure: GuaAgentExposure.Private);
-        runtime!.RegisterNode(new GuaNodeDescriptor(id, role, label, bounds, visible, enabled, parentId, text, value,
+        return Bind(new GuaNodeDescriptor(id, role, label, bounds, visible, enabled, parentId, text, value,
             Focused: focused, Checked: checkedValue, Selected: selectedValue,
             RangeValue: range.value, RangeMin: range.min, RangeMax: range.max,
-            AgentPolicy: agentPolicy));
-        targets[id] = new Target(target.Value, target.Role, visible, enabled, target.PolicyHost);
-        return true;
-    }
-
-    private void DispatchActions()
-    {
-        foreach (var pair in targets.ToArray())
-        foreach (var action in SupportedActions(pair.Value.Role))
-        while (runtime!.TryConsumeAction(action, pair.Key, out var request))
-        {
-            var resultRequest = ProtectSensitiveResult(request, pair.Key, pair.Value.Value);
-            if (!pair.Value.Visible || !IsCurrentlyVisible(pair.Value.Value, pair.Value.Visible))
-            {
-                runtime.EmitActionResult(resultRequest, false, GuaActionError.Hidden);
-                continue;
-            }
-            if (!pair.Value.Enabled || !IsCurrentlyEnabled(pair.Value.Value, pair.Value.Enabled))
-            {
-                runtime.EmitActionResult(resultRequest, false, GuaActionError.Disabled);
-                continue;
-            }
-            if (request.ObservationProfile == GuaObservationProfile.Player && !IsAgentAuthorizedNow(pair.Value, request.Action))
-            {
-                runtime.EmitActionResult(resultRequest, false, GuaActionError.NodeNotFound);
-                continue;
-            }
-            var suppressObservedClick = request.Action == GuaActionType.Click && clickTargetIds.ContainsKey(pair.Value.Value);
-            if (suppressObservedClick) suppressedClicks.Add(pair.Value.Value);
-            try
-            {
-                var success = Apply(pair.Value.Value, request, out var resultValue, out var failure);
-                if (success && request.Action == GuaActionType.SetValue && request.Sensitive)
-                    MarkSensitive(pair.Key, pair.Value.Value);
-                resultRequest = ProtectSensitiveResult(request, pair.Key, pair.Value.Value);
-                runtime.EmitActionResult(resultRequest, success, success ? GuaActionError.None : failure, resultValue);
-            }
-            catch (Exception error)
-            {
-                if (request.Action == GuaActionType.SetValue && request.Sensitive)
-                    MarkSensitive(pair.Key, pair.Value.Value);
-                resultRequest = ProtectSensitiveResult(request, pair.Key, pair.Value.Value);
-                var detail = resultRequest.Sensitive ? "[redacted]" : error.Message;
-                var message = $"Unity action {request.RequestId} ({request.Action}, node='{request.NodeId ?? "<null>"}') failed: {detail}";
-                runtime.AddLog(3, message);
-                Debug.LogError(message);
-                runtime.EmitActionResult(resultRequest, false, GuaActionError.InvalidValue);
-            }
-            finally
-            {
-                if (suppressObservedClick) suppressedClicks.Remove(pair.Value.Value);
-            }
-        }
-        while (runtime!.TryConsumeAction(GuaActionType.PressKey, null, out var global))
-        {
-            var focused = targets.FirstOrDefault(pair => IsFrameFocused(pair.Value.Value));
-            var focusedTarget = focused.Value;
-            string? value = null;
-            var failure = GuaActionError.Unsupported;
-            if (focusedTarget != null && (!focusedTarget.Visible || !IsCurrentlyVisible(focusedTarget.Value, focusedTarget.Visible))) failure = GuaActionError.Hidden;
-            else if (focusedTarget != null && (!focusedTarget.Enabled || !IsCurrentlyEnabled(focusedTarget.Value, focusedTarget.Enabled))) failure = GuaActionError.Disabled;
-            else if (focusedTarget != null && global.ObservationProfile == GuaObservationProfile.Player && !IsAgentAuthorizedNow(focusedTarget, global.Action)) failure = GuaActionError.NodeNotFound;
-            var ok = focusedTarget != null && failure == GuaActionError.Unsupported && Apply(focusedTarget.Value, global, out value, out failure);
-            var resultRequest = focusedTarget == null ? global : ProtectSensitiveResult(global, focused.Key, focusedTarget.Value);
-            runtime.EmitActionResult(resultRequest, ok, ok ? GuaActionError.None : failure, value);
-        }
+            AgentPolicy: agentPolicy), target);
     }
 
     private static bool ClickVisualElement(VisualElement element, out GuaActionError failure)
@@ -1068,8 +1015,11 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         sensitiveTargets.GetValue(target, static _ => new SensitiveTarget());
     }
 
+    private bool IsSensitiveTarget(string id, object target) =>
+        sensitiveTargetIds.Contains(id) || (target != null && sensitiveTargets.TryGetValue(target, out _));
+
     private GuaActionRequest ProtectSensitiveResult(GuaActionRequest request, string id, object target) =>
-        request.Sensitive || sensitiveTargetIds.Contains(id) || sensitiveTargets.TryGetValue(target, out _)
+        request.Sensitive || IsSensitiveTarget(id, target)
             ? new GuaActionRequest(request.Action, request.NodeId, request.Value, request.DeltaX, request.DeltaY,
                 request.BoolValue, request.Key, request.Modifiers, true, request.ScrollUnit, request.RequestId,
                 request.ObservationProfile)
@@ -1096,17 +1046,6 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
             visualClickHandlers.Remove(pair.Key);
             suppressedClicks.Remove(pair.Key);
         }
-    }
-
-    private static IEnumerable<GuaActionType> SupportedActions(string role)
-    {
-        if (role is "button" or "checkbox" or "tab") yield return GuaActionType.Click;
-        if (role is "button" or "checkbox" or "tab" or "textbox" or "slider" or "combobox" or "list") yield return GuaActionType.Focus;
-        if (role is "textbox" or "slider") yield return GuaActionType.SetValue;
-        if (role == "checkbox") yield return GuaActionType.SetChecked;
-        if (role is "combobox" or "list" or "listitem" or "tablist" or "tab") yield return GuaActionType.Select;
-        if (role is "list" or "scrollarea") yield return GuaActionType.Scroll;
-        if (role == "textbox") yield return GuaActionType.PressKey;
     }
 
     private bool Apply(object target, GuaActionRequest request, out string? value, out GuaActionError failure)
@@ -1175,7 +1114,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         }
         if (target is Tab tab && request.Action is GuaActionType.Click or GuaActionType.Select)
         { var success = ClickVisualElement(tab.tabHeader, out failure); if (success) value = tab.label; return success; }
-        if (target is ListView scrollingList && request.Action == GuaActionType.Scroll)
+        if (target is BaseVerticalCollectionView scrollingList && request.Action == GuaActionType.Scroll)
         {
             var listScrollView = scrollingList.Q<ScrollView>();
             if (listScrollView == null) return false;
@@ -1296,7 +1235,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         for (var index = 0; index < items.Count; index++) if (string.Equals(items[index]?.ToString(), requested, StringComparison.Ordinal)) return index;
         return -1;
     }
-    private static string VisualRole(VisualElement element) => element switch { UnityEngine.UIElements.Button => "button", UnityEngine.UIElements.Toggle => "checkbox", TextField => "textbox", UnityEngine.UIElements.Slider or SliderInt => "slider", DropdownField => "combobox", ListView => "list", TabView => "tablist", Tab => "tab", ScrollView => "scrollarea", Label => "text", _ => "panel" };
+    private static string VisualRole(VisualElement element) => element switch { UnityEngine.UIElements.Button => "button", UnityEngine.UIElements.Toggle => "checkbox", TextField => "textbox", UnityEngine.UIElements.Slider or SliderInt => "slider", DropdownField => "combobox", TreeView => "tree", ListView => "list", TabView => "tablist", Tab => "tab", ScrollView => "scrollarea", Label => "text", _ => "panel" };
     private static string VisualLabel(VisualElement element) => element switch { UnityEngine.UIElements.Button b => b.text, Label l => l.text, TextField f => f.label, UnityEngine.UIElements.Toggle t => t.label, _ => element.name ?? "" };
     private static string? VisualValue(VisualElement element) => element switch { TextField f => f.value, UnityEngine.UIElements.Toggle t => t.value.ToString(), UnityEngine.UIElements.Slider s => s.value.ToString(CultureInfo.InvariantCulture), SliderInt s => s.value.ToString(CultureInfo.InvariantCulture), DropdownField d => d.value, _ => null };
     private static (double? value, double? min, double? max) VisualRange(VisualElement element) => element switch { UnityEngine.UIElements.Slider s => (s.value, s.lowValue, s.highValue), SliderInt s => (s.value, s.lowValue, s.highValue), _ => default };
@@ -1338,7 +1277,8 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
     {
         if (element.panel == null) return false;
         for (var current = element; current != null; current = current.hierarchy.parent)
-            if (current.resolvedStyle.display == DisplayStyle.None || current.resolvedStyle.visibility != Visibility.Visible)
+            if (current.style.display == DisplayStyle.None || current.resolvedStyle.display == DisplayStyle.None ||
+                current.resolvedStyle.visibility != Visibility.Visible || current.resolvedStyle.opacity <= 0f)
                 return false;
         return true;
     }
@@ -1353,7 +1293,7 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
     private static bool IsCurrentlyVisible(object target, bool collectedVisible) => target switch
     {
         Tab tab => IsVisualHierarchyVisible(tab.tabHeader),
-        VisualElement visual => visual.panel != null && visual.visible && visual.resolvedStyle.display != DisplayStyle.None,
+        VisualElement visual => IsVisualHierarchyVisible(visual),
         ListItemTarget item => item.List.panel != null && item.List.visible && item.List.resolvedStyle.display != DisplayStyle.None,
         GameObject gameObject => gameObject != null && gameObject.activeInHierarchy,
         Behaviour behaviour => behaviour.isActiveAndEnabled && behaviour.gameObject.activeInHierarchy,
@@ -1400,13 +1340,16 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
     }
     private sealed class Target
     {
-        internal Target(object value, string role, bool visible = true, bool enabled = true, GameObject? policyHost = null)
-        { Value = value; Role = role; Visible = visible; Enabled = enabled; PolicyHost = policyHost; }
+        internal Target(object value, GameObject? policyHost = null)
+        { Value = value; PolicyHost = policyHost; }
         internal object Value { get; }
-        internal string Role { get; }
-        internal bool Visible { get; }
-        internal bool Enabled { get; }
         internal GameObject? PolicyHost { get; }
+        internal GuaNodeDescriptor Node;
+        internal GuaUnityAdapterRegistry.Registration Provider;
+        internal GuaUiNode Logical;
+        internal TreeView Tree;
+        internal int ModelId;
+        internal object Instance;
     }
     private sealed class SensitiveTarget { }
 }

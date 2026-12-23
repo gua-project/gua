@@ -40,6 +40,14 @@ internal static partial class Native
     internal static extern int gua_register_node_v3(nint context, in GuaNativeNodeDescriptorV3 descriptor);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int gua_register_node_v4(nint context, in GuaNativeNodeDescriptorV4 descriptor);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_register_node_v5(nint context, in GuaNativeNodeDescriptorV5 descriptor);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe ulong gua_ui_action_preset_v1(nint role, ulong knownMask);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_end_frame_checked_v1(nint context);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_copy_ui_tree_v3_json(nint context, byte* output, int size);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_copy_ui_tree_v3_json_for_profile(nint context, int profile, byte* output, int size);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_consume_next_action_request_v1(nint context, int profile, GuaNativeActionRequest* request);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_get_action_request_observation_profile(nint context, ulong requestId);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_begin_world_frame(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string scene);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_register_world_object_v1(nint context, in GuaNativeWorldObjectDescriptorV1 descriptor);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_register_world_object_v2(nint context, in GuaNativeWorldObjectDescriptorV2 descriptor);

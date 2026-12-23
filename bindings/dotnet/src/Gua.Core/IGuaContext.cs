@@ -4,6 +4,8 @@ public interface IGuaContext
 {
     string GetUiTreeJson();
 
+    string GetUiTreeV3Json() => throw new NotSupportedException("This Gua context does not support semantic_ui_tree_v3.");
+
     string GetDiagnosticsJson() => throw new NotSupportedException("This Gua context does not support diagnostics capture.");
 
     GuaVersion GetVersion() => throw new NotSupportedException("This Gua context does not support version inspection.");

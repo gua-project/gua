@@ -43,6 +43,9 @@ def run(host, client, mode, cwd, recording):
             if mode in ("wrong", "duplicate", "input-duplicate"):
                 # A reused receipt must never trigger a second poll for the old result.
                 expected = [f"{mode} {1 if mode == 'wrong' else 2} 1"]
+            if mode in ("tree-version", "tree-nodes"):
+                # Exactly one v3 read, no action sent to a malformed host.
+                expected = [f"{mode} 0 1"]
             if mode == "legacy-duplicate":
                 expected = ["legacy-duplicate 2 0"]
             if mode == "input-mcp":
@@ -63,6 +66,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
     parser.add_argument("--legacy-click", action="store_true")
+    parser.add_argument("--composite-ui", action="store_true")
     parser.add_argument("--cwd", type=Path)
     parser.add_argument("--saved-v2", type=Path, help="Replay saved mixed and MCP v2 files through another SDK")
     parser.add_argument("--fixture", type=Path, default=Path(__file__).resolve().parents[3] / "protocol/fixtures/testing-v1.json")
@@ -76,6 +80,8 @@ if __name__ == "__main__":
     modes = ["success", "failure", "missing", "wrong", "duplicate", "late", "cancel", "disconnect", "reset"]
     if args.legacy_click:
         modes.append("legacy-duplicate")
+    if args.composite_ui:
+        modes.extend(["tree-version", "tree-nodes"])
     with tempfile.TemporaryDirectory(prefix="gua-testing-") as temp:
         recording = Path(temp) / "recording.json"
         fixture = json.loads(args.fixture.read_text(encoding="utf-8"))

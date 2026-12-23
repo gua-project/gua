@@ -16,7 +16,7 @@
       "required": ["type","nodeId"],
       "additionalProperties": false,
       "properties": {
-        "type": {"enum":["guarded_click_node","guarded_focus_node"]},
+        "type": {"enum":["guarded_click_node","guarded_focus_node","guarded_expand","guarded_collapse"]},
         "nodeId": {"type":"string","minLength":1},
         "requestId": {"type":"integer","minimum":1},
         "id": {"$ref":"#/$defs/transportId"},

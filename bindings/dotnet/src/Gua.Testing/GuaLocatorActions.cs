@@ -14,7 +14,7 @@ public sealed partial record GuaLocatorQuery
     {
         var budget = new LocatorBudget(timeout, pollInterval);
         var node = await WaitForMatchAsync(null, budget, cancellationToken).ConfigureAwait(false);
-        return new GuaNodeExpectation(_context, node.Id, Describe(true));
+        return new GuaNodeExpectation(_context, node.Id, Describe(true), node.SchemaVersion == 3);
     }
 
     public GuaNodeExpectation WaitForActionable(GuaActionType action, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
@@ -25,7 +25,7 @@ public sealed partial record GuaLocatorQuery
         ActionName(action);
         var budget = new LocatorBudget(timeout, pollInterval);
         var node = await WaitForMatchAsync(action, budget, cancellationToken).ConfigureAwait(false);
-        return new GuaNodeExpectation(_context, node.Id, Describe(true));
+        return new GuaNodeExpectation(_context, node.Id, Describe(true), node.SchemaVersion == 3);
     }
 
     public Task<GuaActionEvent> ClickAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
@@ -52,6 +52,24 @@ public sealed partial record GuaLocatorQuery
     public GuaActionEvent SetChecked(bool value, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
         SetCheckedAsync(value, timeout, pollInterval, cancellationToken).GetAwaiter().GetResult();
 
+    public Task<GuaActionEvent> ExpandAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        ActAsync(new(GuaActionType.Expand), timeout, pollInterval, cancellationToken);
+
+    public GuaActionEvent Expand(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        ExpandAsync(timeout, pollInterval, cancellationToken).GetAwaiter().GetResult();
+
+    public Task<GuaActionEvent> CollapseAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        ActAsync(new(GuaActionType.Collapse), timeout, pollInterval, cancellationToken);
+
+    public GuaActionEvent Collapse(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        CollapseAsync(timeout, pollInterval, cancellationToken).GetAwaiter().GetResult();
+
+    public Task<GuaActionEvent> SelectAsync(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        ActAsync(new(GuaActionType.Select), timeout, pollInterval, cancellationToken);
+
+    public GuaActionEvent Select(TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
+        SelectAsync(timeout, pollInterval, cancellationToken).GetAwaiter().GetResult();
+
     public Task<GuaActionEvent> SelectAsync(string value, TimeSpan? timeout = null, TimeSpan? pollInterval = null, CancellationToken cancellationToken = default) =>
         ActAsync(new(GuaActionType.Select, Value: value), timeout, pollInterval, cancellationToken);
 
@@ -76,10 +94,21 @@ public sealed partial record GuaLocatorQuery
         var trace = GuaTraceAction.Begin(_context, request, Describe(true));
         try
         {
-            await WaitForMatchAsync(request.Action, budget, cancellationToken).ConfigureAwait(false);
+            budget.Extended = request.Action == GuaActionType.Select && request.Value is null;
+            var first = await WaitForMatchAsync(request.Action, budget, cancellationToken).ConfigureAwait(false);
             // Resolve again immediately before sending. Never retry once enqueue is attempted.
             var node = await WaitForMatchAsync(request.Action, budget, cancellationToken).ConfigureAwait(false);
             CheckBudget(budget, request.Action, "enqueue", cancellationToken);
+            if ((budget.Extended || first.Role == "menuitem") && first.Id != node.Id)
+                throw GuaActionCompletion.Create(_context, GuaActionFailureKind.Rejected, 0, request.Action, first.Id,
+                    GuaActionError.NodeNotFound, "The resolved UI target changed before enqueue.", snapshotMetadata: budget.Metadata);
+            if (request.Action == GuaActionType.Select && request.Value is null)
+            {
+                if (node.Role != "treeitem")
+                    throw GuaActionCompletion.Create(_context, GuaActionFailureKind.Rejected, 0, request.Action, node.Id,
+                        GuaActionError.InvalidValue, "Select without a value requires a treeitem.", snapshotMetadata: budget.Metadata);
+                request = request with { Value = node.Id };
+            }
             trace?.Resolved(node.Id, Describe(true));
             return await GuaActionCompletion.EnqueueWithBudgetAsync(_context, request with { NodeId = node.Id },
                 budget.Limit, budget.Interval, budget.Clock, Describe(true), budget.LastState, cancellationToken, trace, node.SessionEpoch, budget.Channel).ConfigureAwait(false);
@@ -100,7 +129,10 @@ public sealed partial record GuaLocatorQuery
         var phase = action.HasValue ? "actionability" : "resolve";
         GuaTestingNative.RequireV1();
         if (_context is GuaWebSocketContext bridge) budget.Channel ??= new(bridge);
+        budget.Extended |= Extended || action is GuaActionType.Expand or GuaActionType.Collapse;
         var filter = new Dictionary<string, object>();
+        if (Expanded.HasValue) filter["expanded"] = Expanded.Value;
+        if (Modal.HasValue) filter["modal"] = Modal.Value;
         if (action.HasValue) filter["action"] = (int)action.Value;
         if (_action != null) filter["byAction"] = _action;
         if (_checked.HasValue) filter["checked"] = _checked.Value;
@@ -129,8 +161,17 @@ public sealed partial record GuaLocatorQuery
             try
             {
                 // Require strict query support. Never fall back to a legacy first-match lookup.
-                var before = budget.Channel is null ? _context.GetUiTreeJson() :
-                    budget.Channel.Tree(budget.Remaining, cancellationToken);
+                if (budget.Extended && budget.Channel != null && !budget.Negotiated)
+                {
+                    budget.Channel.RequireExtendedTree(budget.Remaining, cancellationToken,
+                        Modal.HasValue ? "ui_dialog_v1" : "ui_tree_items_v1");
+                    budget.Negotiated = true;
+                    CheckBudget(budget, action, phase, cancellationToken);
+                }
+                string Tree() => budget.Channel is not null
+                    ? budget.Channel.Tree(budget.Remaining, cancellationToken, budget.Extended)
+                    : budget.Extended ? _context.GetUiTreeV3Json() : _context.GetUiTreeJson();
+                var before = Tree();
                 ObserveMetadata(before, budget, action, phase);
                 CheckBudget(budget, action, phase, cancellationToken);
                 result = budget.Channel is null ? _context.Query(_selector) :
@@ -139,8 +180,13 @@ public sealed partial record GuaLocatorQuery
                 if (!result.Valid)
                     GuaAssertions.Fail(_context, $"Invalid Gua selector {Describe(true)}; phase={phase}.");
                 // Filter every candidate and inspect actionability from one published snapshot.
-                var tree = budget.Channel is null ? _context.GetUiTreeJson() :
-                    budget.Channel.Tree(budget.Remaining, cancellationToken);
+                if (!budget.Extended && result.Matches.Any(m => m.Role is "tree" or "treeitem"))
+                {
+                    // A lookup by ID or text can discover a tree after the first v2 read.
+                    budget.Extended = true;
+                    continue;
+                }
+                var tree = Tree();
                 ObserveMetadata(tree, budget, action, phase);
                 CheckBudget(budget, action, phase, cancellationToken);
                 // .NET value regexes retain their bounded runtime and syntax.
@@ -177,6 +223,11 @@ public sealed partial record GuaLocatorQuery
                 ready = decision.Status == GuaTestingNative.Ok;
                 if (result.Matches.Count == 1)
                     node = GuaAssertions.TryGetSnapshot(_context, result.Matches[0].Id, tree);
+            }
+            catch (NotSupportedException) when (budget.Extended && action.HasValue)
+            {
+                throw GuaActionCompletion.Create(_context, GuaActionFailureKind.Rejected, 0, action.Value, null,
+                    GuaActionError.Unsupported, "The host does not support UI Tree v3.", snapshotMetadata: budget.Metadata);
             }
             catch (OperationCanceledException) when (budget.Channel is not null)
             {
@@ -263,12 +314,15 @@ public sealed partial record GuaLocatorQuery
         GuaActionType.SetChecked => "set_checked",
         GuaActionType.Select => "select",
         GuaActionType.Scroll => "scroll",
+        GuaActionType.Expand => "expand",
+        GuaActionType.Collapse => "collapse",
         GuaActionType.PressKey => "press_key",
         _ => throw new ArgumentOutOfRangeException(nameof(action)),
     };
 
     private sealed class LocatorBudget
     {
+        internal bool Extended, Negotiated;
         internal LocatorBudget(TimeSpan? timeout, TimeSpan? pollInterval)
         {
             Limit = timeout ?? GuaActionCompletion.DefaultTimeout;

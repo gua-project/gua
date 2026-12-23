@@ -47,6 +47,9 @@ public sealed record GuaNodeSnapshot(
     GuaBoundsKnownState KnownBounds = GuaBoundsKnownState.All,
     bool HasLabel = true)
 {
+    public bool? Expanded { get; init; }
+    public bool? Modal { get; init; }
+
     /// <summary>Whether the tree published value, including an explicit null.</summary>
     public bool HasValue { get; init; } = Value is not null;
 }

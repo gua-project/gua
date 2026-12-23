@@ -67,7 +67,7 @@ if ($GodotExtension) {
     $addon = Join-Path $output 'addons/gua'
     New-Item -ItemType Directory -Force (Join-Path $addon 'bin') | Out-Null
     $source = Join-Path $root 'examples/godot-gdscript/addons/gua'
-    foreach ($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd','plugin.cfg','plugin.gd') {
+    foreach ($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd','plugin.cfg','plugin.gd') {
         Copy-Item -LiteralPath (Join-Path $source $name) -Destination $addon
     }
     if ($Remote -eq 'on') { Copy-Item -LiteralPath (Join-Path $source 'gua_webmcp_bridge.gd') -Destination $addon }

@@ -76,7 +76,7 @@ def main():
         package=variants/mode;native=package/'addons/gua/bin/gua_godot.linux.release.x86_64.so'
         native.parent.mkdir(parents=True);shutil.copyfile(path,native)
         if identity(native)!=build:raise ValueError('Copied SDK identity changed during staging.')
-        for name in ['gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd']:
+        for name in ['gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd']:
             shutil.copyfile(root/'examples/godot-gdscript/addons/gua'/name,package/'addons/gua'/name)
         files=[{'path':file.relative_to(package).as_posix(),'sha256':sha(file)} for file in sorted(package.rglob('*')) if file.is_file()]
         manifest={'schemaVersion':1,'build':build,'engineBuildKind':'release','files':files}
@@ -88,7 +88,7 @@ def main():
     producer=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
     dirty=bool(subprocess.check_output(['git','-C',str(root),'status','--porcelain'],text=True).strip())
     (editor/'linux-guard-template.json').write_text(json.dumps({'schemaVersion':1,'sha256':sha(template),'producerCommit':producer,'producerHasUncommittedChanges':dirty})+'\n')
-    for name in ['gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd']:
+    for name in ['gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd']:
         shutil.copyfile(root/'examples/godot-gdscript/addons/gua'/name,addon/name)
     (addon/'plugin.cfg').write_text('[plugin]\nname="Gua game build"\ndescription="Select prebuilt Gua modes and generate game-owned verification."\nauthor="Gua"\nversion="0.1.0"\nscript="editor/plugin.gd"\n')
     shutil.copyfile(root/'LICENSE',args.output/'LICENSE')

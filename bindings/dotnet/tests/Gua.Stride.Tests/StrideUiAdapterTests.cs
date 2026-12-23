@@ -228,12 +228,11 @@ public sealed class StrideUiAdapterTests
         var calls = 0;
         editor.TextChanged += (_, _) => calls++;
         var limit = new string('界', 85);
-        var invalid = Enqueue(new(GuaActionType.SetValue, node, limit + "X"));
+        var invalid = Enqueue(new(GuaActionType.SetValue, node, "X" + limit));
         var valid = Enqueue(new(GuaActionType.SetValue, node, limit));
         Frame();
         ExpectResult(invalid, node, GuaActionType.SetValue, GuaActionError.InvalidValue);
-        Assert.That((calls, editor.Text), Is.EqualTo((0, "Guest")));
-        Frame();
+        // FIFO skips the rejected request and applies only the next valid edit in this frame.
         ExpectResult(valid, node, GuaActionType.SetValue, GuaActionError.None);
         Assert.That((calls, editor.Text), Is.EqualTo((1, limit)));
     }
@@ -294,7 +293,6 @@ public sealed class StrideUiAdapterTests
         panel.Children.Add(replacement);
         Frame();
         ExpectResult(first, old, GuaActionType.Click, GuaActionError.NodeNotFound);
-        Frame();
         ExpectResult(second, old, GuaActionType.Click, GuaActionError.NodeNotFound);
         Assert.That(Id(Single(Snapshot(), "button")), Is.Not.EqualTo(old));
         Assert.That(calls, Is.Zero);

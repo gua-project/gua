@@ -124,7 +124,7 @@ if(BUILD_TESTING)
             if(Python3_Interpreter_FOUND)
                 add_test(NAME gua-testing-remote COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote.py"
-                    --host "$<TARGET_FILE:gua-testing-host>" "$<TARGET_FILE:gua-testing-consumer>")
+                    --composite-ui --host "$<TARGET_FILE:gua-testing-host>" "$<TARGET_FILE:gua-testing-consumer>")
                 set_tests_properties(gua-testing-remote PROPERTIES TIMEOUT 120)
             endif()
         endif()

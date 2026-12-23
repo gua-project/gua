@@ -34,7 +34,9 @@ enum {
     GUA_ACTION_SET_CHECKED = 4,
     GUA_ACTION_SELECT = 5,
     GUA_ACTION_SCROLL = 6,
-    GUA_ACTION_PRESS_KEY = 7
+    GUA_ACTION_PRESS_KEY = 7,
+    GUA_ACTION_EXPAND = 8,
+    GUA_ACTION_COLLAPSE = 9
 };
 
 enum {
@@ -498,7 +500,9 @@ enum {
     GUA_NODE_KNOWN_RANGE_VALUE = 1ULL << 12,
     GUA_NODE_KNOWN_RANGE_MIN = 1ULL << 13,
     GUA_NODE_KNOWN_RANGE_MAX = 1ULL << 14,
-    GUA_NODE_KNOWN_SELECTED_INDEX = 1ULL << 15
+    GUA_NODE_KNOWN_SELECTED_INDEX = 1ULL << 15,
+    GUA_NODE_KNOWN_EXPANDED = 1ULL << 16,
+    GUA_NODE_KNOWN_MODAL = 1ULL << 17
 };
 
 typedef struct gua_node_descriptor_v2_t {
@@ -549,6 +553,18 @@ typedef struct gua_node_descriptor_v4_t {
     gua_node_descriptor_v3_t base;
     gua_agent_policy_v1_t agent_policy;
 } gua_node_descriptor_v4_t;
+
+/* The host binds each operation once. Zero means observation only. A lifetime
+   identifies a particular binding of a logical id, independent of its label. */
+typedef struct gua_node_descriptor_v5_t {
+    uint32_t struct_size;
+    gua_node_descriptor_v4_t base;
+    uint64_t action_mask;
+    uint64_t lifetime;
+    int expanded;
+    int modal;
+    int bounds_unknown;
+} gua_node_descriptor_v5_t;
 
 typedef struct gua_node_state_v3_t {
     uint32_t struct_size;
@@ -609,6 +625,7 @@ void gua_destroy_context(gua_context_t* ctx);
 
 void gua_begin_frame(gua_context_t* ctx, const char* screen);
 void gua_end_frame(gua_context_t* ctx);
+int gua_end_frame_checked_v1(gua_context_t* ctx);
 
 void gua_register_node(
     gua_context_t* ctx,
@@ -622,11 +639,16 @@ void gua_register_node(
 int gua_register_node_v2(gua_context_t* ctx, const gua_node_descriptor_v2_t* descriptor);
 int gua_register_node_v3(gua_context_t* ctx, const gua_node_descriptor_v3_t* descriptor);
 int gua_register_node_v4(gua_context_t* ctx, const gua_node_descriptor_v4_t* descriptor);
+uint64_t gua_ui_action_preset_v1(const char* role, uint64_t known_mask);
+int gua_compose_ui_actions_v1(const char* role, uint64_t known_mask, const int* actions, uint32_t count, uint64_t* out_mask);
+int gua_register_node_v5(gua_context_t* ctx, const gua_node_descriptor_v5_t* descriptor);
 
 const char* gua_get_ui_tree_json(gua_context_t* ctx);
 /* Returns the required byte size including the trailing NUL. Output is NUL-terminated when out_json_size > 0. */
 int gua_copy_ui_tree_json(gua_context_t* ctx, char* out_json, int out_json_size);
 int gua_copy_ui_tree_json_for_profile(gua_context_t* ctx, int observation_profile, char* out_json, int out_json_size);
+int gua_copy_ui_tree_v3_json(gua_context_t* ctx, char* out_json, int out_json_size);
+int gua_copy_ui_tree_v3_json_for_profile(gua_context_t* ctx, int observation_profile, char* out_json, int out_json_size);
 void gua_add_log(gua_context_t* ctx, int level, const char* message);
 const char* gua_get_logs_json(gua_context_t* ctx);
 /* Returns the required byte size including the trailing NUL. Output is NUL-terminated when out_json_size > 0. */
@@ -703,6 +725,9 @@ int gua_cancel_action_request(gua_context_t* ctx, uint64_t request_id);
 /* Returns the captured GUA_OBSERVATION_PROFILE_* value, or -1 when the request is unknown. */
 int gua_get_action_request_observation_profile(gua_context_t* ctx, uint64_t request_id);
 int gua_consume_action_request(gua_context_t* ctx, int action, const char* node_id, gua_action_request_t* out_request);
+/* FIFO variant. Pass the host profile, or -1 for unscoped local consumption.
+ * Guarded requests always require the authoritative current profile. */
+int gua_consume_next_action_request_v1(gua_context_t* ctx, int current_profile, gua_action_request_t* out_request);
 int gua_emit_action_result(gua_context_t* ctx, const gua_action_result_t* result);
 int gua_poll_event_v2(gua_context_t* ctx, gua_event_v2_t* out_event);
 int gua_poll_event_v2_for_request(gua_context_t* ctx, uint64_t request_id, gua_event_v2_t* out_event);

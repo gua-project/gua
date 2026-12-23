@@ -75,6 +75,35 @@ wrapper であり、completion まで待つ。
 - local、WebSocket、Godot、Unity は同じ `IGuaContext` helper を使用する。
   strict query を提供しない旧 context に対して、先頭一致への fallback は行わない。
 
+## ツリーとモーダル
+
+`ByRole("treeitem", "Folder").Expand()` と `Collapse()` は目的の状態を指定します。
+`WhereExpanded(false)` は折り畳まれた枝に一致します。葉では展開状態を省略します。
+単一行には引数なしの `Select()` を使います。ダイアログの有無は `WhereVisible()`
+と `WaitForCount`、モーダル性は `WhereModal()` で確認できます。
+
+```csharp
+var query = GuaAssertions.Query(context);
+var folder = query.ByRole("treeitem", "Folder");
+await folder.ExpandAsync();
+var folderId = folder.WhereExpanded().Resolve().Id;
+await query.Within(folderId, true).ByRole("treeitem", "Save 7").SelectAsync();
+await query.ByRole("button", "Actions").ClickAsync();
+await query.ByRole("menuitem", "More").ClickAsync();
+await query.ByRole("menuitem", "Delete").ClickAsync();
+var dialog = query.ByRole("dialog", "Delete save?").WhereVisible().WhereModal();
+await query.Within(dialog.Resolve().Id, true).ByRole("button", "Cancel").ClickAsync();
+dialog.WaitForCount(0);
+```
+
+各操作は要求 ID に対応する完了を待ちます。旧ホストでの拡張取得と操作は未対応です。
+`GetUiTreeJson()` は従来どおり v2 を返します。拡張状態を直接読む場合は
+`GetUiTreeV3Json()` を使います。
+`WaitUntilSelected` と `WaitForStateAsync` は対応するホストから v3 の状態を読み、
+旧ホストでは v2 を使います。展開状態を ID で待つ場合は
+`await GuaAssertions.WaitForStateAsync(context, folderId, node => node.Expanded == true)`
+と書けます。
+
 ## Virtual clock
 
 Contexts implementing `IGuaClockContext` can use

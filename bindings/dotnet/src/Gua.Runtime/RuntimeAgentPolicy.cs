@@ -22,7 +22,7 @@ internal sealed class RuntimeAgentPolicy : IDisposable
                 for (var index = 0; index < rules.Length; index++) Marshal.StructureToPtr(rules[index], memory + index * size, false);
             }
             ulong allowed = 0;
-            foreach (var action in source?.AllowedActions ?? []) allowed |= 1UL << (int)action;
+            if (source?.AllowedActions is { } actions) allowed = GuaNodeDescriptor.ActionMask(actions, rejectDuplicates: false);
             Value = new Native.AgentPolicy { StructSize = (uint)Marshal.SizeOf<Native.AgentPolicy>(), Exposure = (int)(source?.Exposure ?? fallback),
                 HasAllowedActions = source?.AllowedActions is null ? 0 : 1, AllowedActions = allowed, FieldRules = memory, FieldRuleCount = (uint)rules.Length };
         }

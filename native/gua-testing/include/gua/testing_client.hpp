@@ -143,12 +143,17 @@ class LiveLocator {
 public:
     LiveLocator by_value(std::string_view value) const { return filtered("\"value\":" + detail::quoted_json(value)); }
     LiveLocator where_checked(bool value = true) const { return filtered(value ? "\"checked\":true" : "\"checked\":false"); }
+    LiveLocator where_expanded(bool value = true) const { return filtered(value ? "\"expanded\":true" : "\"expanded\":false"); }
+    LiveLocator where_modal(bool value = true) const { return filtered(value ? "\"modal\":true" : "\"modal\":false"); }
     LiveLocator where_selected(bool value = true) const { return filtered(value ? "\"selected\":true" : "\"selected\":false"); }
     LiveLocator where_focused(bool value = true) const { return filtered(value ? "\"focused\":true" : "\"focused\":false"); }
     LiveLocator by_action(std::string_view action) const { return filtered("\"byAction\":" + detail::quoted_json(action)); }
     [[nodiscard]] Result resolve(WaitOptions w = {}) const { return run("resolve", "", "", w); }
     [[nodiscard]] Result wait_for_hidden(WaitOptions w = {}) const { return run("hidden", "", "", w); }
     [[nodiscard]] Result wait_for_actionable(std::string_view action, WaitOptions w = {}) const { return run("actionable", action, "", w); }
+    [[nodiscard]] Result expand(WaitOptions w = {}) const { return run("act", "expand", "", w); }
+    [[nodiscard]] Result collapse(WaitOptions w = {}) const { return run("act", "collapse", "", w); }
+    [[nodiscard]] Result select(WaitOptions w = {}) const { return run("act", "select", "", w); }
     [[nodiscard]] Result click(WaitOptions w = {}) const { return run("act", "click", "", w); }
     [[nodiscard]] Result focus(WaitOptions w = {}) const { return run("act", "focus", "", w); }
     [[nodiscard]] Result set_value(std::string_view value, bool sensitive = false, WaitOptions w = {}) const
@@ -208,6 +213,7 @@ public:
         return Result(gua_testing_replay_v1(handle_.get(), detail::input(recording),
             detail::input(options), detail::input(secrets), cancel ? cancel->get() : nullptr));
     }
+    [[nodiscard]] Result tree_v3() const { return execute(R"({"op":"tree_v3"})"); }
     [[nodiscard]] Result tree() const { return execute(R"({"op":"tree"})"); }
     [[nodiscard]] Result world() const { return execute(R"({"op":"world"})"); }
     [[nodiscard]] Result diagnostics() const { return execute(R"({"op":"diagnostics"})"); }

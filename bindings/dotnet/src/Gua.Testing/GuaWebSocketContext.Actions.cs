@@ -23,6 +23,7 @@ public sealed partial class GuaWebSocketContext
     internal sealed class ActionChannel(GuaWebSocketContext bridge)
     {
         private long? generation;
+        private bool treeItems;
 
         private Task<JsonElement> Request(object command, TimeSpan remaining, CancellationToken token) =>
             Connected(remaining, token, ct => bridge.RequestConnectedAsync<JsonElement>(command, ct, strictEnvelope: true));
@@ -65,10 +66,22 @@ public sealed partial class GuaWebSocketContext
         // before returning the pending Task to a host on the calling thread.
         // Keep these exchanges bounded by Connected's deadline and token.
         // Retry delays and host completion polling remain asynchronous.
-        internal string Tree(TimeSpan remaining, CancellationToken token)
+        internal void RequireExtendedTree(TimeSpan remaining, CancellationToken token, string? group = null)
         {
-            var tree = Request(new { type = "get_ui_tree" }, remaining, token).GetAwaiter().GetResult();
+            var version = Request(new { type = "get_version" }, remaining, token).GetAwaiter().GetResult();
+            RequireDistinctFields(version);
+            var features = version.GetProperty("capabilities").EnumerateArray().Select(item => item.GetString()).ToArray();
+            if (!features.Contains("semantic_ui_tree_v3") || (group is not null && !features.Contains(group)))
+                throw new NotSupportedException("The Gua host does not support this extended UI operation.");
+            treeItems = features.Contains("ui_tree_items_v1");
+        }
+
+        internal string Tree(TimeSpan remaining, CancellationToken token, bool extended = false)
+        {
+            var tree = Request(new { type = extended ? "get_ui_tree_v3" : "get_ui_tree" }, remaining, token).GetAwaiter().GetResult();
             RequireDistinctFields(tree);
+            if (extended && tree.GetProperty("schemaVersion").GetInt32() != 3)
+                throw new InvalidDataException("Expected a Gua UI Tree v3 response.");
             return tree.GetRawText();
         }
 
@@ -105,6 +118,15 @@ public sealed partial class GuaWebSocketContext
         {
             try
             {
+                if (!treeItems && request.Action is GuaActionType.Expand or GuaActionType.Collapse)
+                {
+                    var started = System.Diagnostics.Stopwatch.StartNew();
+                    try { RequireExtendedTree(remaining, token, "ui_tree_items_v1"); }
+                    catch (NotSupportedException) { return (GuaActionError.Unsupported, 0); }
+                    remaining -= started.Elapsed;
+                }
+                if (request.Action is GuaActionType.Expand or GuaActionType.Collapse && !ValidBranchAction(request))
+                    return (GuaActionError.InvalidValue, 0);
                 var id = SendAction(ActionCommand(request), remaining, token).GetAwaiter().GetResult();
                 return (GuaActionError.None, id);
             }

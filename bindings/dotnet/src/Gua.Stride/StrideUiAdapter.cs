@@ -82,7 +82,7 @@ public sealed class StrideUiAdapter : IDisposable
                 return;
             }
         }
-        Runtime.EndFrame();
+        if (!Runtime.TryEndFrame()) return;
 
         foreach (var element in ids.Keys)
             if (element is Button button && !nextIds.ContainsKey(button))

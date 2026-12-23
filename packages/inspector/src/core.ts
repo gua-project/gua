@@ -1,4 +1,4 @@
-import { ObserveWireRejectionError, decodeObserveWireResponse, parseObserveTransport, observeSubscriptionId, type ObserveTransport, type ObserveSubscription } from "gua-value-tools";
+import { matchesUiCompletion, ObserveWireRejectionError, decodeObserveWireResponse, parseObserveTransport, observeSubscriptionId, type ObserveTransport, type ObserveSubscription } from "gua-value-tools";
 import { parseSemanticLintReport, type SemanticLintReport } from "./semanticLint";
 export type { SemanticLintReport, LintFinding, LintSeverity } from "./semanticLint";
 export type { ObserveTransport, ObserveSubscription } from "gua-value-tools";
@@ -29,6 +29,8 @@ export interface GuaNodeState {
   pressed?: boolean;
   checked?: boolean;
   selected?: boolean;
+  expanded?: boolean;
+  modal?: boolean;
   value?: number | string | boolean | null;
 }
 
@@ -47,7 +49,7 @@ export interface GuaNode {
 }
 
 export interface GuaUiTree {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
   sessionEpoch?: number;
   frameSequence: number;
   revision: number;
@@ -114,6 +116,8 @@ export interface GuaInspectorClient {
   pollObservations?(subscriptionId: number): Promise<ObserveTransport>;
   unsubscribeObservations?(subscriptionId: number): Promise<void>;
   getUiTree(): Promise<GuaUiTree>;
+  getUiTreeV3?(): Promise<GuaUiTree>;
+  readCurrentUiTree?(): Promise<GuaUiTree>;
   getWorldObjectTree(): Promise<GuaWorldObjectTree>;
   getLogs(): Promise<GuaLogEntry[]>;
   getScreenshot(): Promise<GuaScreenshot>;
@@ -135,7 +139,8 @@ export interface GuaInspectorClient {
 
 export type GuaInspectorCommand =
   | { id: number; type: "semantic_lint"; includeWorld?: boolean }
-  | { id: number; type: "get_ui_tree" }
+  | { id: number; type: "get_ui_tree" | "get_ui_tree_v3" | "get_version" }
+  | { id: number; type: "expand" | "collapse"; nodeId: string }
   | { id: number; type: "get_world_object_tree" }
   | { id: number; type: "get_logs" }
   | { id: number; type: "get_screenshot" }
@@ -162,7 +167,8 @@ type GuaInspectorCommandInput =
   | { type: "semantic_lint"; includeWorld?: boolean }
   | { type: "get_observe_snapshot" | "subscribe_observations" }
   | { type: "poll_observations" | "unsubscribe_observations"; subscriptionId: number }
-  | { type: "get_ui_tree" }
+  | { type: "get_ui_tree" | "get_ui_tree_v3" }
+  | { type: "expand" | "collapse"; nodeId: string }
   | { type: "get_world_object_tree" }
   | { type: "get_logs" }
   | { type: "get_screenshot" }
@@ -276,10 +282,14 @@ export function worldObjectDepths(objects: GuaWorldObject[]): Map<string, number
   return depths;
 }
 
+export function readCurrentUiTree(client: GuaInspectorClient): Promise<GuaUiTree> {
+  return client.readCurrentUiTree?.() ?? client.getUiTree();
+}
+
 export async function readSnapshot(client: GuaInspectorClient): Promise<InspectorSnapshot> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const [uiTree, worldObjectTree, logs, screenshot] = await Promise.all([
-      client.getUiTree(),
+      readCurrentUiTree(client),
       client.getWorldObjectTree(),
       client.getLogs(),
       client.getScreenshot(),
@@ -471,6 +481,7 @@ export class MockInspectorClient implements GuaInspectorClient {
 
 function actionCommand(action: SemanticActionInput): GuaInspectorCommandInput {
   switch (action.action) {
+    case "expand": case "collapse": return { type: action.action, nodeId: requiredNodeId(action) };
     case "click": return { type: "click_node", nodeId: requiredNodeId(action) };
     case "focus": return { type: "focus_node", nodeId: requiredNodeId(action) };
     case "set_value": return {
@@ -564,6 +575,10 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
   private observeSubscriptions = new Map<number, { socket: WebSocket; remoteId: number }>();
   private pending = new Map<number, PendingRequest>();
   private snapshotListeners = new Set<SnapshotListener>();
+  private readonly uiFeatures = new WeakMap<WebSocket, Promise<string[]>>();
+  private extendedSocket?: WebSocket;
+  private latestUiTree?: GuaUiTree;
+  private refreshingSocket?: WebSocket;
 
   constructor(
     private readonly url: string,
@@ -585,6 +600,58 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
 
   async getUiTree(): Promise<GuaUiTree> {
     return this.request<GuaUiTree>({ type: "get_ui_tree" });
+  }
+
+  private capabilities(socket: WebSocket): Promise<string[]> {
+    let features = this.uiFeatures.get(socket);
+    if (!features) {
+      features = this.request<{ capabilities?: string[] }>({ type: "get_version" }, this.requestTimeoutMs, socket)
+        .then(version => version?.capabilities ?? []).catch(() => []);
+      this.uiFeatures.set(socket, features);
+    }
+    return features;
+  }
+
+  async readCurrentUiTree(): Promise<GuaUiTree> {
+    const socket = await this.connect();
+    return (await this.capabilities(socket)).includes("semantic_ui_tree_v3")
+      ? this.extendedTree(socket) : this.request({ type: "get_ui_tree" }, this.requestTimeoutMs, socket);
+  }
+
+  async getUiTreeV3(): Promise<GuaUiTree> {
+    const socket = await this.connect();
+    if (!(await this.capabilities(socket)).includes("semantic_ui_tree_v3")) throw new Error("unsupported: UI Tree v3.");
+    return this.extendedTree(socket);
+  }
+
+  private async extendedTree(socket: WebSocket): Promise<GuaUiTree> {
+    const tree = await this.request<GuaUiTree>({ type: "get_ui_tree_v3" }, this.requestTimeoutMs, socket);
+    if (tree.schemaVersion !== 3 || !Array.isArray(tree.nodes)) throw new Error("Expected a UI Tree v3 snapshot.");
+    if (socket === this.socket) {
+      this.extendedSocket = socket;
+      this.latestUiTree = tree;
+    }
+    return tree;
+  }
+
+  private async notifySnapshot(snapshot: InspectorSnapshot, socket: WebSocket): Promise<void> {
+    if (!this.snapshotListeners.size) return;
+    if (socket === this.extendedSocket && snapshot.uiTree.schemaVersion !== 3) {
+      // Legacy push stays v2. Reuse v3 nodes only for the same epoch and
+      // revision. Coalesce simultaneous pushes while the bridge responds.
+      let tree = this.latestUiTree;
+      if (!tree || tree.sessionEpoch !== snapshot.uiTree.sessionEpoch || tree.revision !== snapshot.uiTree.revision) {
+        if (this.refreshingSocket === socket) return;
+        this.refreshingSocket = socket;
+        try { tree = await this.extendedTree(socket); }
+        catch { return; }
+        finally { if (this.refreshingSocket === socket) this.refreshingSocket = undefined; }
+      }
+      if (socket !== this.socket || tree.sessionEpoch !== snapshot.uiTree.sessionEpoch ||
+          tree.revision !== snapshot.uiTree.revision) return;
+      snapshot = { ...snapshot, uiTree: { ...tree, frameSequence: snapshot.uiTree.frameSequence } };
+    }
+    for (const listener of this.snapshotListeners) listener(snapshot);
   }
   async getWorldObjectTree(): Promise<GuaWorldObjectTree> { return this.request({ type: "get_world_object_tree" }); }
   private async requireObserve(): Promise<void> {
@@ -673,23 +740,36 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
         if (!result.succeeded) throw new Error(`Gua game input failed with error ${result.errorCode ?? "unknown"}.`);
         return receipt;
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 25));
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
     throw new Error(`Timed out waiting for Gua game input request ${receipt.requestId}.`);
   }
 
   async performAction(action: SemanticActionInput): Promise<ActionOutcome> {
     const command = actionCommand(action);
-    const receipt = await this.request<{ requestId: number } | null>(command);
-    if (receipt === null) return {};
+    if (action.action === "game_input") throw new Error("Use performGameInput for game input.");
+    const socket = await this.connect();
+    const expansion = action.action === "expand" || action.action === "collapse";
+    if (expansion) {
+      const features = await this.capabilities(socket);
+      if (!features.includes("semantic_ui_tree_v3") || !features.includes("ui_tree_items_v1"))
+        throw new Error("unsupported: tree item actions.");
+    }
+    const receipt = await this.request<{ requestId: number } | null>(command, this.requestTimeoutMs, socket);
+    if (receipt === null && !expansion) return {};
+    if (!receipt || !Number.isSafeInteger(receipt.requestId) || receipt.requestId < 1)
+      throw new Error("Invalid Gua action receipt.");
     const started = Date.now();
     while (Date.now() - started <= 10000) {
-      const completion = await this.request<NonNullable<ActionOutcome["completion"]> | null>({ type: "poll_events", requestId: receipt.requestId });
+      const completion = await this.request<NonNullable<ActionOutcome["completion"]> | null>({ type: "poll_events", requestId: receipt.requestId }, this.requestTimeoutMs, socket);
       if (completion !== null) {
+        if (completion.requestId !== receipt.requestId ||
+            !matchesUiCompletion({ action: action.action, nodeId: action.nodeId }, completion, expansion))
+          throw new Error("Mismatched Gua action completion.");
         if (!completion.succeeded) throw new Error(`Gua action failed with error ${completion.error}.`);
         return { requestId: receipt.requestId, completion };
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 25));
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
     throw new Error(`Timed out waiting for Gua action request ${receipt.requestId}.`);
   }
@@ -731,7 +811,7 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
 
   private async request<T>(command: GuaInspectorCommandInput, timeoutMs = this.requestTimeoutMs, ownerSocket?: WebSocket): Promise<T> {
     const socket = ownerSocket ?? await this.connect();
-    if (ownerSocket && (socket !== this.socket || socket.readyState !== WebSocket.OPEN)) throw new Error("Observe subscription belongs to an inactive connection.");
+    if (ownerSocket && (socket !== this.socket || socket.readyState !== WebSocket.OPEN)) throw new Error("Gua operation belongs to an inactive connection.");
     const id = this.nextId++;
     const payload = { ...command, id } as GuaInspectorCommand;
 
@@ -829,9 +909,7 @@ export class WebSocketInspectorClient implements GuaInspectorClient {
     }
 
     if (isNotification(parsed)) {
-      for (const listener of this.snapshotListeners) {
-        listener(parsed.snapshot);
-      }
+      void this.notifySnapshot(parsed.snapshot, ownerSocket);
       return;
     }
 

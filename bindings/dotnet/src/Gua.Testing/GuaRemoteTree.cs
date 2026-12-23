@@ -5,6 +5,9 @@ namespace Gua.Testing;
 
 public sealed class GuaRemoteTree
 {
+    public int? SchemaVersion { get; set; }
+    public ulong? SessionEpoch { get; set; }
+    public ulong? FrameSequence { get; set; }
     public string Screen { get; set; } = "";
     public ulong Revision { get; set; }
     public List<GuaRemoteNode> Nodes { get; set; } = new();
@@ -34,6 +37,8 @@ public sealed class GuaRemoteNode
 
 public sealed class GuaRemoteNodeState
 {
+    public bool? Expanded { get; set; }
+    public bool? Modal { get; set; }
     public bool? Focused { get; set; }
     public bool? Checked { get; set; }
     public bool? Selected { get; set; }

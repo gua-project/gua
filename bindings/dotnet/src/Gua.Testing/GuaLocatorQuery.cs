@@ -14,6 +14,11 @@ public sealed partial record GuaLocatorQuery
     private readonly bool? _selected;
     private readonly bool? _checked;
     private readonly string? _action;
+    private bool? Expanded { get; init; }
+    private bool? Modal { get; init; }
+    private bool Extended => _selector.Role is "tree" or "treeitem" || Expanded.HasValue || Modal.HasValue ||
+        _action is "expand" or "collapse";
+    private bool ExtendedFor(string role) => Extended || role is "tree" or "treeitem";
 
     internal GuaLocatorQuery(
         IGuaContext context, GuaSelector? selector = null, string? value = null,
@@ -40,13 +45,15 @@ public sealed partial record GuaLocatorQuery
     public GuaLocatorQuery ByValue(string value, GuaMatchMode match = GuaMatchMode.Exact) => Copy(value: value, valueMatch: match);
     public GuaLocatorQuery WhereFocused(bool focused = true) => Copy(focused: focused);
     public GuaLocatorQuery WhereSelected(bool selected = true) => Copy(selected: selected);
+    public GuaLocatorQuery WhereExpanded(bool expanded = true) => this with { Expanded = expanded };
+    public GuaLocatorQuery WhereModal(bool modal = true) => this with { Modal = modal };
     public GuaLocatorQuery WhereChecked(bool @checked = true) => Copy(@checked: @checked);
     public GuaLocatorQuery ByAction(string action) => Copy(action: action);
 
     public IReadOnlyList<GuaNodeExpectation> QueryAll()
     {
         var result = Execute();
-        return result.Matches.Select(match => new GuaNodeExpectation(_context, match.Id, Describe())).ToArray();
+        return result.Matches.Select(match => new GuaNodeExpectation(_context, match.Id, Describe(), ExtendedFor(match.Role))).ToArray();
     }
 
     public GuaNodeExpectation Get()
@@ -60,7 +67,7 @@ public sealed partial record GuaLocatorQuery
                 $"{match.Id} ({match.Role}, '{match.Label ?? "<unknown>"}', parentId='{match.ParentId ?? "<root>"}')"));
             GuaAssertions.Fail(_context, $"Strict Gua selector matched {result.Matches.Count} nodes: {Describe()}. Candidates: {candidates}. Narrow the scope with Within(...) or add stable id/state filters.");
         }
-        return new GuaNodeExpectation(_context, result.Matches[0].Id, Describe());
+        return new GuaNodeExpectation(_context, result.Matches[0].Id, Describe(), ExtendedFor(result.Matches[0].Role));
     }
 
     public GuaLocatorQuery AssertCount(int expected)
@@ -143,8 +150,9 @@ public sealed partial record GuaLocatorQuery
         }
         if (!result.Valid)
             GuaAssertions.Fail(_context, $"Invalid Gua selector {Describe()}: {result.Error ?? "unknown syntax error"}");
-        if (_value is null && _focused is null && _selected is null && _checked is null && _action is null) return result;
-        var matches = result.Matches.Where(match => MatchesV2(GuaAssertions.TryGetSnapshot(_context, match.Id))).ToArray();
+        if (!Extended && _value is null && _focused is null && _selected is null && _checked is null && _action is null) return result;
+        var tree = Extended || result.Matches.Any(m => ExtendedFor(m.Role)) ? _context.GetUiTreeV3Json() : _context.GetUiTreeJson();
+        var matches = result.Matches.Where(match => MatchesSnapshot(GuaAssertions.TryGetSnapshot(_context, match.Id, tree))).ToArray();
         return result with { Matches = matches };
     }
 
@@ -155,20 +163,22 @@ public sealed partial record GuaLocatorQuery
         _selector.NameMatch == GuaMatchMode.Exact && _selector.TextMatch == GuaMatchMode.Exact &&
         (_selector.Id is not null || _selector.Role is not null || _selector.Text is not null);
 
-    private GuaLocatorQuery Next(GuaSelector selector) => new(_context, selector, _value, _valueMatch, _focused, _selected, _checked, _action);
+    private GuaLocatorQuery Next(GuaSelector selector) => new(_context, selector, _value, _valueMatch, _focused, _selected, _checked, _action) { Expanded = Expanded, Modal = Modal };
 
     private GuaLocatorQuery Copy(
         string? value = null, GuaMatchMode? valueMatch = null, bool? focused = null,
         bool? selected = null, bool? @checked = null, string? action = null) =>
         new(_context, _selector, value ?? _value, valueMatch ?? _valueMatch,
-            focused ?? _focused, selected ?? _selected, @checked ?? _checked, action ?? _action);
+            focused ?? _focused, selected ?? _selected, @checked ?? _checked, action ?? _action) { Expanded = Expanded, Modal = Modal };
 
-    private bool MatchesV2(GuaNodeSnapshot? node, TimeSpan? regexTimeout = null)
+    private bool MatchesSnapshot(GuaNodeSnapshot? node, TimeSpan? regexTimeout = null)
     {
         if (node is null) return false;
         if (_value is not null && !Matches(node.Value, _value, _valueMatch, regexTimeout)) return false;
         if (_focused is not null && node.Focused != _focused) return false;
         if (_selected is not null && node.Selected != _selected) return false;
+        if (Expanded.HasValue && node.Expanded != Expanded) return false;
+        if (Modal.HasValue && node.Modal != Modal) return false;
         if (_checked is not null && node.Checked != _checked) return false;
         return _action is null || node.Actions.Contains(_action, StringComparer.Ordinal);
     }
@@ -196,6 +206,8 @@ public sealed partial record GuaLocatorQuery
         if (_value is not null) fields.Add($"value={_valueMatch}:{(redact ? "<redacted>" : _value)}");
         if (_focused is not null) fields.Add($"focused={_focused}");
         if (_selected is not null) fields.Add($"selected={_selected}");
+        if (Expanded.HasValue) fields.Add($"expanded={Expanded}");
+        if (Modal.HasValue) fields.Add($"modal={Modal}");
         if (_checked is not null) fields.Add($"checked={_checked}");
         if (_action is not null) fields.Add($"action={_action}");
         return "{" + string.Join(", ", fields) + "}";
@@ -205,7 +217,7 @@ public sealed partial record GuaLocatorQuery
     {
         try
         {
-            using var document = JsonDocument.Parse(_context.GetUiTreeJson());
+            using var document = JsonDocument.Parse(Extended ? _context.GetUiTreeV3Json() : _context.GetUiTreeJson());
             if (!document.RootElement.TryGetProperty("nodes", out var nodes) || nodes.GetArrayLength() == 0) return "<none>";
             return string.Join("; ", nodes.EnumerateArray().Take(12).Select(node =>
                 $"{node.GetProperty("id").GetString()} ({node.GetProperty("role").GetString()}, '{node.GetProperty("label").GetString()}', parentId='{(node.TryGetProperty("parentId", out var parent) ? parent.GetString() : "<root>")}')"));

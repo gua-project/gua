@@ -10,6 +10,8 @@ pub enum Action {
     Select,
     Scroll,
     PressKey,
+    Expand,
+    Collapse,
 }
 impl Action {
     pub fn name(self) -> &'static str {
@@ -21,6 +23,8 @@ impl Action {
             Self::Select => "select",
             Self::Scroll => "scroll",
             Self::PressKey => "press_key",
+            Self::Expand => "expand",
+            Self::Collapse => "collapse",
         }
     }
     pub(crate) fn from_code(n: i32) -> Result<Self> {
@@ -32,6 +36,8 @@ impl Action {
             5 => Ok(Self::Select),
             6 => Ok(Self::Scroll),
             7 => Ok(Self::PressKey),
+            8 => Ok(Self::Expand),
+            9 => Ok(Self::Collapse),
             _ => Err(Error::new("action", n)),
         }
     }
@@ -47,6 +53,8 @@ pub enum Gesture<'a> {
     Select(&'a str),
     Scroll { x: f32, y: f32, lines: bool },
     PressKey { key: &'a str, modifiers: u32 },
+    Expand,
+    Collapse,
 }
 impl Gesture<'_> {
     pub fn action(&self) -> Action {
@@ -58,6 +66,8 @@ impl Gesture<'_> {
             Self::Select(_) => Action::Select,
             Self::Scroll { .. } => Action::Scroll,
             Self::PressKey { .. } => Action::PressKey,
+            Self::Expand => Action::Expand,
+            Self::Collapse => Action::Collapse,
         }
     }
 }
@@ -174,7 +184,7 @@ impl Context {
             ..Default::default()
         };
         match gesture {
-            Gesture::Click | Gesture::Focus => (),
+            Gesture::Click | Gesture::Focus | Gesture::Expand | Gesture::Collapse => (),
             Gesture::SetValue { value, sensitive } => {
                 d.value = s.put(value)?;
                 d.sensitive = sensitive.into();
@@ -241,11 +251,39 @@ impl Context {
         {
             return Ok(None);
         }
+        self.decode_request(d, action, target.unwrap_or_default())
+    }
+    /// Drain the host queue once in order. Stale or unauthorized requests
+    /// are completed by the Core before a handler can observe them.
+    pub fn consume_next(&self) -> Result<Option<ActionRequest<'_>>> {
+        let mut d = gua_action_request_t {
+            struct_size: size_of::<gua_action_request_t>() as _,
+            ..Default::default()
+        };
+        let received = unsafe {
+            match self.runtime() {
+                Some(r) => gua_runtime_consume_next_action_request_v1(r, &mut d),
+                // Local consumers cannot attest to a guarded connection's profile.
+                None => gua_consume_next_action_request_v1(self.raw(), -1, &mut d),
+            }
+        };
+        if received == 0 {
+            return Ok(None);
+        }
+        let node = fixed(&d.node_id)?;
+        self.decode_request(d, Action::from_code(d.action)?, &node)
+    }
+    fn decode_request(
+        &self,
+        d: gua_action_request_t,
+        action: Action,
+        target: &str,
+    ) -> Result<Option<ActionRequest<'_>>> {
         let mut request = ActionRequest {
             ctx: self,
             id: d.request_id,
             action,
-            node: target.unwrap_or_default().into(),
+            node: target.into(),
             sensitive: d.sensitive != 0,
             checked: d.bool_value != 0,
             modifiers: d.modifiers,

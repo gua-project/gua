@@ -43,6 +43,8 @@ public sealed class GuaRemoteNode
 
 public sealed class GuaRemoteNodeState
 {
+    public bool? Expanded { get; set; }
+    public bool? Modal { get; set; }
     public bool? Focused { get; set; }
     public bool? Hovered { get; set; }
     public bool? Pressed { get; set; }

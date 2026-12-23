@@ -183,6 +183,14 @@ internal static partial class Native
     { public uint StructSize; public nint Path; public int Mode; public int ReplacementType; public nint StringValue; public double NumberValue; public int BoolValue; public double Quantum; }
     [StructLayout(LayoutKind.Sequential)] internal struct GuaNativeAgentPolicyV1
     { public uint StructSize; public int Exposure; public int HasAllowedActions; public ulong AllowedActions; public nint FieldRules; public uint FieldRuleCount; }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GuaNativeNodeDescriptorV5
+    {
+        internal uint StructSize;
+        internal GuaNativeNodeDescriptorV4 Base;
+        internal ulong ActionMask, Lifetime;
+        internal int Expanded, Modal, BoundsUnknown;
+    }
     [StructLayout(LayoutKind.Sequential)] internal struct GuaNativeNodeDescriptorV4
     { public uint StructSize; public GuaNativeNodeDescriptorV3 Base; public GuaNativeAgentPolicyV1 AgentPolicy; }
 
@@ -381,6 +389,14 @@ internal static partial class Native
     internal static partial int gua_register_node_v3(nint context, in GuaNativeNodeDescriptorV3 descriptor);
     [LibraryImport("gua")]
     internal static partial int gua_register_node_v4(nint context, in GuaNativeNodeDescriptorV4 descriptor);
+
+    [LibraryImport("gua")] internal static unsafe partial int gua_register_node_v5(nint context, in GuaNativeNodeDescriptorV5 descriptor);
+    [LibraryImport("gua")] internal static unsafe partial ulong gua_ui_action_preset_v1(nint role, ulong knownMask);
+    [LibraryImport("gua")] internal static unsafe partial int gua_end_frame_checked_v1(nint context);
+    [LibraryImport("gua")] internal static unsafe partial int gua_copy_ui_tree_v3_json(nint context, byte* output, int size);
+    [LibraryImport("gua")] internal static unsafe partial int gua_copy_ui_tree_v3_json_for_profile(nint context, int profile, byte* output, int size);
+    [LibraryImport("gua")] internal static unsafe partial int gua_consume_next_action_request_v1(nint context, int profile, GuaNativeActionRequest* request);
+    [LibraryImport("gua")] internal static unsafe partial int gua_get_action_request_observation_profile(nint context, ulong requestId);
 
     [LibraryImport("gua", StringMarshalling = StringMarshalling.Utf8)] internal static partial int gua_begin_world_frame(nint context, string scene);
     [LibraryImport("gua")] internal static partial int gua_register_world_object_v1(nint context, in GuaNativeWorldObjectDescriptorV1 descriptor);

@@ -23,7 +23,7 @@ foreach($case in @(@{mode='off';flavor='shipping';ceiling='none'},@{mode='testin
     $manifest=Get-Content (Join-Path $package 'gua-build-manifest.json') -Raw|ConvertFrom-Json
     $b=$manifest.build;$identity ??= $b.sourceCommit
     if($manifest.schemaVersion -ne 1 -or $manifest.engineBuildKind -ne 'release' -or $b.configuration -ne 'Release' -or $b.sourceCommit -notmatch '^[a-f0-9]{40}$' -or $b.sourceCommit -ne $identity -or $b.flavor -ne $case.flavor -or $b.remoteEnabled -ne ($case.mode -ne 'off') -or $b.remotePermissionCeiling -ne $case.ceiling){throw 'Web provider identity/mode mismatch.'}
-    $required=@('gua.wasm','gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd')
+    $required=@('gua.wasm','gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd')
     if($case.mode -ne 'off'){$required+='gua_webmcp_bridge.gd'}
     $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach($entry in $manifest.files) {
@@ -39,7 +39,7 @@ foreach($case in @(@{mode='off';flavor='shipping';ceiling='none'},@{mode='testin
 $editor=(New-Item -ItemType Directory (Join-Path $addon 'editor') -Force).FullName
 foreach($name in 'plugin.gd','export.gd','policy.gd.txt','native_guard.gd','web_export.gd','web_guard.js.txt','web_policy.gd.txt','web-custom-shell.html'){Copy-Item (Join-Path $root "bindings/godot/game-build/$name") $editor -Force}
 Set-Content (Join-Path $editor '.gdignore') ''
-foreach($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd'){Copy-Item (Join-Path $root "examples/godot-gdscript/addons/gua/$name") $addon -Force}
+foreach($name in 'gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd'){Copy-Item (Join-Path $root "examples/godot-gdscript/addons/gua/$name") $addon -Force}
 @'
 [plugin]
 name="Gua game build"

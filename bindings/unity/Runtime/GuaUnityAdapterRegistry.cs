@@ -11,7 +11,7 @@ public interface IGuaUnityControlAdapter
     bool TryApply(object target, GuaActionRequest request, out string value);
 }
 
-public static class GuaUnityAdapterRegistry
+public static partial class GuaUnityAdapterRegistry
 {
     private static readonly List<IGuaUnityControlAdapter> Adapters = new List<IGuaUnityControlAdapter>();
     private static readonly ConditionalWeakTable<object, GuaAgentPolicy> AgentPolicies = new ConditionalWeakTable<object, GuaAgentPolicy>();

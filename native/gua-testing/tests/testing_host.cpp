@@ -19,6 +19,14 @@ static int faulty_id(unsigned short port, const std::string& mode)
     handlers.get_ui_tree_json = [] {
         return R"({"schemaVersion":2,"screen":"title","sessionEpoch":1,"frameSequence":1,"revision":1,"nodes":[{"id":"start","role":"button","label":"Start","visible":true,"enabled":true,"actions":["click"],"bounds":{"x":0,"y":0,"w":1,"h":1}}]})";
     };
+    if (mode.starts_with("tree-")) {
+        handlers.get_version_json = [] { return R"({"capabilities":["semantic_ui_tree_v3","ui_tree_items_v1"]})"; };
+        handlers.get_ui_tree_v3_json = [&] {
+            ++polls;
+            return mode == "tree-version" ? R"({"schemaVersion":2,"nodes":[]})" :
+                R"({"schemaVersion":3,"nodes":{},"screen":"title","sessionEpoch":1,"revision":1,"frameSequence":1})";
+        };
+    }
     handlers.get_logs_json = [] { return "[]"; };
     handlers.get_context_status_json = [] { return R"({"sessionEpoch":1})"; };
     handlers.get_screenshot_json = [] { return "null"; };
@@ -27,6 +35,7 @@ static int faulty_id(unsigned short port, const std::string& mode)
                                       : R"({"valid":true,"matches":[]})";
     };
     handlers.enqueue_action = [&](const ActionCommand& action) {
+        if (mode.starts_with("tree-")) { ++sends; return -1; }
         if (action.type != "click_node" || action.node_id != "start") return -1;
         ++sends;
         return 72;
@@ -58,6 +67,7 @@ static int faulty_id(unsigned short port, const std::string& mode)
     std::cin.get();
     server.stop();
     std::cerr << mode << ' ' << sends << ' ' << polls << std::endl;
+    if (mode.starts_with("tree-")) return sends == 0 && polls == 1 ? 0 : 1;
     return sends == (mode == "wrong" ? 1 : 2) && polls == (mode == "legacy-duplicate" ? 0 : 1) ? 0 : 1;
 }
 
@@ -66,7 +76,7 @@ int main(int argc, char** argv)
     if (argc != 3) return 2;
     auto port = static_cast<unsigned short>(std::stoi(argv[1]));
     const std::string mode = argv[2];
-    if (mode == "wrong" || mode == "duplicate" || mode == "legacy-duplicate" || mode == "input-duplicate")
+    if (mode.starts_with("tree-") || mode == "wrong" || mode == "duplicate" || mode == "legacy-duplicate" || mode == "input-duplicate")
         return faulty_id(port, mode);
 
     std::unique_ptr<gua_runtime_t, decltype(&gua_runtime_destroy)> runtime(gua_runtime_create(), gua_runtime_destroy);

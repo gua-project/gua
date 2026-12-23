@@ -10,6 +10,14 @@ internal static unsafe partial class Native
     [StructLayout(LayoutKind.Sequential)] internal struct NodeV3 { internal uint StructSize; internal NodeV2 Base; internal long CaretPosition, SelectionStart, SelectionEnd; internal double ScrollX, ScrollY, ScrollMaxX, ScrollMaxY, RangeValue, RangeMin, RangeMax; internal long SelectedIndex; }
     [StructLayout(LayoutKind.Sequential)] internal struct AgentFieldRule { internal uint StructSize; internal nint Path; internal int Mode, ReplacementType; internal nint StringValue; internal double NumberValue; internal int BoolValue; internal double Quantum; }
     [StructLayout(LayoutKind.Sequential)] internal struct AgentPolicy { internal uint StructSize; internal int Exposure, HasAllowedActions; internal ulong AllowedActions; internal nint FieldRules; internal uint FieldRuleCount; }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NodeV5
+    {
+        internal uint StructSize;
+        internal NodeV4 Base;
+        internal ulong ActionMask, Lifetime;
+        internal int Expanded, Modal, BoundsUnknown;
+    }
     [StructLayout(LayoutKind.Sequential)] internal struct NodeV4 { internal uint StructSize; internal NodeV3 Base; internal AgentPolicy AgentPolicy; }
     [StructLayout(LayoutKind.Sequential)] internal unsafe struct ActionRequest { internal uint StructSize; internal ulong RequestId; internal int Action; internal fixed byte NodeId[128]; internal fixed byte Value[256]; internal float DeltaX, DeltaY; internal int BoolValue; internal fixed byte Key[64]; internal uint Modifiers; internal int Sensitive, ScrollUnit; }
     [StructLayout(LayoutKind.Sequential)] internal struct ActionResult { internal uint StructSize; internal ulong RequestId; internal int Action, Status, ErrorCode; internal nint NodeId, Value; internal int Sensitive; }
@@ -71,6 +79,14 @@ internal static unsafe partial class Native
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern void gua_runtime_end_frame(nint runtime);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_register_node_v3(nint runtime, in NodeV3 node);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_register_node_v4(nint runtime, in NodeV4 node);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_register_node_v5(nint context, in NodeV5 descriptor);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe ulong gua_runtime_ui_action_preset_v1(nint role, ulong knownMask);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_end_frame_checked_v1(nint context);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_copy_ui_tree_v3_json(nint context, byte* output, int size);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_enable_composite_ui_v1(nint context, uint features);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_copy_player_ui_tree_v3_json(nint context, byte* output, int size);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_consume_next_action_request_v1(nint context, ref ActionRequest request);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_begin_world_frame(nint runtime, [MarshalAs(UnmanagedType.LPUTF8Str)] string scene);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_register_world_object_v1(nint runtime, in WorldObject descriptor);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_register_world_object_v2(nint runtime, in WorldObjectV2 descriptor);
@@ -83,7 +99,6 @@ internal static unsafe partial class Native
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_query_player_world_objects_json(nint runtime, in WorldSelector selector, byte* output, int size);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern unsafe int gua_runtime_query_player_world_objects_v2_json(nint runtime, in WorldSelectorV2 selector, byte* output, int size);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_consume_action_request(nint runtime, int action, [MarshalAs(UnmanagedType.LPUTF8Str)] string? nodeId, ref ActionRequest request);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_consume_next_action_request(nint runtime, ref ActionRequest request);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_enqueue_action(nint runtime, in ActionDescriptor descriptor, out ulong requestId);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_enqueue_player_action(nint runtime, in ActionDescriptor descriptor, out ulong requestId);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int gua_runtime_cancel_action_request(nint runtime, ulong requestId);

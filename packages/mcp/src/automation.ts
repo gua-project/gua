@@ -4,7 +4,7 @@ import path from "node:path";
 import { PNG } from "pngjs";
 import { guaPhysicalKeyboardCodes } from "gua-webmcp";
 
-export type RecordedAction = "click" | "focus" | "set_value" | "set_checked" | "select" | "scroll" | "press_key" | "game_input";
+export type RecordedAction = "click" | "focus" | "set_value" | "set_checked" | "select" | "scroll" | "press_key" | "expand" | "collapse" | "game_input";
 
 export interface RecordingTarget {
   id?: string;
@@ -489,7 +489,7 @@ function validateGameInputRecordingStep(
   }
 }
 
-const recordedActions: RecordedAction[] = ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "game_input"];
+const recordedActions: RecordedAction[] = ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse", "game_input"];
 const gameInputOperations = [
   "press_game_input_action", "set_game_input_action", "release_game_input_action", "release_all_game_inputs",
   "key_down", "key_up", "press_physical_key", "pointer_move", "pointer_button_down", "pointer_button_up", "pointer_wheel",

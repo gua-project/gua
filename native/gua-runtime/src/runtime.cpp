@@ -65,6 +65,7 @@ struct gua_runtime_t {
     uint32_t player_game_input_capabilities = 0;
     std::unordered_map<uint64_t, GameInputAuthorization> game_input_request_profiles;
     bool world_object_tree_enabled = false;
+    uint32_t ui_features = 0;
     bool player_screenshot_enabled = false;
     int observation_profile = GUA_DEFAULT_OBSERVATION_PROFILE;
     std::atomic_bool bridge_stopping = false;
@@ -188,6 +189,14 @@ std::string decorate_version_json(gua_runtime_t* runtime, std::string json,std::
     const auto guarded_at = json.find("\"capabilities\":[");
     if (guarded_at != std::string::npos) json.insert(guarded_at + 16, "\"guarded_dispatch_v1\",");
 #endif
+    if (runtime->ui_features) {
+        const auto at = json.find("\"capabilities\":[");
+        std::string features = "\"semantic_ui_tree_v3\",";
+        if (runtime->ui_features & GUA_UI_FEATURE_TREE_ITEMS) features += "\"ui_tree_items_v1\",";
+        if (runtime->ui_features & GUA_UI_FEATURE_POPUP_MENU) features += "\"ui_popup_menu_v1\",";
+        if (runtime->ui_features & GUA_UI_FEATURE_DIALOG) features += "\"ui_dialog_v1\",";
+        if (at != std::string::npos) json.insert(at + 16, features);
+    }
     const auto spatial=spatial_advertisement_unlocked(runtime,spatial_client);
     if (!spatial.empty()) {
         const auto at=json.find("\"capabilities\":[");
@@ -220,12 +229,15 @@ std::string decorate_version_json(gua_runtime_t* runtime, std::string json,std::
     return json;
 }
 
-std::string copy_ui_tree_json_for_profile(gua_runtime_t* runtime, int profile)
+std::string copy_ui_tree_json_for_profile(gua_runtime_t* runtime, int profile, bool extended = false)
 {
     const std::lock_guard lock(runtime->context_mutex);
-    const int size = gua_copy_ui_tree_json_for_profile(runtime->context, profile, nullptr, 0);
+    if (extended && !runtime->ui_features) return {};
+    const auto copy = extended ? gua_copy_ui_tree_v3_json_for_profile : gua_copy_ui_tree_json_for_profile;
+    const int size = copy(runtime->context, profile, nullptr, 0);
+    if (size <= 0) return {};
     std::string json(static_cast<std::size_t>(size), '\0');
-    gua_copy_ui_tree_json_for_profile(runtime->context, profile, json.data(), size);
+    copy(runtime->context, profile, json.data(), size);
     json.resize(static_cast<std::size_t>(size - 1));
     return json;
 }
@@ -634,16 +646,73 @@ extern "C" void gua_runtime_begin_frame(gua_runtime_t* runtime, const char* scre
 
 extern "C" void gua_runtime_end_frame(gua_runtime_t* runtime)
 {
-    if (!valid_runtime(runtime)) {
-        return;
-    }
+    (void)gua_runtime_end_frame_checked_v1(runtime);
+}
 
+extern "C" int gua_runtime_end_frame_checked_v1(gua_runtime_t* runtime)
+{
+    if (!valid_runtime(runtime)) return 0;
     {
         const std::lock_guard lock(runtime->context_mutex);
-        gua_end_frame(runtime->context);
+        if (!gua_end_frame_checked_v1(runtime->context)) return 0;
     }
-
     gua_runtime_publish_inspector_snapshot(runtime);
+    return 1;
+}
+
+extern "C" int gua_runtime_enable_composite_ui_v1(gua_runtime_t* runtime, uint32_t features)
+{
+    if (!valid_runtime(runtime) || !features || (features & ~uint32_t(GUA_UI_FEATURE_ALL))) return 0;
+    const std::lock_guard lock(runtime->context_mutex);
+    runtime->ui_features |= GUA_UI_FEATURE_TREE_V3 | features;
+    return 1;
+}
+
+extern "C" uint64_t gua_runtime_ui_action_preset_v1(const char* role, uint64_t known_mask)
+{
+    return gua_ui_action_preset_v1(role, known_mask);
+}
+
+extern "C" int gua_runtime_register_node_v5(gua_runtime_t* runtime, const gua_node_descriptor_v5_t* descriptor)
+{
+    if (!valid_runtime(runtime)) return 0;
+    const std::lock_guard lock(runtime->context_mutex);
+    if (!descriptor || descriptor->struct_size < sizeof(*descriptor) ||
+        descriptor->base.struct_size < sizeof(descriptor->base) ||
+        descriptor->base.base.struct_size < sizeof(descriptor->base.base) ||
+        descriptor->base.base.base.struct_size < sizeof(descriptor->base.base.base))
+        return gua_register_node_v5(runtime->context, nullptr);
+    const char* raw_role = descriptor->base.base.base.role;
+    const std::string_view role = raw_role ? raw_role : "";
+    const auto required = role == "tree" || role == "treeitem" ? GUA_UI_FEATURE_TREE_ITEMS :
+        role == "menu" || role == "menuitem" ? GUA_UI_FEATURE_POPUP_MENU :
+        role == "dialog" ? GUA_UI_FEATURE_DIALOG : GUA_UI_FEATURE_TREE_V3;
+    // Rejected registrations invalidate the entire staging frame, including
+    // failures detected at the runtime feature boundary.
+    return gua_register_node_v5(runtime->context, (runtime->ui_features & required) ? descriptor : nullptr);
+}
+
+extern "C" int gua_runtime_copy_ui_tree_v3_json(gua_runtime_t* runtime, char* out_json, int out_json_size)
+{
+    if (!valid_runtime(runtime)) return 0;
+    const std::lock_guard lock(runtime->context_mutex);
+    return runtime->ui_features ? gua_copy_ui_tree_v3_json_for_profile(
+        runtime->context, runtime->observation_profile, out_json, out_json_size) : 0;
+}
+
+extern "C" int gua_runtime_copy_player_ui_tree_v3_json(gua_runtime_t* runtime, char* out_json, int out_json_size)
+{
+    if (!valid_runtime(runtime)) return 0;
+    const std::lock_guard lock(runtime->context_mutex);
+    return runtime->ui_features ? gua_copy_ui_tree_v3_json_for_profile(
+        runtime->context, GUA_OBSERVATION_PROFILE_PLAYER, out_json, out_json_size) : 0;
+}
+
+extern "C" int gua_runtime_consume_next_action_request_v1(gua_runtime_t* runtime, gua_action_request_t* out_request)
+{
+    if (!valid_runtime(runtime)) return 0;
+    const std::lock_guard lock(runtime->context_mutex);
+    return gua_consume_next_action_request_v1(runtime->context, runtime->observation_profile, out_request);
 }
 
 extern "C" void gua_runtime_register_node(
@@ -1670,6 +1739,33 @@ extern "C" int gua_runtime_start_inspector_bridge(gua_runtime_t* runtime, int po
     return gua_runtime_start_inspector_bridge_with_options(runtime, &options);
 }
 
+#if GUA_RUNTIME_WITH_WS
+static std::string query_ui_nodes_locked(gua_runtime_t* runtime, const gua_selector_v1_t& selector)
+{
+    const int size = gua_query_nodes_json_for_profile(runtime->context, &selector, runtime->observation_profile, nullptr, 0);
+    if (size <= 0) return {};
+    std::string json(static_cast<std::size_t>(size), '\0');
+    if (gua_query_nodes_json_for_profile(runtime->context, &selector, runtime->observation_profile, json.data(), size) != size)
+        return {};
+    json.pop_back();
+    return json;
+}
+
+static bool legacy_self_select_locked(gua_runtime_t* runtime, const std::string& id)
+{
+    gua_selector_v1_t selector{};
+    selector.struct_size = sizeof(selector);
+    selector.id = id.c_str();
+    try {
+        const auto result = gua_value_detail::parser(query_ui_nodes_locked(runtime, selector)).parse();
+        const auto& rows = result.at("matches").items;
+        if (rows.size() != 1 || rows.front().at("id").text != id) return false;
+        const auto& role = rows.front().at("role").text;
+        return role == "tab" || role == "listitem";
+    } catch (...) { return false; }
+}
+#endif
+
 extern "C" int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options)
 try {
 #if !GUA_RUNTIME_WITH_WS
@@ -1918,11 +2014,7 @@ try {
                 selector.direct_child ? 1 : 0, selector.visible, selector.enabled,
             };
             const std::lock_guard lock(runtime->context_mutex);
-            const int size = gua_query_nodes_json_for_profile(runtime->context, &native, runtime->observation_profile, nullptr, 0);
-            std::string json(static_cast<std::size_t>(size), '\0');
-            gua_query_nodes_json_for_profile(runtime->context, &native, runtime->observation_profile, json.data(), size);
-            json.resize(static_cast<std::size_t>(size - 1));
-            return json;
+            return query_ui_nodes_locked(runtime, native);
         },
         .query_world_objects_json = [runtime](const gua::ws::WorldQuerySelector& selector) {
             gua_world_state_value_v1_t state { sizeof(gua_world_state_value_v1_t),
@@ -1984,6 +2076,8 @@ try {
             else if (command.type == "select") action = GUA_ACTION_SELECT;
             else if (command.type == "scroll") action = GUA_ACTION_SCROLL;
             else if (command.type == "press_key") action = GUA_ACTION_PRESS_KEY;
+            else if (command.type == "expand") action = GUA_ACTION_EXPAND;
+            else if (command.type == "collapse") action = GUA_ACTION_COLLAPSE;
             const gua_action_request_descriptor_t descriptor {
                 sizeof(gua_action_request_descriptor_t), action,
                 command.node_id.empty() ? nullptr : command.node_id.c_str(),
@@ -1994,6 +2088,11 @@ try {
             };
             std::uint64_t request_id = 0;
             const std::lock_guard lock(runtime->context_mutex);
+            // Do not convert an incomplete wire command into a tree-item
+            // selection. A legacy self-selection is valid only for v2 rows.
+            if (action == GUA_ACTION_SELECT && command.value.empty() &&
+                !legacy_self_select_locked(runtime, command.node_id)) return 0;
+            if (action >= GUA_ACTION_EXPAND && !(runtime->ui_features & GUA_UI_FEATURE_TREE_ITEMS)) return GUA_ACTION_ERROR_UNSUPPORTED;
             if (command.guarded && command.expected_profile != runtime->observation_profile)
                 return GUA_ACTION_ERROR_STALE_GUARD;
             const int result = command.guarded ? gua_enqueue_action_guarded_v1(runtime->context, &descriptor,
@@ -2186,6 +2285,10 @@ try {
                 ",\"frameSequence\":" + std::to_string(event.frame_sequence) +
                 ",\"revision\":" + std::to_string(event.revision) + "}", "" };
         },
+        .get_ui_tree_v3_json = [runtime] {
+            return copy_ui_tree_json_for_profile(runtime, runtime->observation_profile, true);
+        },
+        .accepts_legacy_item_select = true,
     };
 
     const gua::ws::BridgeOptions listener{static_cast<unsigned short>(port)};

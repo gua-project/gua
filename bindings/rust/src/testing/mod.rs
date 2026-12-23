@@ -342,6 +342,9 @@ impl Client {
     pub fn tree(&self, wait: &Wait) -> Result<Json> {
         self.observe_command("tree", wait)
     }
+    pub fn tree_v3(&self, wait: &Wait) -> Result<Json> {
+        self.observe_command("tree_v3", wait)
+    }
     pub fn world(&self, wait: &Wait) -> Result<Json> {
         self.observe_command("world", wait)
     }

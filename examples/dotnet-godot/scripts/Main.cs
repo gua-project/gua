@@ -117,6 +117,8 @@ public partial class Main : Control
 
     private void StartInspectorBridge()
     {
+        if (int.TryParse(OS.GetEnvironment("GUA_BRIDGE_PORT"), out var port) && port is > 0 and <= 65535)
+            InspectorBridgePort = port;
         if (_gua.StartInspectorBridge(InspectorBridgePort))
         {
             GD.Print($"Gua Inspector bridge listening on {_gua.InspectorBridgeUrl}");

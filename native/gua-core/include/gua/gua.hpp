@@ -53,7 +53,7 @@ struct Event {
 enum class ActionType {
     click = GUA_ACTION_CLICK, focus = GUA_ACTION_FOCUS, set_value = GUA_ACTION_SET_VALUE,
     set_checked = GUA_ACTION_SET_CHECKED, select = GUA_ACTION_SELECT, scroll = GUA_ACTION_SCROLL,
-    press_key = GUA_ACTION_PRESS_KEY,
+    press_key = GUA_ACTION_PRESS_KEY, expand = GUA_ACTION_EXPAND, collapse = GUA_ACTION_COLLAPSE,
 };
 
 enum class ObservationProfile { debug = GUA_OBSERVATION_PROFILE_DEBUG, player = GUA_OBSERVATION_PROFILE_PLAYER };
@@ -156,6 +156,10 @@ struct NodeProperties {
     std::optional<double> scroll_x, scroll_y, scroll_max_x, scroll_max_y;
     std::optional<double> range_value, range_min, range_max;
     std::optional<std::int64_t> selected_index;
+    std::optional<bool> expanded, modal;
+    std::optional<std::uint64_t> action_mask;
+    std::uint64_t lifetime = 0;
+    bool bounds_unknown = false;
 };
 
 class Context {
@@ -307,6 +311,8 @@ public:
         if (properties.range_min) known_mask |= GUA_NODE_KNOWN_RANGE_MIN;
         if (properties.range_max) known_mask |= GUA_NODE_KNOWN_RANGE_MAX;
         if (properties.selected_index) known_mask |= GUA_NODE_KNOWN_SELECTED_INDEX;
+        if (properties.expanded) known_mask |= GUA_NODE_KNOWN_EXPANDED;
+        if (properties.modal) known_mask |= GUA_NODE_KNOWN_MODAL;
 
         const gua_node_descriptor_v2_t descriptor {
             sizeof(gua_node_descriptor_v2_t),
@@ -343,7 +349,14 @@ public:
             policy.allowed_actions.has_value() ? 1 : 0, policy.allowed_actions.value_or(0),
             native_rules.empty() ? nullptr : native_rules.data(), static_cast<std::uint32_t>(native_rules.size()) };
         const gua_node_descriptor_v4_t secured { sizeof(gua_node_descriptor_v4_t), detailed, native_policy };
-        if (gua_register_node_v4(context_, &secured) == 0) {
+        if (properties.lifetime || properties.expanded || properties.modal || properties.action_mask || properties.bounds_unknown) {
+            const gua_node_descriptor_v5_t binding {
+                sizeof(gua_node_descriptor_v5_t), secured,
+                properties.action_mask.value_or(gua_ui_action_preset_v1(role_buffer_.c_str(), known_mask)),
+                properties.lifetime, properties.expanded.value_or(false), properties.modal.value_or(false), properties.bounds_unknown
+            };
+            if (!gua_register_node_v5(context_, &binding)) throw std::runtime_error("Invalid Gua UI binding or lifetime");
+        } else if (gua_register_node_v4(context_, &secured) == 0) {
             throw std::runtime_error("Failed to register Gua v2 node");
         }
     }
@@ -361,6 +374,15 @@ public:
     void panel(std::string_view id, std::string_view label, Rect bounds, bool visible = true)
     {
         node(id, "panel", label, bounds, visible, false);
+    }
+
+    [[nodiscard]] std::string ui_tree_v3_json() const { return copy_json(gua_copy_ui_tree_v3_json); }
+
+    [[nodiscard]] std::string ui_tree_v3_json(ObservationProfile profile) const
+    {
+        return copy_json([profile](gua_context_t* context, char* output, int size) {
+            return gua_copy_ui_tree_v3_json_for_profile(context, static_cast<int>(profile), output, size);
+        });
     }
 
     [[nodiscard]] std::string ui_tree_json() const

@@ -6,7 +6,7 @@ if ($Version -and $Version -notmatch '^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root 'examples/godot-gdscript/addons/gua'
 New-Item -ItemType Directory -Force $AddonDirectory | Out-Null
-foreach ($name in 'gua.gdextension', 'gua.gdextension.uid', 'gua_auto_adapter.gd', 'gua_observe_owner.gd', 'gua_spatial.gd', 'gua_webmcp_bridge.gd', 'plugin.cfg', 'plugin.gd', 'plugin.gd.uid') {
+foreach ($name in 'gua.gdextension', 'gua.gdextension.uid', 'gua_auto_adapter.gd', 'gua_observe_owner.gd', 'gua_composite_ui.gd', 'gua_spatial.gd', 'gua_webmcp_bridge.gd', 'plugin.cfg', 'plugin.gd', 'plugin.gd.uid') {
     Copy-Item -LiteralPath (Join-Path $source $name) -Destination $AddonDirectory -Force
 }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $AddonDirectory -Force

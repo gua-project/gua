@@ -25,6 +25,30 @@ that this port returns the Player UI tree, completes a correlated click on the
 explicitly allowed `start` button, exercises the Player-authorized `jump` game
 action added with the game-input API, and publishes the resulting `loading` screen.
 
+## Save management scene
+
+After building the extension, run `godot --path examples/godot-gdscript CompositeUi.tscn`
+from the repository root. [The scene](scripts/composite_ui.gd) uses an ordinary
+`Tree` with a hidden root and column-zero model keys, a `MenuButton` with
+embedded submenus, and nested confirmation dialogs. The menu emits its
+normal command ID. Check state, deletion and cancellation are game callbacks.
+Use `item.set_metadata(0, save_id)` for persistent row IDs and
+`menu.set_item_metadata(index, {"gua_id": "delete"})` when a command key is
+ambiguous. Separators have no action. `OptionButton` keeps its selection API.
+
+For custom panels, [the smoke test](scripts/gua_composite_smoke.gd) shows
+`register_ui_provider`, `Ui.tree_item` and unregistering. Give a new
+`lifetime` to an in-place replacement. `scripts/run-godot-smoke.ps1` exercises
+stale requests, permissions and signal cleanup in Godot 4.7.
+See the [action table](../../protocol/specs/composite-ui.md) and
+[shared scenario](../../bindings/dotnet/tests/CompositeUiScenario.cs).
+On Windows x64, set `GODOT_EXECUTABLE` to the Godot 4.7 console executable
+and run `bun test ./tests/composite-ui/engine.test.ts` from the repository
+root to exercise Inspector and MCP. Set `GUA_COMPOSITE_GODOT_PLAYER` to a
+desktop export with the save scene as its main scene to exercise the packaged player.
+The Web export was tested in headless Chrome on Windows with a test WebMCP
+registry. Linux, macOS and mobile remain unverified for this scenario.
+
 ## Opt-in visual capture
 
 `GuaAutoAdapter.capture_viewport_screenshot()` reads the current viewport after a

@@ -20,7 +20,7 @@ def main():
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?',args.version) or not re.fullmatch('[a-f0-9]{40}',args.source):raise ValueError('Explicit version/source required.')
     if args.output.exists():raise ValueError('Use a new candidate directory.')
     expected_files={'LICENSE','addons/gua/plugin.cfg','addons/gua/.linux_variants/.gdignore'}
-    scripts=['gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd']
+    scripts=['gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd']
     expected_files.update('addons/gua/'+name for name in scripts)
     editor_members=['plugin.gd','export.gd','policy.gd.txt','native_guard.gd','web_export.gd','web_guard.js.txt','web_policy.gd.txt','web-custom-shell.html','.gdignore','GodotPolicyTemplate.so','linux-guard-template.json']
     expected_files.update('addons/gua/editor/'+name for name in editor_members)
@@ -30,7 +30,7 @@ def main():
         if (manifest.get('schemaVersion')!=1 or manifest.get('engineBuildKind')!='release' or build.get('configuration')!='Release'
             or build.get('sourceCommit')!=args.source or build.get('flavor')!=flavor or build.get('remoteEnabled')!=(mode!='off')
             or build.get('remotePermissionCeiling')!=ceiling):raise ValueError('Candidate variant/source mismatch.')
-        required={'addons/gua/bin/gua_godot.linux.release.x86_64.so',*(f'addons/gua/{name}' for name in ['gua_auto_adapter.gd','gua_observe_owner.gd','gua_spatial.gd'])}
+        required={'addons/gua/bin/gua_godot.linux.release.x86_64.so',*(f'addons/gua/{name}' for name in ['gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd'])}
         seen=set()
         for entry in manifest['files']:
             path=PurePosixPath(entry['path'])

@@ -8,7 +8,7 @@
   "properties": {
     "type": {
       "type": "string",
-      "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "key", "text", "gamepad", "game_input"]
+      "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse", "key", "text", "gamepad", "game_input"]
     },
     "timestampMs": {
       "type": "integer",
@@ -48,7 +48,7 @@
   },
   "allOf": [
     {
-      "if": { "properties": { "type": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key"] } } },
+      "if": { "properties": { "type": { "enum": ["click", "focus", "set_value", "set_checked", "select", "scroll", "press_key", "expand", "collapse"] } } },
       "then": { "required": ["requestId", "status"] }
     },
     {
