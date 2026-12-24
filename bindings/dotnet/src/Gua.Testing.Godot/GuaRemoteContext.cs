@@ -62,6 +62,18 @@ public sealed partial class GuaRemoteContext : IGuaContext, IGuaClockContext, IG
         return GuaVersion.Parse(RequestRawResult(new { type = "get_version" }));
     }
 
+    /// <summary>Open a dedicated input and game-time owner on this Godot runtime.</summary>
+    public GuaRemoteGuardedSession CreateGuardedDispatchSession()
+    {
+        using var snapshot = JsonDocument.Parse(RequestRawResult(new { type = "get_observe_snapshot" }));
+        var source = snapshot.RootElement.GetProperty("document").GetProperty("sourceId").GetString();
+        if (string.IsNullOrEmpty(source)) throw new InvalidDataException("Missing Godot runtime source.");
+        using var client = _networkEndpoint is null
+            ? new GuaWebSocketContext(_bridgeUri.AbsoluteUri, _requestTimeout)
+            : new GuaWebSocketContext(_networkEndpoint, _requestTimeout);
+        return client.CreateGuardedDispatchSession(source);
+    }
+
     public GuaClockStatus GetClockStatus() => ToClockStatus(Request<RemoteClockStatus>(new { type = "get_clock" }));
 
     public GuaClockResult InstallClock(TimeSpan? initialTime = null, TimeSpan? step = null)

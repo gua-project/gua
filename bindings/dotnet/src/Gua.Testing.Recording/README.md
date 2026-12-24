@@ -142,8 +142,12 @@ flag は disconnect まで保持され、既存 256 件の Trace journal の切�
 ready result の chunk を取得できた場合は追加 sleep せず、実時間 deadline を照合して続ける。
 semantic text Set は `SemanticValueType: GuaGameInputValueType.Text` を明示すれば stateless
 として扱い、lease / release を要求しない。axis / vector の Holdable=false は許容する。
-local runtime host は realtime / game-input FIFO だけを扱い、simulation / 厳密適用
-時刻 / 同 tick 一括適用は拒否する。`IGuaTimedSegmentHost` を実装する host は、
+local runtime host は既定で realtime の game-input FIFO を使う。
+[ゲーム時間制御 v1](../../../../protocol/specs/game-time-v1.md) を登録した Debug ホストでは
+`segment with { Clock = GuaSegmentClock.Simulation }` で固定 tick を選べる。
+全 offset と duration は tick 境界に合わせる。入力の完了を確認してから次の境界へ進み、
+区間の終了時に元の停止状態と倍率を復元する。厳密な適用時刻と同 tick 一括適用は未対応。
+`IGuaTimedSegmentHost` を実装する host は、
 その時計の制御対象と apply 順序を明示し、全メソッドを短時間・non-blocking に保つ。
 `Send` は preflight / marshal 後に `verifySendBoundary` を一度だけ呼び、その例外時は
 enqueue しない。送信後に ID が取得できない場合は中立未確認として扱う。

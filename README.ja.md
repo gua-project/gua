@@ -275,6 +275,14 @@ clock.RunFor(TimeSpan.FromSeconds(2));
 ブリッジ、MCP、Inspector でも `get_clock`、`clock_install`、`clock_pause`、
 `clock_run_for`、`clock_resume` を利用できます。
 
+### 固定 tick でゲームを進める
+
+AI の判断待ちにキャラクターを止めたい場合は、その更新処理を
+[ゲーム時間制御 v1](protocol/specs/game-time-v1.md) に登録します。
+Godot・Unity・Stride で UI の観測を続けたまま、入力を適用して 10 tick 進め、
+座標を確認してから入力を解除したり、0.5 倍速で再開したりできます。
+ホストが対応範囲と操作を明示した Debug セッションで利用できます。
+
 ### Semantic Game ActionとRaw Input
 
 ホストは UI ツリーとは別に Game Action Map を明示的に登録します。

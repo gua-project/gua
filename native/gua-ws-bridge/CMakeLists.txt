@@ -30,6 +30,10 @@ if(BUILD_TESTING)
     endif()
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME gua-ws-game-time-rejection
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/game_time_rejection.py"
+                    "$<TARGET_FILE:gua-ws-bridge-tests>" "${GUA_DISTRIBUTION_FLAVOR}")
+        set_tests_properties(gua-ws-game-time-rejection PROPERTIES TIMEOUT 15)
         add_test(NAME gua-ws-connection-limit
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_limit.py"
                     "$<TARGET_FILE:gua-ws-bridge-tests>")

@@ -740,6 +740,44 @@ void GuaContext::enable_virtual_clock_adapter()
     gua_runtime_set_virtual_clock_enabled(runtime_, 1);
 }
 
+bool GuaContext::bind_game_time(int64_t tick_us, int64_t scopes, int64_t controls, int64_t max_ticks,
+    int64_t max_lease_ms, double min_scale, double max_scale, bool paused, double scale)
+{
+    for (const auto value : { tick_us, scopes, controls, max_ticks, max_lease_ms })
+        if (value < 0 || value > UINT32_MAX) return false;
+    const gua_game_time_config_v1_t policy { sizeof(policy), static_cast<uint32_t>(scopes),
+        static_cast<uint32_t>(controls), static_cast<uint32_t>(tick_us), static_cast<uint32_t>(max_ticks),
+        static_cast<uint32_t>(max_lease_ms), min_scale, max_scale };
+    return gua_runtime_bind_game_time_v1(runtime_, &policy, paused, scale) == GUA_GAME_TIME_OK;
+}
+
+bool GuaContext::unbind_game_time()
+{
+    return gua_runtime_bind_game_time_v1(runtime_, nullptr, 0, 1) == GUA_GAME_TIME_OK;
+}
+
+bool GuaContext::set_host_game_time(bool paused, double scale)
+{
+    return gua_runtime_set_host_game_time_v1(runtime_, paused, scale) == GUA_GAME_TIME_OK;
+}
+
+Dictionary GuaContext::consume_game_tick()
+{
+    Dictionary result;
+    gua_game_tick_v1_t tick { sizeof(tick) };
+    if (gua_runtime_consume_game_tick_v1(runtime_, &tick)) {
+        result["token"] = tick.token;
+        result["tick"] = tick.tick;
+        result["delta_us"] = tick.delta_us;
+    }
+    return result;
+}
+
+bool GuaContext::complete_game_tick(uint64_t token, bool succeeded)
+{
+    return gua_runtime_complete_game_tick_v1(runtime_, token, succeeded) != 0;
+}
+
 bool GuaContext::publish_game_input_actions(const String& input_context, const Array& actions)
 {
     const CharString context_utf8 = input_context.utf8();
@@ -1207,6 +1245,12 @@ void GuaContext::_bind_methods()
     ClassDB::bind_method(D_METHOD("consume_clock_step"), &GuaContext::consume_clock_step);
     ClassDB::bind_method(D_METHOD("consume_clock_steps"), &GuaContext::consume_clock_steps);
     ClassDB::bind_method(D_METHOD("enable_virtual_clock_adapter"), &GuaContext::enable_virtual_clock_adapter);
+    ClassDB::bind_method(D_METHOD("bind_game_time", "tick_us", "scopes", "controls", "max_ticks",
+        "max_lease_ms", "min_scale", "max_scale", "paused", "scale"), &GuaContext::bind_game_time);
+    ClassDB::bind_method(D_METHOD("unbind_game_time"), &GuaContext::unbind_game_time);
+    ClassDB::bind_method(D_METHOD("set_host_game_time", "paused", "scale"), &GuaContext::set_host_game_time);
+    ClassDB::bind_method(D_METHOD("consume_game_tick"), &GuaContext::consume_game_tick);
+    ClassDB::bind_method(D_METHOD("complete_game_tick", "token", "succeeded"), &GuaContext::complete_game_tick);
     ClassDB::bind_method(D_METHOD("publish_game_input_actions", "input_context", "actions"), &GuaContext::publish_game_input_actions);
     ClassDB::bind_method(D_METHOD("get_game_input_actions_json_v2", "observation_profile"), &GuaContext::get_game_input_actions_json_v2, DEFVAL(0));
     ClassDB::bind_method(D_METHOD("find_game_input_actions_json_v2", "selector", "observation_profile"), &GuaContext::find_game_input_actions_json_v2, DEFVAL(0));

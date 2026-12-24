@@ -22,6 +22,7 @@
     { "$ref": "#/$defs/captureScreenshot" },
     { "$ref": "#/$defs/clockInstall" },
     { "$ref": "#/$defs/clockRunFor" },
+    { "$ref": "#/$defs/gameTime" },
     { "$ref": "#/$defs/gameInputAction" },
     { "$ref": "#/$defs/findGameInputActions" },
     { "$ref": "#/$defs/rawKey" },
@@ -32,6 +33,24 @@
     { "$ref": "#/$defs/simpleCommand" }
   ],
   "$defs": {
+    "gameTime": {
+      "type": "object", "required": ["type"], "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["get_game_time", "game_time_acquire", "game_time_pause", "game_time_resume", "game_time_step", "game_time_slow", "game_time_normal", "game_time_release"] },
+        "expectedSessionEpoch": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "controlId": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "leaseMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
+        "ticks": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "scale": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }
+      },
+      "oneOf": [
+        { "properties": { "type": { "const": "get_game_time" } }, "maxProperties": 1 },
+        { "properties": { "type": { "const": "game_time_acquire" } }, "required": ["expectedSessionEpoch", "leaseMs"], "maxProperties": 3 },
+        { "properties": { "type": { "enum": ["game_time_pause", "game_time_resume", "game_time_normal", "game_time_release"] } }, "required": ["controlId"], "maxProperties": 2 },
+        { "properties": { "type": { "const": "game_time_step" } }, "required": ["controlId", "ticks"], "maxProperties": 3 },
+        { "properties": { "type": { "const": "game_time_slow" } }, "required": ["controlId", "scale"], "maxProperties": 3 }
+      ]
+    },
     "get_spatial_info": {"type":"object","required":["type"],"additionalProperties":false,"properties":{"type":{"const":"get_spatial_info"}}},
     "query_spatial_batch": {"type":"object","required":["type","batch"],"additionalProperties":false,"properties":{"type":{"const":"query_spatial_batch"},"batch":{"$ref":"spatial-host-r1.schema.json#/$defs/batch"}}},
     "poll_spatial_batch": {"type":"object","required":["type","batchId"],"additionalProperties":false,"properties":{"type":{"const":"poll_spatial_batch"},"batchId":{"type":"integer","minimum":1,"maximum":9007199254740991}}},

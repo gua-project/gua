@@ -197,6 +197,12 @@ std::string decorate_version_json(gua_runtime_t* runtime, std::string json,std::
         if (runtime->ui_features & GUA_UI_FEATURE_DIALOG) features += "\"ui_dialog_v1\",";
         if (at != std::string::npos) json.insert(at + 16, features);
     }
+    gua_game_time_status_v1_t time { sizeof(time) };
+    if (gua_game_time_command_v1(runtime->context, 0, runtime->observation_profile,
+            GUA_GAME_TIME_READ, 0, 0, 0, &time) == GUA_GAME_TIME_OK) {
+        const auto at = json.find("\"capabilities\":[");
+        if (at != std::string::npos) json.insert(at + 16, "\"game_time_v1\",");
+    }
     const auto spatial=spatial_advertisement_unlocked(runtime,spatial_client);
     if (!spatial.empty()) {
         const auto at=json.find("\"capabilities\":[");
@@ -1079,6 +1085,8 @@ extern "C" int gua_runtime_copy_version_json(gua_runtime_t* runtime, char* out_j
     return copy_json_string(copy_version_json(runtime), out_json, out_json_size);
 }
 
+#include "runtime_game_time.inc"
+
 extern "C" int gua_runtime_clock_install(gua_runtime_t* runtime, double initial_time_ms, double step_ms)
 {
     if (!valid_runtime(runtime)) return GUA_CLOCK_ERROR_INVALID_ARGUMENT;
@@ -1424,6 +1432,8 @@ extern "C" int gua_runtime_set_observation_profile(gua_runtime_t* runtime, int p
     const std::lock_guard context_lock(runtime->context_mutex);
     if ((inspector_bridge_running_unlocked(runtime) && runtime->observation_profile != profile) ||
         (runtime->observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && profile == GUA_OBSERVATION_PROFILE_DEBUG)) return 0;
+    if (profile == GUA_OBSERVATION_PROFILE_PLAYER &&
+        gua_bind_game_time_v1(runtime->context, nullptr, 0, 1) == GUA_GAME_TIME_BUSY) return 0;
     runtime->observation_profile = profile;
     if(profile==GUA_OBSERVATION_PROFILE_PLAYER) spatial_close_clients_unlocked(runtime);
     return 1;
@@ -2289,6 +2299,20 @@ try {
             return copy_ui_tree_json_for_profile(runtime, runtime->observation_profile, true);
         },
         .accepts_legacy_item_select = true,
+#if !GUA_COMPILED_PLAYER_ONLY
+        .game_time_command = [runtime](uint64_t owner, int operation, uint64_t guard, uint32_t count, double scale) {
+            gua_game_time_status_v1_t status { sizeof(status) };
+            const int result = gua_runtime_game_time_command_v1(runtime, owner,
+                GUA_OBSERVATION_PROFILE_DEBUG, operation, guard, count, scale, &status);
+            if (result != GUA_GAME_TIME_OK) return gua::ws::CommandResult { false, {}, game_time_error(result) };
+            return gua::ws::CommandResult { true, game_time_json(status), {} };
+        },
+        .defer_snapshot_writes = [runtime] {
+            gua_game_time_status_v1_t status { sizeof(status) };
+            return gua_runtime_game_time_command_v1(runtime, 0, GUA_OBSERVATION_PROFILE_DEBUG,
+                GUA_GAME_TIME_READ, 0, 0, 0, &status) == GUA_GAME_TIME_OK;
+        },
+#endif
     };
 
     const gua::ws::BridgeOptions listener{static_cast<unsigned short>(port)};

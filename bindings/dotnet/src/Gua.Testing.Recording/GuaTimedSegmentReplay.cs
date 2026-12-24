@@ -42,7 +42,14 @@ public static class GuaTimedSegmentReplay
         var pollCursor = 0;
         var pollMadeProgress = false;
         var healthConfirmed = false;
+        var stepper = segment.Clock == GuaSegmentClock.Simulation ? host as IGuaSteppedSegmentHost : null;
         double Elapsed() => realtime.Milliseconds - origin;
+        void CheckAdvance()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Elapsed() >= segment.ExecutionTimeoutMilliseconds)
+                throw new SegmentStop(GuaSegmentOutcome.TimedOut, "execution-timeout");
+        }
         double ScheduleElapsed()
         {
             var value = segment.Clock == GuaSegmentClock.Realtime ? Elapsed() : host.SimulationMilliseconds - simulationOrigin;
@@ -100,7 +107,12 @@ public static class GuaTimedSegmentReplay
         try
         {
             origin = realtime.Milliseconds;
-            if (segment.Clock == GuaSegmentClock.Simulation) simulationOrigin = host.SimulationMilliseconds;
+            if (segment.Clock == GuaSegmentClock.Simulation)
+            {
+                if (stepper is not null && simulationScope != host.SimulationScope)
+                    throw new InvalidOperationException("Simulation scope changed during preflight.");
+                simulationOrigin = host.SimulationMilliseconds;
+            }
             for (var i = 0; i < results.Length && outcome == GuaSegmentOutcome.Succeeded; i++)
             {
                 var input = segment.Inputs[i];
@@ -109,8 +121,9 @@ public static class GuaTimedSegmentReplay
                     cancellationToken.ThrowIfCancellationRequested();
                     if (Elapsed() >= segment.ExecutionTimeoutMilliseconds)
                     { outcome = GuaSegmentOutcome.TimedOut; failure = "execution-timeout"; break; }
-                    PollAll();
+                    var completed = PollAll();
                     if (outcome != GuaSegmentOutcome.Succeeded) break;
+                    if (completed) stepper?.AdvanceTo(input.OffsetMilliseconds, CheckAdvance);
                     await realtime.DelayAsync(TimeSpan.FromMilliseconds(Math.Min(2,
                         Math.Max(0.01, input.OffsetMilliseconds - ScheduleElapsed()))), cancellationToken).ConfigureAwait(false);
                 }
@@ -154,6 +167,7 @@ public static class GuaTimedSegmentReplay
                 if (Elapsed() >= segment.ExecutionTimeoutMilliseconds)
                 { outcome = GuaSegmentOutcome.TimedOut; failure = "completion-or-boundary-timeout"; break; }
                 if (boundaryReached) break;
+                if (completed) stepper?.AdvanceTo(segment.DurationMilliseconds, CheckAdvance);
                 if (!pollMadeProgress)
                     await realtime.DelayAsync(TimeSpan.FromMilliseconds(2), cancellationToken).ConfigureAwait(false);
             }

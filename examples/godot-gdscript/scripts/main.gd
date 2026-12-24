@@ -14,6 +14,7 @@ var loading_label: Label
 var visual_e2e := false
 var v2_e2e := false
 var visual_e2e_update_elapsed := 0.0
+var actor: Node2D
 
 
 func _ready() -> void:
@@ -23,7 +24,16 @@ func _ready() -> void:
 		inspector_bridge_port = int(OS.get_environment("GUA_BRIDGE_PORT"))
 	_build_ui()
 	ui.attach(self)
-	if not ui.configure_game_input_actions("sample", [{
+	if OS.get_environment("GUA_GAME_TIME_FIXTURE") == "1":
+		actor = Node2D.new()
+		add_child(actor)
+		title_label.text = "Position 0"
+		if not ui.configure_game_input_actions("sample", [{
+			"id": "right", "description": "Move right", "value_type": "button", "holdable": true,
+		}]) or not ui.bind_game_time(_simulate, 20000, GuaAutoAdapterScript.GameTimeScope.LOGIC,
+				GuaAutoAdapterScript.GameTimeControl.ALL, 100, 30000, 0.1, 0.9, true, 0.8):
+			push_error("Fixed simulation fixture failed to initialize.")
+	elif not ui.configure_game_input_actions("sample", [{
 		"id": "jump", "description": "Jump", "value_type": "button", "holdable": false,
 	}], true):
 		push_warning("Failed to publish the sample game input action map.")
@@ -33,6 +43,13 @@ func _ready() -> void:
 		_start_inspector_bridge()
 	if visual_e2e:
 		_capture_visual_e2e.call_deferred()
+
+
+func _simulate(_tick: int, delta: float) -> bool:
+	if ui.get_game_input_action_value("right", false):
+		actor.position.x += 50.0 * delta
+	title_label.text = "Position %d" % roundi(actor.position.x)
+	return true
 
 
 func _process(delta: float) -> void:

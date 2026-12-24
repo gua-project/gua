@@ -12,7 +12,7 @@ using NUnit.Framework;
 namespace Gua.Selector.Tests;
 
 [TestFixture, NonParallelizable]
-public sealed class GuardedDispatchTests
+public sealed partial class GuardedDispatchTests
 {
     private static int Port() { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); var p = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return p; }
     private static void Frame(GuaRuntime r, string label = "Buy", bool privateNode = false) {

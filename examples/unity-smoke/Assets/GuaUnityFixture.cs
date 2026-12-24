@@ -75,6 +75,22 @@ public static partial class GuaUnityFixture
         scaler.referenceResolution = new Vector2(1280, 720);
         scaler.matchWidthOrHeight = 0.5f;
 
+        if (Environment.GetEnvironmentVariable("GUA_GAME_TIME_FIXTURE") == "1")
+        {
+            inputMap.Actions.Add(new GuaGameInputAction { Id = "right", Description = "Move right",
+                ValueType = Gua.Runtime.GuaGameInputValueType.Button, Holdable = true });
+            var actor = new GameObject("Actor").transform;
+            var label = Text("Position", canvas.transform, "Position 0", Vector2.zero, new Vector2(360, 56), 26);
+            GuaUnityRuntime.BindGameTime(new GuaGameTimeOptions(20000, GuaGameTimeScope.GameLogic, GuaGameTimeControls.All),
+                tick =>
+                {
+                    if (GuaUnityRuntime.GetGameInputValue("right") is true)
+                        actor.position += Vector3.right * (float)(50 * tick.DeltaSeconds);
+                    label.text = "Position " + Mathf.RoundToInt(actor.position.x);
+                }, paused: true, scale: .8);
+            return;
+        }
+
         var composite = Environment.GetEnvironmentVariable("GUA_COMPOSITE_UI");
         if (composite is "toolkit" or "ugui")
         {

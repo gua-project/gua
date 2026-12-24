@@ -393,6 +393,15 @@ not emitted as a replay step. Replay always releases all game inputs in a
 
 Commands are external automation requests.
 
+### Fixed simulation control (game_time_v1)
+
+[Game time v1](game-time-v1.md) defines the opt-in fixed tick, owner lease,
+pause/resume, stepping, rate limits, recovery and the boundary with Timed
+Segment. The [status schema](../schema/game-time-v1.schema.json) applies to
+all eight commands. Only Debug hosts with an explicitly bound simulation
+expose the capability. Game input still requires separate authorization.
+The virtual clock below is independent.
+
 ### Virtual clock (v1)
 
 `clock_install`, `clock_pause`, `clock_run_for`, `clock_resume`, and `get_clock`

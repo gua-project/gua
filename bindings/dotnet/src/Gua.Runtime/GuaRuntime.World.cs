@@ -23,7 +23,8 @@ public sealed partial class GuaRuntime
         ThrowIfDisposed();
         if (profile is not GuaObservationProfile.Debug and not GuaObservationProfile.Player) throw new ArgumentOutOfRangeException(nameof(profile));
         if (Native.gua_runtime_set_observation_profile(_handle, (int)profile) == 0)
-            throw new InvalidOperationException("The observation profile cannot change while the Inspector bridge is running.");
+            throw new InvalidOperationException("Observation profile change denied or runtime is busy.");
+        if (profile == GuaObservationProfile.Player) gameTimeTick = null;
     }
     public void SetPlayerScreenshotEnabled(bool enabled)
     {

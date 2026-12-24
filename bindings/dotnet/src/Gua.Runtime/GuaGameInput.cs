@@ -74,13 +74,17 @@ public sealed record GuaGameInputResult(
     [property: JsonPropertyName("succeeded")] bool? Succeeded = null,
     [property: JsonPropertyName("errorCode")] int? ErrorCode = null);
 
-public sealed class GuaGameInputSession : IDisposable
+public sealed class GuaGameInputSession : IDisposable, IGuaGameTimeSession
 {
     private GuaRuntime? runtime;
     internal GuaGameInputSession(GuaRuntime runtime, ulong ownerId, GuaObservationProfile profile)
     { this.runtime = runtime; OwnerId = ownerId; ObservationProfile = profile; }
     public ulong OwnerId { get; }
     public GuaObservationProfile ObservationProfile { get; }
+    public GuaGameTimeStatus GameTime(GuaGameTimeCommand command = GuaGameTimeCommand.Read,
+        ulong guard = 0, uint count = 0, double scale = 0) =>
+        (runtime ?? throw new ObjectDisposedException(nameof(GuaGameInputSession)))
+            .GameTime(OwnerId, ObservationProfile, command, guard, count, scale);
     public ulong Send(GuaGameInputKind kind, GuaGameInputOperation operation, string target,
         object? value = null, TimeSpan? lease = null, double x = 0, double y = 0, int deviceIndex = 0,
         bool sensitive = false) => Send(kind, operation, target, value, lease, x, y, deviceIndex, sensitive, false);
