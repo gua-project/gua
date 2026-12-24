@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cctype>
 #include <cmath>
@@ -92,11 +93,13 @@ struct Command {
     int expected_profile = -1;
 };
 
+class ClientWriter;
+
 struct ClientConnection {
     SocketHandle socket = invalid_socket;
     // A snapshot publisher can outlive the worker; never reuse its descriptor for another peer.
     std::shared_ptr<Transport> transport;
-    std::shared_ptr<std::mutex> send_mutex;
+    std::shared_ptr<ClientWriter> writer;
     unsigned long long game_input_owner_id = 0;
     unsigned long long observe_client_id = 0;
     unsigned long long spatial_client_id = 0;
@@ -350,6 +353,66 @@ void send_text_frame(Transport& socket, std::string_view text)
     frame.insert(frame.end(), text.begin(), text.end());
     send_all(socket, frame.data(), frame.size());
 }
+
+// A peer reading only command responses can fill the socket's send buffer
+// during a pause. Keep one pending push per peer, never a backlog of frames.
+// The connection worker owns shutdown and joins the sender before slot reuse.
+class ClientWriter {
+public:
+    explicit ClientWriter(std::shared_ptr<Transport> transport) : transport_(std::move(transport)) {}
+
+    void send(std::string_view message)
+    {
+        const std::lock_guard lock(send_mutex_);
+        send_text_frame(*transport_, message);
+    }
+
+    void snapshot(const std::shared_ptr<const std::string>& message, bool defer)
+    {
+        std::unique_lock lock(mutex_);
+        if (closed_) return;
+        if (!sender_.joinable()) {
+            if (!defer) {
+                lock.unlock();
+                send(*message);
+                return;
+            }
+            sender_ = std::thread([this] {
+                try {
+                    for (;;) {
+                        std::unique_lock pending(mutex_);
+                        ready_.wait(pending, [&] { return closed_ || latest_; });
+                        if (closed_) return;
+                        auto frame = std::move(latest_);
+                        pending.unlock();
+                        send(*frame);
+                    }
+                } catch (...) { transport_->interrupt(); }
+            });
+        }
+        latest_ = message;
+        ready_.notify_one();
+    }
+
+    void close()
+    {
+        {
+            const std::lock_guard lock(mutex_);
+            closed_ = true;
+        }
+        ready_.notify_one();
+        transport_->interrupt();
+        if (sender_.joinable()) sender_.join();
+    }
+
+private:
+    std::shared_ptr<Transport> transport_;
+    std::mutex send_mutex_, mutex_;
+    std::condition_variable ready_;
+    std::shared_ptr<const std::string> latest_;
+    bool closed_ = false;
+    std::thread sender_;
+};
 
 std::optional<std::size_t> json_top_level_field_start(std::string_view json, std::string_view field)
 {
@@ -904,6 +967,7 @@ Command parse_command(std::string_view json)
         }
         catch (...) { command.guard_valid = false; }
     }
+    if (command.type == "get_game_time" || command.type.starts_with("game_time_")) return command;
     // Observe validates the full request and its safe-width ID in handle_command.
     // Do not first narrow it through the legacy std::stoi parser.
     if (command.type == "get_observe_snapshot" || command.type == "subscribe_observations" ||
@@ -1116,6 +1180,72 @@ std::string error_response(int64_t id, std::string_view message)
     return "{\"id\":" + std::to_string(id) + ",\"ok\":false,\"error\":\"" + escape_json(message) + "\"}";
 }
 
+std::string handle_game_time(const gua::ws::BridgeHandlers& handlers, uint64_t owner,
+    std::string_view type, std::string_view message)
+{
+    using namespace gua_value_detail;
+    int64_t id = 0;
+#if !GUA_COMPILED_PLAYER_ONLY
+    int operation = GUA_GAME_TIME_READ;
+    uint64_t guard = 0;
+    uint32_t count = 0;
+    double scale = 0;
+#endif
+    try {
+        const auto root = parser(message).parse();
+        const auto positive = [&](const char* key) {
+            const auto& field = root.at(key);
+            if (field.type != json::number) fail(GUA_VALUE_STRUCTURE);
+            const auto value = integer(field.text, key);
+            if (value <= 0) fail(GUA_VALUE_RANGE);
+            return value;
+        };
+        id = positive("id");
+        if (root.at("type").type != json::string || root.at("type").text != type)
+            return error_response(id, "invalid_request");
+#if !GUA_COMPILED_PLAYER_ONLY
+        if (type == "game_time_acquire") operation = GUA_GAME_TIME_ACQUIRE;
+        else if (type == "game_time_pause") operation = GUA_GAME_TIME_PAUSE;
+        else if (type == "game_time_resume") operation = GUA_GAME_TIME_RESUME;
+        else if (type == "game_time_step") operation = GUA_GAME_TIME_STEP;
+        else if (type == "game_time_slow") operation = GUA_GAME_TIME_SLOW;
+        else if (type == "game_time_normal") operation = GUA_GAME_TIME_NORMAL;
+        else if (type == "game_time_release") operation = GUA_GAME_TIME_RELEASE;
+        else if (type != "get_game_time") return error_response(id, "unsupported");
+        size_t fields = 2;
+        if (operation != GUA_GAME_TIME_READ) {
+            guard = positive(operation == GUA_GAME_TIME_ACQUIRE ? "expectedSessionEpoch" : "controlId");
+            ++fields;
+        }
+        if (operation == GUA_GAME_TIME_ACQUIRE || operation == GUA_GAME_TIME_STEP) {
+            const auto value = positive(operation == GUA_GAME_TIME_ACQUIRE ? "leaseMs" : "ticks");
+            if (value > UINT32_MAX) return error_response(id, "invalid_request");
+            count = static_cast<uint32_t>(value);
+            ++fields;
+        }
+        if (operation == GUA_GAME_TIME_SLOW) {
+            const auto& field = root.at("scale");
+            std::istringstream input(field.text);
+            input.imbue(std::locale::classic());
+            if (field.type != json::number || !(input >> scale) || !(scale > 0 && scale < 1))
+                return error_response(id, "invalid_request");
+            ++fields;
+        }
+        if (root.fields.size() != fields) return error_response(id, "invalid_request");
+#endif
+    } catch (...) { return error_response(id, "invalid_request"); }
+#if GUA_COMPILED_PLAYER_ONLY
+    // Correlate the refusal without compiling in the Debug command dispatcher.
+    (void)handlers;
+    (void)owner;
+    return error_response(id, "permission_denied");
+#else
+    if (!handlers.game_time_command || !owner) return error_response(id, "unsupported");
+    const auto result = handlers.game_time_command(owner, operation, guard, count, scale);
+    return result.ok ? ok_response(id, result.json) : error_response(id, result.error);
+#endif
+}
+
 std::string_view action_error_name(long long code)
 {
     switch (code) {
@@ -1286,9 +1416,11 @@ public:
         }
 
         std::vector<SocketHandle> failed_clients;
+        const bool defer = handlers_.defer_snapshot_writes && handlers_.defer_snapshot_writes();
+        const auto frame = std::make_shared<const std::string>(std::move(message));
         for (const ClientConnection& client : clients) {
             try {
-                send_text_frame(client, message);
+                client.writer->snapshot(frame, defer);
             } catch (...) {
                 failed_clients.push_back(client.socket);
                 client.transport->interrupt();
@@ -1409,7 +1541,7 @@ private:
         ClientConnection connection {
             client.handle(),
             owned,
-            std::make_shared<std::mutex>(),
+            std::make_shared<ClientWriter>(owned),
             handlers_.create_game_input_owner ? handlers_.create_game_input_owner() : 0,
             handlers_.create_observe_client ? handlers_.create_observe_client() : 0,
             handlers_.create_spatial_client ? handlers_.create_spatial_client() : 0,
@@ -1447,13 +1579,15 @@ private:
                 }
 
                 const std::string response = handle_command(*message, connection.game_input_owner_id, connection.observe_client_id, connection.spatial_client_id, guarded_requests);
-                send_text_frame(connection, response);
+                connection.writer->send(response);
             }
         } catch (...) {
             release_owner();
+            connection.writer->close();
             throw;
         }
         release_owner();
+        connection.writer->close();
 
         {
             const std::lock_guard lock(clients_mutex_);
@@ -1464,12 +1598,6 @@ private:
                 clients_.end());
         }
         std::cout << "Inspector disconnected." << std::endl;
-    }
-
-    static void send_text_frame(const ClientConnection& client, std::string_view text)
-    {
-        const std::lock_guard lock(*client.send_mutex);
-        ::send_text_frame(*client.transport, text);
     }
 
     [[nodiscard]] std::string handle_command(std::string_view message, unsigned long long game_input_owner_id, unsigned long long observe_client_id, unsigned long long spatial_client_id, GuardedRequests& guarded_requests)
@@ -1508,6 +1636,8 @@ private:
                 command.type != "pointer_button_down" && command.type != "pointer_button_up" &&
                 command.type != "gamepad_button_down" && command.type != "gamepad_button_up" &&
                 command.type != "set_gamepad_axis" && command.type != "text_input") return error_response(command.id, "unsupported");
+            if (command.type == "get_game_time" || command.type.starts_with("game_time_"))
+                return handle_game_time(handlers_, game_input_owner_id, command.type, message);
 #if !GUA_COMPILED_PLAYER_ONLY
             if(command.type=="get_spatial_info" || command.type=="query_spatial_batch" || command.type=="poll_spatial_batch" || command.type=="cancel_spatial_batch") {
                 int operation=command.type=="get_spatial_info" ? 1 : command.type=="query_spatial_batch" ? 2 : command.type=="poll_spatial_batch" ? 3 : 4;

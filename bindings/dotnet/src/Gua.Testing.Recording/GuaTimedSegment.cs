@@ -241,6 +241,14 @@ public interface IGuaTimedSegmentValueHost : IGuaTimedSegmentHost
     void Begin(GuaTimedSegment segment, IReadOnlyList<JsonElement?> resolvedValues);
 }
 
+/// <summary>Optional, non-blocking fixed-step pump. The scheduler requests a
+/// segment-relative boundary after the preceding batch has completed. Repeated
+/// calls for a pending boundary poll progress and must not enqueue it twice.</summary>
+public interface IGuaSteppedSegmentHost : IGuaTimedSegmentHost
+{
+    void AdvanceTo(long offsetMilliseconds, Action beforeAdvance);
+}
+
 /// <summary>Injectable real-time clock for deterministic tests. Simulation never replaces this deadline clock.</summary>
 public interface IGuaSegmentRealtime
 {

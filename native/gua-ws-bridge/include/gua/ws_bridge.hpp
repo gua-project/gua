@@ -143,6 +143,10 @@ struct BridgeHandlers {
     // Opt in only when enqueue_action checks a missing legacy select value
     // against the projected tab/listitem under the same lock as enqueue.
     bool accepts_legacy_item_select = false;
+    std::function<CommandResult(std::uint64_t owner, int operation, std::uint64_t guard,
+        std::uint32_t count, double scale)> game_time_command;
+    // A fixed simulation must service input leases even when a viewer stops reading.
+    std::function<bool()> defer_snapshot_writes;
 };
 
 struct BridgeOptions {

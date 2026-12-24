@@ -88,6 +88,12 @@ public:
     Dictionary consume_clock_step();
     Array consume_clock_steps();
     void enable_virtual_clock_adapter();
+    bool bind_game_time(int64_t tick_us, int64_t scopes, int64_t controls, int64_t max_ticks,
+        int64_t max_lease_ms, double min_scale, double max_scale, bool paused, double scale);
+    bool unbind_game_time();
+    bool set_host_game_time(bool paused, double scale);
+    Dictionary consume_game_tick();
+    bool complete_game_tick(uint64_t token, bool succeeded);
     bool publish_game_input_actions(const String& input_context, const Array& actions);
     String get_game_input_actions_json_v2(int observation_profile = 0) const;
     String find_game_input_actions_json_v2(const Dictionary& selector, int observation_profile = 0) const;

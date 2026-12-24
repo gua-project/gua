@@ -10,6 +10,22 @@ namespace Gua.Unity.Integration.Tests;
 [TestFixture]
 public sealed class UnityIntegrationTests
 {
+    [TestCase(false), TestCase(true), NonParallelizable]
+    public async Task FixedGameTime(bool enabled)
+    {
+        var player = Environment.GetEnvironmentVariable("GUA_UNITY_PLAYER");
+        var scene = Environment.GetEnvironmentVariable("GUA_UNITY_SCENE");
+        var editor = string.IsNullOrWhiteSpace(player);
+        if (editor && string.IsNullOrWhiteSpace(scene)) Assert.Ignore("Set GUA_UNITY_PLAYER or GUA_UNITY_SCENE.");
+        var options = new UnitySceneTestHostOptions
+        {
+            AdditionalArguments = editor ? ["-batchmode", "-nographics"] : [],
+            EnvironmentVariables = new Dictionary<string, string> { ["GUA_GAME_TIME_FIXTURE"] = enabled ? "1" : "0" },
+        };
+        using var host = editor ? UnitySceneTestHost.LoadEditor(scene!, options) : UnitySceneTestHost.LoadPlayer(player!, options);
+        await Gua.Integration.GameTimeScenario.Run(host.Context, () => host.RemoteContext.CreateGuardedDispatchSession(), enabled);
+    }
+
     [TestCase("toolkit", "debug")]
     [TestCase("ugui", "debug")]
     [TestCase("toolkit", "player")]

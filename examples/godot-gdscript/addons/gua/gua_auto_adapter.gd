@@ -4,6 +4,9 @@ extends RefCounted
 signal clock_tick(delta: float)
 signal game_input_action_changed(action_id: String, value: Variant)
 
+enum GameTimeScope { LOGIC = 1, TIMERS = 2, PHYSICS = 4 }
+enum GameTimeControl { PAUSE = 1, RESUME = 2, STEP = 4, SCALE = 8, ALL = 15 }
+
 const Ui := preload("res://addons/gua/gua_composite_ui.gd")
 const META_ID := "gua_id"
 const META_SENSITIVE := "gua_sensitive"
@@ -122,6 +125,8 @@ var semantic_input_enabled := false
 var player_semantic_input_allowed := false
 var player_raw_input_allowed := false
 var last_game_input_ticks_ms := Time.get_ticks_msec()
+var _game_tick := Callable()
+var _game_time_bound := false
 var disposed := false
 var observe_owners: Array[WeakRef] = []
 
@@ -205,6 +210,8 @@ func dispose() -> void:
 	if disposed:
 		return
 	disposed = true
+	_game_tick = Callable()
+	_game_time_bound = false
 	_detach_webmcp_bridge()
 	_release_all_injected_inputs()
 	composite.dispose()
@@ -236,6 +243,12 @@ func update(screen: String) -> void:
 	var game_input_elapsed_ms := maxi(0, ticks_ms - last_game_input_ticks_ms)
 	last_game_input_ticks_ms = ticks_ms
 	context.tick_game_input_leases(game_input_elapsed_ms)
+	var fixed_simulation := _game_time_bound
+	if fixed_simulation:
+		_dispatch_game_input_requests()
+		_pump_game_time()
+		if disposed or context == null:
+			return
 	var clock_status: Dictionary = context.get_clock()
 	_bind_pending_clock_schedules(clock_status)
 	var clock_installed := bool(clock_status.get("installed", false))
@@ -299,8 +312,54 @@ func update(screen: String) -> void:
 	if disposed or context == null:
 		return
 	_dispatch_action_requests()
-	_dispatch_game_input_requests()
+	if not fixed_simulation:
+		_dispatch_game_input_requests()
 	_schedule_screenshot_capture()
+
+
+## Tick receives (tick_index, delta_seconds) and must return true synchronously.
+## Only include subsystems actually advanced by that function.
+func bind_game_time(tick: Callable, tick_us: int, scopes: int, controls: int,
+		max_ticks := 100, max_lease_ms := 30000, min_scale := 0.1, max_scale := 0.9,
+		paused := false, scale := 1.0) -> bool:
+	if not tick.is_valid() or not _ensure_context() or not context.has_method("bind_game_time"):
+		return false
+	if not context.bind_game_time(tick_us, scopes, controls, max_ticks, max_lease_ms, min_scale, max_scale, paused, scale):
+		return false
+	_game_tick = tick
+	_game_time_bound = true
+	return true
+
+
+func set_host_game_time(paused: bool, scale: float) -> bool:
+	return _game_time_bound and context.set_host_game_time(paused, scale)
+
+
+func unbind_game_time() -> bool:
+	if not _game_time_bound or not context.unbind_game_time():
+		return false
+	_game_tick = Callable()
+	_game_time_bound = false
+	return true
+
+
+func _pump_game_time() -> void:
+	for _index in 64:
+		if not _game_time_bound or disposed or context == null:
+			return
+		if not _game_tick.is_valid():
+			unbind_game_time()
+			return
+		var work: Dictionary = context.consume_game_tick()
+		if work.is_empty():
+			return
+		var result: Variant = _game_tick.call(int(work.tick), float(work.delta_us) / 1000000.0)
+		if disposed or context == null:
+			return
+		var succeeded := typeof(result) == TYPE_BOOL and bool(result)
+		if not context.complete_game_tick(work.token, succeeded) or not succeeded:
+			push_error("Gua fixed simulation tick failed.")
+			return
 
 
 func configure_game_input_actions(input_context: String, actions: Array[Dictionary], allow_player_agents := false) -> bool:

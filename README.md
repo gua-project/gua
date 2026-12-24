@@ -246,6 +246,15 @@ audio, OS time, and networking continue normally.
 The bridge, MCP, and Inspector expose `get_clock`, `clock_install`,
 `clock_pause`, `clock_run_for`, and `clock_resume`.
 
+### Fixed simulation ticks
+
+To hold a character still while an agent decides what to do, opt its update
+function into [Game time v1](protocol/specs/game-time-v1.md). Godot, Unity and
+Stride can keep publishing UI while that function is paused. A test can apply
+input, advance exactly ten fixed ticks, check the position, release input and
+resume at half speed. The host declares which subsystems and operations it
+supports. This feature requires a Debug session and explicit host registration.
+
 ### Semantic game actions and raw input
 
 Hosts can publish an explicit game-action map independent of the UI tree, then

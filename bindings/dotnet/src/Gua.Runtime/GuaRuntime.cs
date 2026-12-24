@@ -363,6 +363,7 @@ public sealed partial class GuaRuntime : IDisposable
     private void DisposeCore()
     {
         if (_handle == 0) return;
+        gameTimeTick = null;
         try { ShutdownGameInputHost(); }
         finally
         {

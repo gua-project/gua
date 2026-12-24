@@ -253,6 +253,8 @@ struct HeldGameInput {
     unsigned long long request_id = 0;
     bool completed = false;
     unsigned long long trace_epoch = 0;
+    std::chrono::steady_clock::time_point deadline;
+    bool expiry_traced = false;
 };
 
 struct GameInputResult {
@@ -1135,6 +1137,18 @@ const char* action_name(int action)
     return gua_ui::name(action);
 }
 
+struct GameTime {
+    using Clock = std::chrono::steady_clock;
+    gua_game_time_status_v1_t status {};
+    uint64_t owner = 0, cleanup_owner = 0, next_token = 1, in_flight = 0, staging_step = 0;
+    bool cleanup_acknowledged = false;
+    // An input dispatch raced by revocation must not re-establish a hold.
+    std::unordered_set<uint64_t> revoked_owners;
+    bool manual_tick = false, saved_paused = false;
+    double saved_scale = 1, credit_us = 0;
+    Clock::time_point updated {}, deadline {};
+};
+
 } // namespace
 
 #include "observe_state.hpp"
@@ -1212,6 +1226,7 @@ struct gua_context_t {
     unsigned long long clock_awaiting_frame_operation_sequence = 0;
     unsigned long long clock_completed_operation_sequence = 0;
     unsigned long long clock_generation = 0;
+    GameTime game_time;
     std::string game_input_context = "unknown";
     std::vector<GameInputAction> game_input_actions;
     std::string staging_game_input_context = "unknown";
@@ -1707,6 +1722,15 @@ bool held_key_matches(const HeldGameInput& held, unsigned long long owner_id, in
     return held.owner_id == owner_id && held.kind == kind && held.target == target && held.device_index == device_index;
 }
 
+bool has_newer_live_hold(const gua_context_t& ctx, const auto& key,
+    GameTime::Clock::time_point now = GameTime::Clock::time_point::min())
+{
+    return std::any_of(ctx.held_game_inputs.begin(), ctx.held_game_inputs.end(), [&](const auto& held) {
+        return held.request_id > key.request_id && held.remaining_ms > 0 && held.deadline > now &&
+            held_key_matches(held, key.owner_id, key.kind, key.target, key.device_index);
+    });
+}
+
 bool request_creates_hold(const GameInputRequest& request, const std::vector<GameInputAction>& actions)
 {
     if (request.kind == GUA_GAME_INPUT_SEMANTIC) {
@@ -2038,6 +2062,7 @@ std::string build_player_diagnostics_json(const gua_context_t& ctx)
 } // namespace
 
 #include "observe.inc"
+#include "game_time.inc"
 
 extern "C" gua_context_t* gua_create_context(void)
 {
@@ -2065,6 +2090,8 @@ extern "C" void gua_begin_frame(gua_context_t* ctx, const char* screen)
     ctx->staging_screen = screen != nullptr ? screen : "unknown";
     ctx->staging_nodes.clear();
     ctx->frame_in_progress = true;
+    const auto& time = ctx->game_time.status;
+    ctx->game_time.staging_step = time.step_state == GUA_STEP_PUBLISHING ? time.step_id : 0;
     ctx->staging_valid = true;
 }
 
@@ -2166,6 +2193,7 @@ extern "C" int gua_end_frame_checked_v1(gua_context_t* ctx)
     ctx->nodes.swap(ctx->staging_nodes);
     ctx->frame_in_progress = false;
     ++ctx->frame_sequence;
+    publish_game_time(*ctx);
     if (ctx->clock_awaiting_frame_operation_sequence != 0) {
         ctx->clock_completed_operation_sequence = std::max(
             ctx->clock_completed_operation_sequence, ctx->clock_awaiting_frame_operation_sequence);
@@ -3914,9 +3942,27 @@ extern "C" int gua_reset_context(gua_context_t* ctx, const gua_reset_options_t* 
         ctx->clock_completed_operation_sequence = ctx->next_clock_operation_sequence - 1;
         ++ctx->clock_generation;
     }
+    end_game_time(*ctx, GUA_TIME_RESET);
+    // The next epoch restarts frame numbering. Never associate an old
+    // completion with its UI. Keep monotonically increasing IDs and totals,
+    // and preserve aborted-step counts and the recovery report.
+    auto& step = ctx->game_time.status;
+    if (step.step_state == GUA_STEP_COMPLETED) {
+        step.step_state = GUA_STEP_IDLE;
+        step.requested_ticks = step.advanced_ticks = 0;
+        step.published_frame = 0;
+    }
+    ctx->game_time.staging_step = 0;
     std::vector<unsigned long long> game_input_cleanup_owners;
+    // A disconnected owner's failed safety release has no live input session
+    // that could retry it. A host reset reissues that release, never assumes it.
+    if (ctx->game_time.cleanup_owner) {
+        game_input_cleanup_owners.push_back(ctx->game_time.cleanup_owner);
+        ctx->game_time.status.cleanup = GUA_TIME_CLEANUP_PENDING;
+    }
     for (const auto owner_id : ctx->game_input_owners)
-        if (owner_requires_game_input_cleanup(*ctx, owner_id)) game_input_cleanup_owners.push_back(owner_id);
+        if (ctx->game_time.cleanup_owner != owner_id && owner_requires_game_input_cleanup(*ctx, owner_id))
+            game_input_cleanup_owners.push_back(owner_id);
     for (const auto owner_id : ctx->released_game_input_cleanup_pending)
         if (std::find(game_input_cleanup_owners.begin(), game_input_cleanup_owners.end(), owner_id) == game_input_cleanup_owners.end())
             game_input_cleanup_owners.push_back(owner_id);
@@ -4177,6 +4223,8 @@ extern "C" int gua_release_game_input_owner(gua_context_t* ctx, uint64_t owner_i
     if (ctx == nullptr || owner_id == 0) return 0;
     const std::lock_guard lock(ctx->mutex);
     if (ctx->game_input_owners.erase(owner_id) == 0) return 0;
+    if (ctx->game_time.owner == owner_id) end_game_time(*ctx, GUA_TIME_DISCONNECTED);
+    ctx->game_time.revoked_owners.erase(owner_id);
     ctx->action_requests.erase(std::remove_if(ctx->action_requests.begin(), ctx->action_requests.end(),
         [&](const auto& request) { return request.owner_id == owner_id; }), ctx->action_requests.end());
     ctx->events.erase(std::remove_if(ctx->events.begin(), ctx->events.end(), [&](const auto& event) {
@@ -4189,7 +4237,7 @@ extern "C" int gua_release_game_input_owner(gua_context_t* ctx, uint64_t owner_i
     });
     ctx->expired_game_input_owners.erase(owner_id);
     trace_phase(*ctx, "input", owner_id, 0, ctx->session_epoch, "owner-disconnected");
-    const bool cleanup_required = owner_requires_game_input_cleanup(*ctx, owner_id);
+    const bool cleanup_required = ctx->game_time.cleanup_owner == owner_id || owner_requires_game_input_cleanup(*ctx, owner_id);
     ctx->game_input_requests.erase(std::remove_if(ctx->game_input_requests.begin(), ctx->game_input_requests.end(),
         [&](const auto& request) { return request.owner_id == owner_id; }), ctx->game_input_requests.end());
     ctx->game_input_cleanup_requests.erase(std::remove_if(ctx->game_input_cleanup_requests.begin(), ctx->game_input_cleanup_requests.end(),
@@ -4327,6 +4375,8 @@ static int enqueue_game_input(gua_context_t* ctx,
         if (descriptor->operation != GUA_GAME_INPUT_RELEASE_ALL) return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
     }
     if (validate_only) return GUA_GAME_INPUT_OK;
+    if (!game_time_allows_input(*ctx, descriptor->owner_id, descriptor->kind))
+        return GUA_GAME_INPUT_ERROR_LEASE;
     const unsigned int lease = descriptor->lease_ms == 0 ? 5000U : descriptor->lease_ms;
     const auto request_id = ctx->next_game_input_request_id++;
     GameInputRequest request { request_id, descriptor->owner_id, descriptor->kind,
@@ -4358,6 +4408,7 @@ extern "C" int gua_consume_game_input_request(gua_context_t* ctx, gua_game_input
 {
     if (ctx == nullptr || out_request == nullptr || out_request->struct_size < sizeof(*out_request)) return 0;
     const std::lock_guard lock(ctx->mutex);
+    expire_game_time(*ctx);
     while (!ctx->game_input_requests.empty()) {
         const auto& request = ctx->game_input_requests.front();
         const auto revision = request.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER ? ctx->player_game_input_revision : ctx->game_input_revision;
@@ -4381,7 +4432,8 @@ extern "C" int gua_consume_game_input_request(gua_context_t* ctx, gua_game_input
     if (request.creates_hold) {
         ctx->held_game_inputs.push_back(HeldGameInput {
             request.owner_id, request.kind, request.target, request.device_index, request.value_json,
-            static_cast<double>(request.lease_ms), request.sensitive, request.request_id, false, request.trace_epoch });
+            static_cast<double>(request.lease_ms), request.sensitive, request.request_id, false, request.trace_epoch,
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(request.lease_ms) });
     }
     trace_input(*ctx, request, "consume");
     if (request.creates_hold) trace_input(*ctx, request, "hold-pending");
@@ -4403,6 +4455,9 @@ extern "C" int gua_complete_game_input_request(gua_context_t* ctx, uint64_t requ
     const auto iterator = std::find_if(ctx->consumed_game_input_requests.begin(), ctx->consumed_game_input_requests.end(),
         [&](const auto& request) { return request.request_id == request_id; });
     if (iterator == ctx->consumed_game_input_requests.end()) return 0;
+    // A long host callback may cross the deadline. Check while the hold
+    // and in-flight request are still visible, including before a key-up.
+    expire_game_time(*ctx);
     const GameInputRequest request = *iterator;
     trace_input(*ctx, request, "completion", succeeded, error_code);
     if (succeeded != 0 && request.creates_hold) trace_input(*ctx, request, "hold-started");
@@ -4449,18 +4504,13 @@ extern "C" int gua_complete_game_input_request(gua_context_t* ctx, uint64_t requ
         append_game_input_result(*ctx, GameInputResult { request.request_id, request.owner_id, succeeded != 0, error_code });
     }
     if (request.lease_expired) {
-        const bool newer_live_hold = std::any_of(ctx->held_game_inputs.begin(), ctx->held_game_inputs.end(),
-            [&](const auto& held) {
-                return held.request_id > request.request_id && held.remaining_ms > 0.0 &&
-                    held_key_matches(held, request.owner_id, request.kind, request.target, request.device_index);
-            });
         const bool release_still_queued = std::any_of(ctx->game_input_cleanup_requests.begin(), ctx->game_input_cleanup_requests.end(),
             [&](const auto& cleanup) {
                 return cleanup.owner_id == request.owner_id && cleanup.kind == request.kind &&
                     cleanup.operation == GUA_GAME_INPUT_RELEASE && cleanup.target == request.target &&
                     cleanup.device_index == request.device_index;
             });
-        if (!newer_live_hold && !release_still_queued)
+        if (!has_newer_live_hold(*ctx, request) && !release_still_queued)
             enqueue_trace_cleanup(*ctx, GameInputRequest { ctx->next_game_input_request_id++, request.owner_id,
                 request.kind, GUA_GAME_INPUT_RELEASE, request.target, "null", 0, 0, 0, request.device_index, false });
     }
@@ -4470,11 +4520,13 @@ extern "C" int gua_complete_game_input_request(gua_context_t* ctx, uint64_t requ
             [&](const auto& pending) { return pending.owner_id == request.owner_id && pending.kind != GUA_GAME_INPUT_CLEANUP; })) {
         ctx->released_game_input_cleanup_pending.erase(request.owner_id);
         const bool cleanup_still_queued = std::any_of(ctx->game_input_cleanup_requests.begin(), ctx->game_input_cleanup_requests.end(),
-            [&](const auto& cleanup) { return cleanup.owner_id == request.owner_id; });
+            [&](const auto& cleanup) { return cleanup.owner_id == request.owner_id &&
+                (ctx->game_time.cleanup_owner != request.owner_id || cleanup.kind == GUA_GAME_INPUT_CLEANUP); });
         if (!cleanup_still_queued)
             enqueue_trace_cleanup(*ctx, GameInputRequest { ctx->next_game_input_request_id++, request.owner_id,
                 GUA_GAME_INPUT_CLEANUP, GUA_GAME_INPUT_RELEASE_ALL, "all", "null", 0, 0, 0, 0, false });
     }
+    complete_game_time_cleanup(*ctx, request, succeeded != 0);
     return 1;
 }
 
@@ -4506,17 +4558,15 @@ extern "C" int gua_tick_game_input_leases(gua_context_t* ctx, double elapsed_ms)
             enqueue_trace_cleanup(*ctx, GameInputRequest { ctx->next_game_input_request_id++, key.owner_id,
                 key.kind, GUA_GAME_INPUT_RELEASE, key.target, "null", 0, 0, 0, key.device_index, false }, "lease-expired");
     };
-    const auto newer_live_hold = [&](const ExpiredKey& key, unsigned long long request_id) {
-        return std::any_of(ctx->held_game_inputs.begin(), ctx->held_game_inputs.end(), [&](const auto& held) {
-            return held_key_matches(held, key.owner_id, key.kind, key.target, key.device_index) &&
-                held.request_id > request_id && held.remaining_ms > 0.0;
-        });
-    };
     const auto expire_key = [&](const ExpiredKey& key) {
         for (auto& request : ctx->consumed_game_input_requests) {
             if (request.creates_hold && request.owner_id == key.owner_id && request.kind == key.kind &&
-                request.target == key.target && request.device_index == key.device_index)
-                { trace_input(*ctx, request, "lease-expired"); request.lease_expired = true; }
+                request.target == key.target && request.device_index == key.device_index) {
+                const bool traced = std::any_of(ctx->held_game_inputs.begin(), ctx->held_game_inputs.end(),
+                    [&](const auto& held) { return held.request_id == request.request_id && held.expiry_traced; });
+                if (!traced) trace_input(*ctx, request, "lease-expired");
+                request.lease_expired = true;
+            }
         }
         ctx->held_game_inputs.erase(std::remove_if(ctx->held_game_inputs.begin(), ctx->held_game_inputs.end(),
             [&](const auto& held) { return held_key_matches(held, key.owner_id, key.kind, key.target, key.device_index); }),
@@ -4538,7 +4588,7 @@ extern "C" int gua_tick_game_input_leases(gua_context_t* ctx, double elapsed_ms)
         // The newest request is the aggregate host state. Retain an expired older
         // request at zero until the newer request completes or fails; a later tick
         // can then neutralize it without shortening the newer request's lease.
-        if (newer_live_hold(key, candidate->request_id)) continue;
+        if (has_newer_live_hold(*ctx, *candidate)) continue;
         expire_key(key);
         ++expired_count;
     }
@@ -4551,11 +4601,13 @@ extern "C" int gua_tick_game_input_leases(gua_context_t* ctx, double elapsed_ms)
     }
     for (const auto& held : expired_completed) {
         const ExpiredKey key { held.owner_id, held.kind, held.target, held.device_index };
-        if (newer_live_hold(key, held.request_id)) continue;
-        trace_phase(*ctx, "input", held.owner_id, held.request_id, held.trace_epoch, "lease-expired");
+        if (has_newer_live_hold(*ctx, held)) continue;
+        if (!held.expiry_traced)
+            trace_phase(*ctx, "input", held.owner_id, held.request_id, held.trace_epoch, "lease-expired");
         expire_key(key);
         ++expired_count;
     }
+    expire_game_time(*ctx);
     return expired_count;
 }
 

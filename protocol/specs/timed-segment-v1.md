@@ -51,11 +51,26 @@ descriptor と照合する。秘密参照の変換で型を取得できない場
 ## 時計・順序・能力
 
 既定は realtime の単調時計。simulation は host が制御対象を明記して提供する場合
-だけ受け入れる。GuaClock があるだけでは許可しない。現行 local runtime host は
-realtime の game-input FIFO のみ対応する。UI と game-input は独立 queue のため、
+だけ受け入れる。GuaClock があるだけでは許可しない。local runtime host では
+game-input FIFO を使い、明示登録した [固定 tick](game-time-v1.md) に限り
+simulation も指定できる。UI と game-input は独立 queue のため、
 混在順序を仮定してはいけない。MCP / Inspector の既存 completion-only callback も
 能力証拠にならない。simulation、strict application time、same-tick atomic application
 を要求した未対応経路は実行前に拒否し、暗黙の realtime 降格をしない。
+
+`GuaRuntimeSegmentHost` の simulation 区間は、操作権を取得して停止を確認した
+tick を原点とする。各 offset と duration を µs に換算し、いずれかが tick 周期の
+整数倍でない計画は開始しない。execution と cleanup の合計が操作権の上限を
+超える場合も拒否する。停止済みのホストでは step 権限、実行中なら pause 権限も必要。
+
+同じ offset の入力を配列順でまとめて送信し、その全件の成功を確認した後で
+`IGuaSteppedSegmentHost.AdvanceTo` に次の offset または duration を渡す。
+ホストは 1 要求の上限で分割し、各 step の完了と UI 公開を確認するまで
+次の境界を公開しない。例えば周期 20 ms で 0 ms に押し、200 ms に離し、
+240 ms で終了すると、最初の 10 tick は押下中、続く 2 tick は解除後となる。
+区間内の待機は結果の取得と実時間期限の監視に使い、停止した時計の自走を待たない。
+キャンセル時は自 owner の release-all 受付と同時に未実行 tick を破棄する。
+通常の復元は cleanup の後に行う。実適用時刻と同 tick の一括適用は依然として未確認。
 
 local host は新しい `gua_runtime_enqueue_game_input_guarded_v2` と
 `gua_runtime_validate_game_input_guarded_v2` を必須とする。

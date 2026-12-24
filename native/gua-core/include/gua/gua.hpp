@@ -243,6 +243,19 @@ public:
     bool poll_clock_step(gua_clock_step_t& step)
     { step = gua_clock_step_t { sizeof(gua_clock_step_t) }; return gua_clock_consume_step(context_, &step) != 0; }
 
+    void bind_game_time(const gua_game_time_config_v1_t& config, bool paused = false, double scale = 1)
+    { check_game_time(gua_bind_game_time_v1(context_, &config, paused, scale)); }
+    void unbind_game_time() { check_game_time(gua_bind_game_time_v1(context_, nullptr, 0, 1)); }
+    void set_host_game_time(bool paused, double scale)
+    { check_game_time(gua_set_host_game_time_v1(context_, paused, scale)); }
+    bool poll_game_tick(gua_game_tick_v1_t& tick)
+    { tick = { sizeof(tick) }; return gua_consume_game_tick_v1(context_, &tick) != 0; }
+    void complete_game_tick(std::uint64_t token, bool succeeded)
+    {
+        if (!gua_complete_game_tick_v1(context_, token, succeeded))
+            throw std::runtime_error("Stale game tick token");
+    }
+
     void begin_frame(std::string_view screen)
     {
         screen_buffer_.assign(screen);
@@ -670,6 +683,8 @@ public:
 
 private:
     friend class GameInputSession;
+    static void check_game_time(int result)
+    { if (result != GUA_GAME_TIME_OK) throw std::runtime_error("Game time rejected: " + std::to_string(result)); }
     static void check_clock(int result) { if (result != GUA_CLOCK_OK) throw std::runtime_error("Gua clock operation failed: " + std::to_string(result)); }
     template <typename CopyJson>
     [[nodiscard]] std::string copy_json(CopyJson copy) const
@@ -729,6 +744,14 @@ public:
     GameInputSession& operator=(GameInputSession&& other) noexcept
     { if (this != &other) { reset(); context_ = std::move(other.context_); owner_id_ = std::exchange(other.owner_id_, 0); } return *this; }
     [[nodiscard]] std::uint64_t owner_id() const noexcept { return owner_id_; }
+    [[nodiscard]] gua_game_time_status_v1_t game_time(int command = GUA_GAME_TIME_READ,
+        std::uint64_t guard = 0, std::uint32_t count = 0, double scale = 0) const
+    {
+        gua_game_time_status_v1_t status { sizeof(status) };
+        Context::check_game_time(gua_game_time_command_v1(context().native_handle(), owner_id_,
+            GUA_OBSERVATION_PROFILE_DEBUG, command, guard, count, scale, &status));
+        return status;
+    }
     [[nodiscard]] std::uint64_t send(int kind, int operation, std::string_view target,
         std::string_view value_json = "null", std::uint32_t lease_ms = 5000,
         double x = 0, double y = 0, int device_index = 0, bool sensitive = false, bool confirmed = false)

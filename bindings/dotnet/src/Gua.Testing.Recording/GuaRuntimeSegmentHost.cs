@@ -6,7 +6,7 @@ namespace Gua.Testing.Recording;
 
 /// <summary>Local runtime game-input path. The adapter must explicitly attest synchronous FIFO
 /// application (as in the built-in Unity/Godot input pumps). The runtime alone is not that proof.</summary>
-public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost
+public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost, IGuaSteppedSegmentHost
 {
     private readonly GuaRuntime runtime;
     private readonly GuaObservationProfile profile;
@@ -16,6 +16,9 @@ public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost
     private string? health;
     private long epoch;
     private ulong actionRevision;
+    private GuaGameTimeControl? control;
+    private GuaGameTimeStatus? step;
+    private ulong firstTick;
 
     public GuaRuntimeSegmentHost(GuaRuntime runtime, bool adapterAppliesInOrder,
         GuaObservationProfile profile = GuaObservationProfile.Debug, Func<GuaGameInputAction, bool>? confirmation = null)
@@ -24,8 +27,58 @@ public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost
     public bool OrderedApplication { get; }
     public bool ApplicationTimes => false;
     public bool SameTickApplication => false;
-    public string? SimulationScope => null;
-    public double SimulationMilliseconds => throw new NotSupportedException("This host supports realtime only.");
+    public string? SimulationScope
+    {
+        get
+        {
+            if (profile != GuaObservationProfile.Debug || runtime.ObservationProfile != profile) return null;
+            try
+            {
+                var options = control?.Acquired.Options ?? runtime.GetGameTime().Options;
+                if (!options.Controls.HasFlag(GuaGameTimeControls.Step)) return null;
+                return $"game_time_v1 {options.Scope} ({options.TickMicroseconds} us)";
+            }
+            catch (NotSupportedException) { return null; }
+        }
+    }
+    public double SimulationMilliseconds
+    {
+        get
+        {
+            var current = SimulationBoundary();
+            return checked((current.Tick - firstTick) * current.Options.TickMicroseconds) / 1000.0;
+        }
+    }
+
+    // Do not expose a partial count as a dispatch boundary. A stopped
+    // simulation advances only after input completion and frame publication.
+    private GuaGameTimeStatus SimulationBoundary()
+    {
+        var current = (control ?? throw new NotSupportedException("No controlled simulation.")).Status;
+        if (!current.Paused) throw new InvalidOperationException("Simulation resumed externally.");
+        if (step is not null)
+        {
+            if (current.StepId != step.StepId) throw new InvalidOperationException("Simulation step was replaced.");
+            if (current.StepState is GuaStepState.Pending or GuaStepState.Publishing) return step;
+            if (!GuaGameTimeControl.IsCompletedStep(step, current)) throw new InvalidDataException("Incomplete simulation step.");
+            step = null;
+        }
+        return current;
+    }
+
+    public void AdvanceTo(long offsetMilliseconds, Action beforeAdvance)
+    {
+        var current = SimulationBoundary();
+        if (step is not null) return;
+        var offsetUs = checked((ulong)offsetMilliseconds * 1000);
+        if (offsetUs % current.Options.TickMicroseconds != 0)
+            throw new ArgumentOutOfRangeException(nameof(offsetMilliseconds));
+        var target = checked(firstTick + offsetUs / current.Options.TickMicroseconds);
+        if (current.Tick >= target) return;
+        var ticks = (uint)Math.Min(target - current.Tick, current.Options.MaxStepTicks);
+        beforeAdvance();
+        step = control!.BeginStep(ticks);
+    }
     public ulong? OwnerId => session?.OwnerId;
 
     public void Begin(GuaTimedSegment segment) => BeginCore(segment, null);
@@ -88,8 +141,33 @@ public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost
             using var tree = JsonDocument.Parse(runtime.GetUiTreeJson());
             if (epoch != tree.RootElement.GetProperty("sessionEpoch").GetInt64())
                 throw new InvalidOperationException("Segment session changed during preflight.");
+            GuaGameTimeOptions? policy = null;
+            uint budget = 0;
+            if (segment.Clock == GuaSegmentClock.Simulation)
+            {
+                budget = checked((uint)(segment.ExecutionTimeoutMilliseconds + segment.CleanupTimeoutMilliseconds));
+                if (profile != GuaObservationProfile.Debug) throw new NotSupportedException("Simulation needs Debug.");
+                var status = runtime.GetGameTime();
+                policy = status.Options;
+                bool Aligned(long ms) => checked(ms * 1000) % policy.TickMicroseconds == 0;
+                if (!policy.Controls.HasFlag(GuaGameTimeControls.Step) ||
+                    (!status.Paused && !policy.Controls.HasFlag(GuaGameTimeControls.Pause)) ||
+                    budget > policy.MaxLeaseMilliseconds || !Aligned(segment.DurationMilliseconds) ||
+                    segment.Inputs.Any(input => !Aligned(input.OffsetMilliseconds)))
+                    throw new NotSupportedException("Simulation requires exact tick boundaries and a sufficient real-time control lease.");
+            }
             health = null;
             session = runtime.CreateGameInputSession(profile);
+            if (policy is not null)
+            {
+                try
+                {
+                    control = session.AcquireGameTime(budget, checked((ulong)epoch));
+                    if (control.Acquired.Options != policy) throw new InvalidOperationException("Simulation policy changed.");
+                    firstTick = (control.Acquired.Paused ? control.Acquired : control.Pause()).Tick;
+                }
+                catch { End(); throw; }
+            }
         }
     }
 
@@ -116,7 +194,12 @@ public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost
         var result = session!.PollResult(requestId);
         return result.Completed ? new(result.Succeeded == true, result.ErrorCode ?? 0) : null;
     }
-    public ulong ReleaseAll() => session!.Send(GuaGameInputKind.Cleanup, GuaGameInputOperation.ReleaseAll, "");
+    public ulong ReleaseAll()
+    {
+        // Native enqueue atomically aborts our remaining ticks. Keep the
+        // pause through neutral confirmation and restore in End.
+        return session!.Send(GuaGameInputKind.Cleanup, GuaGameInputOperation.ReleaseAll, "");
+    }
     public bool IsNeutral
     {
         get { using var document = JsonDocument.Parse(session!.GetStateJson()); return document.RootElement.GetProperty("held").GetArrayLength() == 0; }
@@ -130,6 +213,7 @@ public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost
                 var snapshot = session!.GetHealth();
                 if (snapshot.SessionEpoch != checked((ulong)epoch)) return health = "lifecycle-or-session-unconfirmed";
                 if (snapshot.LeaseExpired) health = "lease-expired-before-release";
+                if (control is not null && !control.Status.Paused) health = "lifecycle-or-session-unconfirmed";
                 return health;
             }
             catch { return health = "lifecycle-or-session-unconfirmed"; }
@@ -137,7 +221,18 @@ public sealed class GuaRuntimeSegmentHost : IGuaTimedSegmentValueHost
     }
     public void End()
     {
-        lock (confirmedActions) { session?.Dispose(); session = null; confirmedActions.Clear(); }
+        lock (confirmedActions)
+        {
+            try { control?.Release(); }
+            finally
+            {
+                control = null;
+                step = null;
+                session?.Dispose();
+                session = null;
+                confirmedActions.Clear();
+            }
+        }
     }
     private void CheckEpoch()
     {

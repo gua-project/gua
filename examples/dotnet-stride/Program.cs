@@ -1,4 +1,6 @@
 using System.Net;
+using Gua.Core;
+using Gua.Runtime;
 using Gua.Stride;
 using Stride.Core.Mathematics;
 using Stride.Engine;
@@ -14,6 +16,9 @@ using Stride.UI.Panels;
 internal sealed class CounterGame : Game
 {
     private StrideUiAdapter? adapter;
+    private readonly bool simulation = Environment.GetEnvironmentVariable("GUA_GAME_TIME_FIXTURE") == "1";
+    private readonly HashSet<ulong> moving = new();
+    private TextBlock? position;
 
     [STAThread]
     private static void Main(string[] args)
@@ -53,6 +58,20 @@ internal sealed class CounterGame : Game
         });
 
         adapter = new StrideUiAdapter();
+        if (simulation)
+        {
+            var actor = new Entity("Actor");
+            scene.Entities.Add(actor);
+            adapter.Runtime.PublishGameInputActions("gameplay", [
+                new("right", "Move right", GuaGameInputValueType.Button, Holdable: true),
+            ]);
+            adapter.Runtime.EnableGameInput(GuaGameInputCapabilities.Semantic, moving.Clear);
+            adapter.Runtime.BindGameTime(new(20000, GuaGameTimeScope.GameLogic, GuaGameTimeControls.All), tick =>
+            {
+                if (moving.Count != 0) actor.Transform.Position += Vector3.UnitX * (float)(50 * tick.DeltaSeconds);
+                position!.Text = "Position " + (int)actor.Transform.Position.X;
+            }, paused: true, scale: .8);
+        }
         var port = int.Parse(Environment.GetEnvironmentVariable("GUA_BRIDGE_PORT") ?? "8765");
         var key = Environment.GetEnvironmentVariable("GUA_STRIDE_LAUNCH_KEY");
         Environment.SetEnvironmentVariable("GUA_STRIDE_LAUNCH_KEY", null);
@@ -65,7 +84,7 @@ internal sealed class CounterGame : Game
         return Task.CompletedTask;
     }
 
-    private static UIPage BuildPage(SpriteFont font)
+    private UIPage BuildPage(SpriteFont font)
     {
         TextBlock Label(string text, float size) => new()
         {
@@ -75,6 +94,11 @@ internal sealed class CounterGame : Game
         var panel = new Canvas { Name = "Menu", Width = 400, Height = 300, BackgroundColor = new Color(31, 43, 67) };
         var count = 0;
         var counter = Label("Count 0", 32);
+        if (simulation)
+        {
+            position = Label("Position 0", 32);
+            return new UIPage { RootElement = new Grid { Name = "Simulation", Children = { position } } };
+        }
         var increment = new Button
         {
             Content = Label("Increment", 22), Width = 320, Height = 56, BackgroundColor = new Color(0, 127, 121),
@@ -99,6 +123,25 @@ internal sealed class CounterGame : Game
         {
             RootElement = new Grid { Name = "Counter", BackgroundColor = new Color(14, 21, 37), Children = { panel } },
         };
+    }
+
+    protected override void Update(GameTime gameTime)
+    {
+        base.Update(gameTime);
+        if (simulation) adapter?.UpdateSimulation(ApplyInput);
+    }
+
+    private bool ApplyInput(GuaGameInputRequest request)
+    {
+        if (request.Operation is GuaGameInputOperation.Release or GuaGameInputOperation.ReleaseAll)
+            moving.Remove(request.OwnerId);
+        else if (request.Operation == GuaGameInputOperation.Set && request.Target == "right")
+        {
+            if (request.ValueJson == "true") moving.Add(request.OwnerId);
+            else moving.Remove(request.OwnerId);
+        }
+        else return false;
+        return true;
     }
 
     protected override void Draw(GameTime gameTime)

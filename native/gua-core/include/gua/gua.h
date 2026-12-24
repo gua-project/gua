@@ -8,6 +8,67 @@ extern "C" {
 
 typedef struct gua_context_t gua_context_t;
 
+/* Opt-in fixed simulation, independent of GuaClock. Only work actually
+ * driven by the host's tick consumer belongs in scopes. */
+enum {
+    GUA_GAME_TIME_LOGIC = 1, GUA_GAME_TIME_TIMERS = 2, GUA_GAME_TIME_PHYSICS = 4,
+    GUA_GAME_TIME_CAN_PAUSE = 1, GUA_GAME_TIME_CAN_RESUME = 2,
+    GUA_GAME_TIME_CAN_STEP = 4, GUA_GAME_TIME_CAN_SCALE = 8
+};
+enum {
+    GUA_GAME_TIME_READ = 0, GUA_GAME_TIME_ACQUIRE = 1, GUA_GAME_TIME_PAUSE = 2,
+    GUA_GAME_TIME_RESUME = 3, GUA_GAME_TIME_STEP = 4, GUA_GAME_TIME_SLOW = 5,
+    GUA_GAME_TIME_NORMAL = 6, GUA_GAME_TIME_RELEASE = 7
+};
+enum {
+    GUA_GAME_TIME_OK = 1, GUA_GAME_TIME_UNSUPPORTED = -1, GUA_GAME_TIME_DENIED = -2,
+    GUA_GAME_TIME_INVALID = -3, GUA_GAME_TIME_BUSY = -4, GUA_GAME_TIME_STALE = -5,
+    GUA_GAME_TIME_INVALID_STATE = -6, GUA_GAME_TIME_HOST_FAILED = -7
+};
+enum {
+    GUA_STEP_IDLE = 0, GUA_STEP_PENDING = 1, GUA_STEP_PUBLISHING = 2,
+    GUA_STEP_COMPLETED = 3, GUA_STEP_ABORTED = 4
+};
+enum {
+    GUA_TIME_END_NONE = 0, GUA_TIME_RELEASED = 1, GUA_TIME_DISCONNECTED = 2,
+    GUA_TIME_EXPIRED = 3, GUA_TIME_RESET = 4, GUA_TIME_TAKEN_OVER = 5,
+    GUA_TIME_REVOKED = 6, GUA_TIME_TICK_FAILED = 7, GUA_TIME_INPUT_EXPIRED = 8
+};
+enum {
+    GUA_TIME_CLEANUP_NONE = 0, GUA_TIME_CLEANUP_PENDING = 1,
+    GUA_TIME_CLEANUP_CONFIRMED = 2, GUA_TIME_CLEANUP_FAILED = 3
+};
+typedef struct gua_game_time_config_v1_t {
+    uint32_t struct_size, scopes, controls, tick_us, max_step_ticks, max_lease_ms;
+    double min_scale, max_scale;
+} gua_game_time_config_v1_t;
+
+typedef struct gua_game_time_status_v1_t {
+    uint32_t struct_size;
+    gua_game_time_config_v1_t config;
+    uint64_t session_epoch, control_id, tick, game_time_us, step_id, published_frame;
+    double scale;
+    uint32_t paused, controlled, owned, requested_ticks, advanced_ticks, step_state;
+    uint32_t last_end, restored, cleanup, faulted;
+} gua_game_time_status_v1_t;
+
+typedef struct gua_game_tick_v1_t {
+    uint32_t struct_size, delta_us;
+    uint64_t token, tick;
+} gua_game_tick_v1_t;
+
+/* Trusted host. NULL unbinds. A host state write supersedes any controller,
+ * even if both values happen to match. Never hold the context lock in game code. */
+int gua_bind_game_time_v1(gua_context_t*, const gua_game_time_config_v1_t*, int paused, double scale);
+int gua_set_host_game_time_v1(gua_context_t*, int paused, double scale);
+int gua_consume_game_tick_v1(gua_context_t*, gua_game_tick_v1_t*);
+int gua_complete_game_tick_v1(gua_context_t*, uint64_t token, int succeeded);
+/* ACQUIRE uses the current epoch as guard and a positive real-time lease
+ * in milliseconds as count. Later commands use the returned control_id
+ * as guard. STEP takes a tick count. SLOW takes a scale. Unused args are 0. */
+int gua_game_time_command_v1(gua_context_t*, uint64_t owner_id, int profile, int command,
+    uint64_t guard, uint32_t count, double scale, gua_game_time_status_v1_t* status);
+
 /* Immutable build identity. This is availability, not a runtime authorization grant. */
 int gua_copy_build_info_json(char* out_json, int out_json_size);
 /* Host-owned Player screenshot opt-in; remote clients cannot call configuration APIs. */

@@ -57,6 +57,13 @@ gua_runtime_t* gua_runtime_create(void);
 gua_runtime_t* gua_runtime_create_with_ui_actions(uint64_t supported_actions);
 void gua_runtime_destroy(gua_runtime_t* runtime);
 
+int gua_runtime_bind_game_time_v1(gua_runtime_t*, const gua_game_time_config_v1_t*, int paused, double scale);
+int gua_runtime_set_host_game_time_v1(gua_runtime_t*, int paused, double scale);
+int gua_runtime_consume_game_tick_v1(gua_runtime_t*, gua_game_tick_v1_t*);
+int gua_runtime_complete_game_tick_v1(gua_runtime_t*, uint64_t token, int succeeded);
+int gua_runtime_game_time_command_v1(gua_runtime_t*, uint64_t owner_id, int profile, int command,
+    uint64_t guard, uint32_t count, double scale, gua_game_time_status_v1_t* status);
+
 void gua_runtime_begin_frame(gua_runtime_t* runtime, const char* screen);
 void gua_runtime_end_frame(gua_runtime_t* runtime);
 int gua_runtime_end_frame_checked_v1(gua_runtime_t* runtime);

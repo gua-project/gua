@@ -372,6 +372,21 @@ public sealed class GodotVisualIntegrationTests
 [NonParallelizable]
 public sealed class GodotCompositeUiTests
 {
+    [TestCase(false), TestCase(true)]
+    public async Task FixedGameTime(bool enabled)
+    {
+        var executable = Environment.GetEnvironmentVariable("GODOT_EXECUTABLE");
+        if (string.IsNullOrEmpty(executable)) Assert.Ignore("Set GODOT_EXECUTABLE to run Godot 4.7.");
+        using var host = GodotSceneTestHost.Load("res://Main.tscn", new GodotSceneTestHostOptions
+        {
+            GodotExecutablePath = executable,
+            ProjectPath = Path.Combine(GodotVisualIntegrationTests.FindRepositoryRoot(), "examples", "godot-gdscript"),
+            UseAvailableBridgePort = true, Headless = true,
+            EnvironmentVariables = new Dictionary<string, string> { ["GUA_GAME_TIME_FIXTURE"] = enabled ? "1" : "0" },
+        });
+        await Gua.Integration.GameTimeScenario.Run(host.Context, host.RemoteContext.CreateGuardedDispatchSession, enabled);
+    }
+
     [Test]
     public void CompositeUiManagedButtonAdapter()
     {

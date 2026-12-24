@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Gua.Core;
 using Gua.Runtime;
@@ -22,6 +23,7 @@ public sealed partial class StrideUiAdapter : IDisposable
     private ulong sequence;
     private RoutedEventArgs? automatedClick;
     private bool disposed;
+    private long? inputTimestamp;
 
     public GuaRuntime Runtime { get; } = new([GuaActionType.Click, GuaActionType.SetValue,
         GuaActionType.Select, GuaActionType.Expand, GuaActionType.Collapse, GuaActionType.Scroll]);
@@ -32,6 +34,29 @@ public sealed partial class StrideUiAdapter : IDisposable
         var assembly = typeof(StrideUiAdapter).Assembly;
         var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         Runtime.SetAdapterVersion("stride", version?.Split('+')[0] ?? assembly.GetName().Version!.ToString());
+    }
+
+    /// <summary>Call from Game.Update for a simulation explicitly bound on Runtime.
+    /// When input is enabled, pass its synchronous owner-aware handler here. The
+    /// safety clock stays independent of GameTime.Elapsed and draw frequency.</summary>
+    public int UpdateSimulation(Func<GuaGameInputRequest, bool>? applyInput = null)
+    {
+        CheckThread();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (applyInput is not null)
+        {
+            var now = Stopwatch.GetTimestamp();
+            Runtime.TickGameInputLeases(Stopwatch.GetElapsedTime(inputTimestamp ?? now, now));
+            inputTimestamp = now;
+            while (Runtime.TryConsumeGameInput(out var request))
+            {
+                var applied = false;
+                try { applied = applyInput(request); }
+                finally { if (!disposed) Runtime.CompleteGameInput(request, applied, applied ? 0 : -4); }
+                if (disposed) return 0;
+            }
+        }
+        return Runtime.PumpGameTime();
     }
 
     /// <summary>Call once after base.Draw and before presenting the back buffer.</summary>

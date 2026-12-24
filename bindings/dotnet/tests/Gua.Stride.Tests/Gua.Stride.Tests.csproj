@@ -6,6 +6,8 @@
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <ItemGroup>
+        <Compile Include="../GameTimeScenario.cs" />
+        <ProjectReference Include="..\..\src\Gua.Testing.Stride\Gua.Testing.Stride.csproj" />
         <ProjectReference Include="..\..\src\Gua.Stride\Gua.Stride.csproj" />
         <ProjectReference Include="..\..\src\Gua.Testing\Gua.Testing.csproj" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

@@ -203,6 +203,19 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
     public static GuaRuntimeClock Clock => activeRuntime?.runtime?.Clock
         ?? throw new InvalidOperationException("The Gua Unity runtime has not started yet.");
 
+    /// <summary>Opt in only the supplied fixed simulation. The player loop,
+    /// native FixedUpdate and other Unity clocks remain independent.</summary>
+    public static void BindGameTime(GuaGameTimeOptions options, Action<GuaGameTick> tick,
+        bool paused = false, double scale = 1) =>
+        (activeRuntime?.runtime ?? throw new InvalidOperationException("Unity runtime unavailable."))
+            .BindGameTime(options, tick, paused, scale);
+
+    public static void UnbindGameTime() => activeRuntime?.runtime?.UnbindGameTime();
+
+    public static void SetHostGameTime(bool paused, double scale) =>
+        (activeRuntime?.runtime ?? throw new InvalidOperationException("Unity runtime unavailable."))
+            .SetHostGameTime(paused, scale);
+
     private void Tick()
     {
         if (runtime == null) return;
@@ -210,11 +223,17 @@ public sealed partial class GuaUnityRuntime : MonoBehaviour
         {
             if (gameInputMapRefreshPending) InitializeGameInput();
             runtime.Clock.AdvanceMilliseconds((double)Time.unscaledDeltaTime * 1000.0);
+            var fixedSimulation = runtime.HasGameTimeBinding;
+            if (fixedSimulation)
+            {
+                PumpGameInput();
+                runtime.PumpGameTime();
+            }
             PublishUi();
             try { CollectWorldObjects(); }
             catch (Exception error) { Debug.LogError("Gua Unity world publication failed: " + error); }
             DispatchActions();
-            PumpGameInput();
+            if (!fixedSimulation) PumpGameInput();
 #if GUA_REMOTE_AUTOMATION
             if (Application.platform == RuntimePlatform.WebGLPlayer) { FlushWebActionResults(); FlushWebGameInputResults(); }
 #endif

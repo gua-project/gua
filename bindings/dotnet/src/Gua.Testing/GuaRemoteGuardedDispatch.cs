@@ -23,11 +23,11 @@ public sealed class GuaRemoteDispatchAttempt
 
 /// <summary>A dedicated connection owns each session, its UI requests and held game inputs.
 /// Dispose disconnects that owner. An uncertain send/poll poisons the session.</summary>
-public sealed class GuaRemoteGuardedSession : IDisposable
+public sealed partial class GuaRemoteGuardedSession : IGuaAsyncGameTimeSession
 {
     private readonly GuaWebSocketContext context;
     private readonly long generation;
-    private bool closed;
+    private volatile bool closed;
     private readonly object gate = new();
     private readonly bool treeItems;
     internal GuaRemoteGuardedSession(GuaWebSocketContext context, long generation, string sourceId, GuaVersion version)
@@ -35,6 +35,7 @@ public sealed class GuaRemoteGuardedSession : IDisposable
         this.context = context;
         this.generation = generation;
         SourceId = sourceId;
+        gameTimeSupported = version.Capabilities.Contains("game_time_v1");
         treeItems = version.Capabilities.Contains("semantic_ui_tree_v3") && version.Capabilities.Contains("ui_tree_items_v1");
     }
     public string SourceId { get; }
@@ -174,7 +175,9 @@ public sealed class GuaRemoteGuardedSession : IDisposable
         }
     }
     private void Close() { closed = true; context.Dispose(); }
-    public void Dispose() { lock (gate) Close(); }
+    // Do not wait behind a blocked input or time request. The context's
+    // lifetime lock makes disposal idempotent and interrupts the transport.
+    public void Dispose() => Close();
 }
 
 public sealed record GuaRemoteGameInputRequest(string Command, string Target, object? Value = null,
