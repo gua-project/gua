@@ -3595,6 +3595,24 @@ extern "C" int gua_emit_action_result(gua_context_t* ctx, const gua_action_resul
     return 1;
 }
 
+extern "C" void gua_trim_observed_events_v1(gua_context_t* ctx, uint32_t keep_latest)
+{
+    if (!ctx) return;
+    const std::lock_guard lock(ctx->mutex);
+    auto& events = ctx->events;
+#if GUA_COMPILED_PLAYER_ONLY
+    // A private observation can never be read here and must not evict a public one.
+    std::erase_if(events, [](const Event& event) { return !event.request_id && !event.player_observable; });
+#endif
+    if (events.size() <= keep_latest) return;
+    auto cutoff = events.end();
+    while (cutoff != events.begin() && keep_latest) {
+        if (!(--cutoff)->request_id) --keep_latest;
+    }
+    events.erase(std::remove_if(events.begin(), cutoff,
+        [](const Event& event) { return event.request_id == 0; }), cutoff);
+}
+
 static void copy_event_v2(const Event& event, gua_event_v2_t* out_event, int observation_profile = GUA_DEFAULT_OBSERVATION_PROFILE)
 {
     out_event->request_id = event.request_id; out_event->action = event.action; out_event->status = event.status; out_event->error_code = event.error_code;

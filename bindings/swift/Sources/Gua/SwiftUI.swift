@@ -38,7 +38,7 @@ public final class SwiftUIAdapter {
     private var owner: UUID?
     private var screen = "unknown"
     private var controls: [Control] = []
-    private var nextLifetime: UInt64 = 1
+    public var isMounted: Bool { owner != nil }
 
     public init(runtime: GuaRuntime) { self.runtime = runtime }
 
@@ -53,8 +53,7 @@ public final class SwiftUIAdapter {
             }) {
                 current.node.lifetime = prior.node.lifetime
             } else {
-                current.node.lifetime = nextLifetime
-                nextLifetime += 1
+                current.node.lifetime = runtime.newBindingLifetime()
             }
             return current
         }

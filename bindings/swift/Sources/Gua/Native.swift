@@ -84,6 +84,13 @@ public final class GuaRuntime {
     private let identity = UUID()
     private var pumping = false
     private var pending = Set<UInt64>()
+    private var lastBindingLifetime: UInt64 = 0
+
+    // Queued requests belong to the Runtime and can outlive a SwiftUI adapter.
+    func newBindingLifetime() -> UInt64 {
+        lastBindingLifetime += 1
+        return lastBindingLifetime
+    }
 
     public init() throws {
         guard let raw = handle.pointer,
@@ -132,6 +139,15 @@ public final class GuaRuntime {
             return gua_runtime_emit_action_result(raw, &result)
         }
         guard emitted != 0 else { throw GuaError.completion }
+        gua_trim_observed_events_v1(gua_runtime_borrow_context(raw), 128)
+    }
+
+    /// Observable manual events and completions still waiting for a consumer.
+    public func unconsumedEventCount() throws -> Int {
+        var status = gua_context_status_t()
+        status.struct_size = size(of: status)
+        guard gua_runtime_get_context_status(try runtime(), &status) != 0 else { throw GuaError.invalidQuery }
+        return Int(status.unconsumed_event_count)
     }
 
     public func uiTree() throws -> UITree {

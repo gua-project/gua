@@ -97,8 +97,9 @@ private struct Flight: View {
 
     #if GUA_VERIFY
     @MainActor
-    private func verifyViews(_ controls: SwiftUIAdapter, player: Bool) async throws {
-        let runtime = controls.runtime
+    private func verifyViews(_ initial: SwiftUIAdapter, player: Bool) async throws {
+        let runtime = initial.runtime
+        var controls = initial
         func wait(_ condition: (UITree) -> Bool, line: Int = #line) async throws -> UITree {
             for _ in 0..<300 {
                 try await Task.sleep(for: .milliseconds(20))
@@ -127,6 +128,23 @@ private struct Flight: View {
         if player { try expect(.actionRejected(-2)) { try runtime.click("reset") } }
         try check(runtime.findNodes(id: "finish", visible: false).count == (player ? 0 : 1))
         try expect(.actionRejected(player ? -2 : -3)) { try runtime.click("finish") }
+
+        // Replace the adapter without publishing an empty frame in between.
+        let pending = try runtime.click("advance")
+        controls = SwiftUIAdapter(runtime: runtime)
+        adapter = controls
+        for _ in 0..<300 {
+            if controls.isMounted { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try check(controls.isMounted)
+        try controls.pump()
+        let replaced = try runtime.uiTree()
+        try check(replaced.frameSequence == first.frameSequence + 1 && replaced.nodes.map(\.id) == first.nodes.map(\.id))
+        let expired = try runtime.poll(pending)
+        try check(expired?.requestId == pending.requestId && expired?.succeeded == false &&
+                  expired?.errorCode == -2 && game.step == 0)
+
         for step in 1...3 {
             let result = try click("advance")
             let next = try await wait { tree in

@@ -121,10 +121,14 @@ func verifyNative(mode: String, commit: String) throws {
     try check(applied == [first.requestId] && runtime.poll(second) == nil)
     try check(runtime.cancel(first) == .notFound)
     try expect(.invalidQuery) { try runtime.pump { _ in throw GuaError.invalidQuery } }
+    // Keep the latest 128 human observations and both exact completions.
+    for _ in 0..<256 { try runtime.observeClick("advance") }
+    try check(runtime.unconsumedEventCount() == 130)
     let failure = try runtime.poll(second)
     try check(failure?.requestId == second.requestId && failure?.succeeded == false && failure?.errorCode == -5)
     let success = try runtime.poll(first)
     try check(success?.requestId == first.requestId && success?.succeeded == true && success?.frameSequence == 2)
+    try check(runtime.unconsumedEventCount() == 128)
     try expect(.invalidRequest) { try runtime.poll(first) }
 
     let cancelled = try runtime.click("advance")
