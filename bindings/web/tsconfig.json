@@ -7,5 +7,5 @@
     "types": [],
     "noEmit": true
   },
-  "include": ["*.ts", "../../examples/web-game/*.ts"]
+  "include": ["*.ts", "../../examples/web-game/*.ts", "../../examples/swift-game/web/*.ts"]
 }

@@ -1,0 +1,82 @@
+name: Swift SDK
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
+  apple:
+    name: SwiftUI / macOS and iOS
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the standalone app on macOS
+        run: bash scripts/test-swift-apple.sh - build/swift-apple/mac macosx
+      - name: Build the interactive app for unsigned iOS devices
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-swift-apple.sh - build/swift-apple/device iphoneos
+      - name: Run the standalone app on iOS Simulator
+        if: ${{ !cancelled() }}
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid // empty')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          bash scripts/test-swift-apple.sh "$device" build/swift-apple/simulator iphonesimulator
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swift-apple-${{ github.sha }}
+          path: |
+            build/swift-apple/*/*/*.log
+            build/swift-apple/*/*/*-linked.txt
+          if-no-files-found: error
+
+  browser:
+    name: Swift WASM / Chrome WebMCP
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: emscripten-core/setup-emsdk@v15
+        with:
+          version: 4.0.20
+          actions-cache-folder: emsdk-cache
+      - name: Install the matching Swift compiler and WebAssembly SDK
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --retry 3 -fsSL -o swift.tar.gz https://download.swift.org/swift-6.2.3-release/ubuntu2404/swift-6.2.3-RELEASE/swift-6.2.3-RELEASE-ubuntu24.04.tar.gz
+          echo '3e0b8eaf9210131a1756e6a1a9e9103bac83609a0ae604d6f2e791053f98f115  swift.tar.gz' | sha256sum -c -
+          mkdir swift
+          tar -xzf swift.tar.gz --strip-components=1 -C swift
+          export PATH="$RUNNER_TEMP/swift/usr/bin:$PATH"
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+          swift sdk install https://download.swift.org/swift-6.2.3-release/wasm-sdk/swift-6.2.3-RELEASE/swift-6.2.3-RELEASE_wasm.artifactbundle.tar.gz \
+            --checksum 394040ecd5260e68bb02f6c20aeede733b9b90702c2204e178f3e42413edad2a
+      - name: Verify Swift and Core modules, grants and integrity in Chrome
+        run: |
+          bun install --frozen-lockfile
+          bash scripts/test-swift-web.sh build/swift-web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swift-browser-${{ github.sha }}
+          path: build/swift-web/swift-browser-results.json
+          if-no-files-found: error

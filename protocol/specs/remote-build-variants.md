@@ -28,6 +28,10 @@ have no network listener. The standalone game binds the selected mode, build
 identity and SHA-256 of both the SDK JavaScript and WASM in its trusted entry.
 It must verify both artifacts before executing either, and use the verified
 bytes directly. A missing verifier or mismatch leaves the SDK inactive.
+If the standalone game supplies its own WASM module, the trusted entry
+also binds its SHA-256. It verifies the game module before starting the
+SDK and passes the verified bytes to the game. A game module mismatch
+prevents both from starting. An SDK mismatch still permits manual play.
 Only an explicit game grant in a testing build can open the standalone
 [Testing session](protocol.md#browser-native-webmcp). Godot Web retains its
 engine-specific loader and Player-only browser port.

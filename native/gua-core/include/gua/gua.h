@@ -790,6 +790,9 @@ int gua_consume_action_request(gua_context_t* ctx, int action, const char* node_
  * Guarded requests always require the authoritative current profile. */
 int gua_consume_next_action_request_v1(gua_context_t* ctx, int current_profile, gua_action_request_t* out_request);
 int gua_emit_action_result(gua_context_t* ctx, const gua_action_result_t* result);
+/* Optional host retention policy for requestless events. Keep the newest
+ * keep_latest observations. Never discard request completions or history. */
+void gua_trim_observed_events_v1(gua_context_t* ctx, uint32_t keep_latest);
 int gua_poll_event_v2(gua_context_t* ctx, gua_event_v2_t* out_event);
 int gua_poll_event_v2_for_request(gua_context_t* ctx, uint64_t request_id, gua_event_v2_t* out_event);
 int gua_poll_event_v2_for_profile(gua_context_t* ctx, int observation_profile, gua_event_v2_t* out_event);

@@ -48,6 +48,31 @@ static std::string public_report(bool include_private)
     return lint_json(ctx.native_handle(), GUA_OBSERVATION_PROFILE_PLAYER);
 }
 
+static void observation_limit_keeps_the_newest_events()
+{
+    Context ctx;
+    auto* core = ctx.native_handle();
+    frame(ctx, 2, true);
+    const auto observe = [&](const char* id) {
+        assert(ctx.emit_action_result({0, ActionType::click, GUA_ACTION_STATUS_SUCCEEDED, 0, id}));
+    };
+    observe("disabled");
+    observe("custom");
+    observe("delete");
+    gua_trim_observed_events_v1(core, 1);
+    gua_event_v2_t result{sizeof(result)};
+    assert(gua_poll_event_v2(core, &result) && !result.request_id);
+#if GUA_TEST_PLAYER_ONLY
+    assert(std::string(result.node_id) == "custom");
+#else
+    assert(std::string(result.node_id) == "delete");
+#endif
+    assert(!gua_poll_event_v2(core, &result));
+    observe("custom");
+    gua_trim_observed_events_v1(core, 0);
+    assert(!gua_poll_event_v2(core, &result));
+}
+
 static void focused_request_is_bound_to_the_authorized_input()
 {
     Context ctx;
@@ -81,6 +106,7 @@ int main()
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     Context ctx;
+    observation_limit_keeps_the_newest_events();
     focused_request_is_bound_to_the_authorized_input();
     assert(public_report(false) == public_report(true));
     auto* core = ctx.native_handle();

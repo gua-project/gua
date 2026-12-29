@@ -41,7 +41,7 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/games/testing
 | ゲームの選択 | ネイティブの構成 | 同じページの WebMCP |
 |---|---|---|
 | `off`（既定） | shipping、ローカル API あり | 遠隔開始処理、ポート、登録 API を除外 |
-| `off --without-sdk` | SDK 全体を省略 | `index.html` と `game.js` だけを生成 |
+| `off --without-sdk` | SDK 全体を省略 | 起動用の HTML・JS と、指定した場合だけゲームの WASM を生成 |
 | `player` | ai-player、Player 上限 | ゲームが登録すると、公開された UI・World と許可された操作だけを利用可能 |
 | `testing` | qa、Debug 上限 | ゲームが明示的に許可したセッションだけ、非公開の UI・World も検証可能 |
 
@@ -57,6 +57,13 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/games/testing
 この位置に完全性検査付きのモジュール読み込みを挿入します。ゲーム本体と SDK は各 1 モジュールにバンドルします。
 ゲーム固有の画像などは別途配信してください。出力先には空の専用ディレクトリか、同じスクリプトが生成したディレクトリを使います。
 他のファイルが残っている過去の出力は、起動コードを無効化してビルドを拒否します。ビルド失敗時の成果物は公開しないでください。
+
+[Swift の例](../swift/README.md)のように、ゲーム本体に WASM を使う場合は
+`--game-wasm path/to/Beacon.wasm` を追加します。`game.js` にその SHA-256 を埋め込み、
+SDK の読み込み前に `game.wasm` を検証して、`StartGame` の第 2 引数に検証済みの `ArrayBuffer` を渡します。
+ゲーム本体の検証に失敗すると SDK もゲームも起動しません。SDK だけが読み込めない場合は
+第 1 引数が `undefined` になり、通常のゲーム操作を続けられます。
+`--without-sdk` でもゲームの WASM には Web Crypto と WASM の実行許可が必要です。
 
 次の例はリポジトリ直下の `my-game/game.ts` に置く想定です。HTML に `<button id="next"></button>` を用意します。
 JavaScript では `import type` と `: StartGame` を省きます。

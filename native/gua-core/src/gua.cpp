@@ -772,10 +772,15 @@ int action_authorization_error(
     return GUA_ACTION_ACCEPTED;
 }
 
+bool is_player_completion(const Event& event)
+{
+    return event.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && event.request_id != 0;
+}
+
 bool event_observable_for_profile(const std::vector<Node>& nodes, const Event& event, int profile)
 {
     if (profile == GUA_OBSERVATION_PROFILE_DEBUG) return true;
-    if (event.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && event.request_id != 0) return true;
+    if (is_player_completion(event)) return true;
     if (event.node_id.empty()) return event.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER;
     const auto visible = project_nodes(nodes, profile);
     return std::any_of(visible.begin(), visible.end(), [&](const Node& node) { return node.id == event.node_id; });
@@ -2043,7 +2048,12 @@ std::string build_player_diagnostics_json(const gua_context_t& ctx)
         if (comma) pending += ',';
         pending += build_request_json(request); comma = true; ++in_flight_count;
     }
-    for (const auto& event : ctx.events) if (event_matches_profile(event, GUA_OBSERVATION_PROFILE_PLAYER) && observable(event.node_id)) ++event_count;
+    // As in polling, the original Player request still owns its completion
+    // when the current frame hides or removes the target.
+    for (const auto& event : ctx.events) {
+        if (event_matches_profile(event, GUA_OBSERVATION_PROFILE_PLAYER) &&
+            (is_player_completion(event) || observable(event.node_id))) ++event_count;
+    }
     pending += "]";
     return "{\"schemaVersion\":1,\"sessionEpoch\":" + std::to_string(ctx.session_epoch) +
         ",\"frameSequence\":" + std::to_string(ctx.frame_sequence) + ",\"revision\":" + std::to_string(ctx.player_revision) +
@@ -3593,6 +3603,24 @@ extern "C" int gua_emit_action_result(gua_context_t* ctx, const gua_action_resul
         "{\"succeeded\":" + std::string(result->status == GUA_ACTION_STATUS_SUCCEEDED ? "true" : "false") + ",\"errorCode\":" + std::to_string(result->error_code) + "}");
     if (consumed != ctx->consumed_requests.end()) ctx->consumed_requests.erase(consumed);
     return 1;
+}
+
+extern "C" void gua_trim_observed_events_v1(gua_context_t* ctx, uint32_t keep_latest)
+{
+    if (!ctx) return;
+    const std::lock_guard lock(ctx->mutex);
+    auto& events = ctx->events;
+#if GUA_COMPILED_PLAYER_ONLY
+    // A private observation can never be read here and must not evict a public one.
+    std::erase_if(events, [](const Event& event) { return !event.request_id && !event.player_observable; });
+#endif
+    if (events.size() <= keep_latest) return;
+    auto cutoff = events.end();
+    while (cutoff != events.begin() && keep_latest) {
+        if (!(--cutoff)->request_id) --keep_latest;
+    }
+    events.erase(std::remove_if(events.begin(), cutoff,
+        [](const Event& event) { return event.request_id == 0; }), cutoff);
 }
 
 static void copy_event_v2(const Event& event, gua_event_v2_t* out_event, int observation_profile = GUA_DEFAULT_OBSERVATION_PROFILE)

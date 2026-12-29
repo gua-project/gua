@@ -8,7 +8,8 @@ export interface GamePolicy {
   wasm: string;
 }
 
-async function verified(file: string, expected: string): Promise<ArrayBuffer> {
+export async function verified(file: string, expected: string): Promise<ArrayBuffer> {
+  if (!globalThis.crypto?.subtle) throw new Error("Gua requires Web Crypto.");
   const url = new URL(file, import.meta.url);
   const response = await fetch(url, { mode: "same-origin", redirect: "error", cache: "no-store" });
   if (!response.ok) throw new Error("Cannot load " + file);
@@ -20,7 +21,6 @@ async function verified(file: string, expected: string): Promise<ArrayBuffer> {
 }
 
 export async function load(policy: GamePolicy): Promise<CreateWebGame> {
-  if (!globalThis.crypto?.subtle) throw new Error("Gua requires Web Crypto.");
   // Bind both assets before executing either one. A later response at the
   // original URL, or a manifest next to the SDK, cannot change these bytes.
   const [js, wasm] = await Promise.all([verified("gua.js", policy.js), verified("gua.wasm", policy.wasm)]);

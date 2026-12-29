@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beacon · Gua Swift</title>
+<style>
+  * { box-sizing: border-box }
+  body { min-height: 100svh; margin: 0; display: grid; place-items: center; background: #071c28;
+    color: #f3faf6; font: 16px/1.6 system-ui, sans-serif }
+  main { width: min(90vw, 600px); padding-block: 36px }
+  header, footer, nav, figcaption { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between }
+  header, footer, small { color: #b2ced1; font-size: 14px }
+  header { font: 600 14px monospace; letter-spacing: .1em }
+  h1 { font-size: clamp(36px, 9vw, 66px); line-height: 1.1; letter-spacing: -.045em; margin: 20px 0 10px }
+  p { color: #c9e1e1; margin: 0 0 22px }
+  figure { background: linear-gradient(150deg, #164b5b, #0d2939); border: 1px solid #2f5665; border-radius: 18px; padding: 20px; margin: 0 }
+  svg { width: 100%; display: block }
+  #progress { font: 700 20px monospace; color: #f9bf62 }
+  nav { margin: 18px 0 24px }
+  button { border-radius: 10px; border: 1px solid #527480; font: inherit; font-weight: 600; padding: 12px 22px;
+    background: #173b48; color: inherit; cursor: pointer }
+  #advance { background: #f9bf62; border-color: transparent; color: #112634; flex: 1 }
+  button:hover { filter: brightness(1.1) }
+  button:focus-visible { outline: 3px solid #a4efe1; outline-offset: 3px }
+  button:disabled { opacity: .55; cursor: default }
+  footer { padding-top: 15px; border-top: 1px solid #315362 }
+  #grant { font-size: 14px; padding: 8px 14px }
+</style>
+<main>
+  <header><span>GUA / SWIFT WASM</span><span id="mode"></span></header>
+  <h1>Beacon</h1>
+  <p>探査艇を進めて、3つのビーコンを点灯させよう。</p>
+  <figure>
+    <svg viewBox="0 0 472 150" aria-hidden="true">
+      <path d="M32 83H440" stroke="#96c7c9" stroke-width="2" stroke-dasharray="6 6"/>
+      <g id="targets" stroke="#f9bf62" stroke-width="4">
+        <circle cx="168" cy="83" r="16"/><circle cx="304" cy="83" r="16"/><circle cx="440" cy="83" r="16"/>
+      </g>
+      <g id="ship"><path d="M-22 -20L26 0L-22 20L-12 0Z" fill="#98f8e2" stroke="#092837" stroke-width="4"/></g>
+    </svg>
+    <figcaption><span id="progress" aria-live="polite"></span><small id="world"></small></figcaption>
+  </figure>
+  <nav><button id="advance">進む</button><button id="reset">リセット</button></nav>
+  <footer><span id="status" role="status">読み込み中</span><button id="grant" hidden>テストを許可</button></footer>
+</main>
+<!-- gua-game -->
+</html>

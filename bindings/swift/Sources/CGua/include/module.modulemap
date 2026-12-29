@@ -1,0 +1,4 @@
+module CGua {
+    header "gua/runtime.h"
+    export *
+}
