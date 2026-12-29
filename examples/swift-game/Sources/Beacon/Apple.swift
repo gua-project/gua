@@ -2,23 +2,59 @@
 import Gua
 import SwiftUI
 
+#if GUA_VERIFY
+private func beginVerification() {
+    print("Starting the SwiftUI verification app")
+    fflush(nil)
+    DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+        print("SwiftUI verification timed out")
+        exit(1)
+    }
+}
+#endif
+
+#if os(macOS) && GUA_VERIFY
+import AppKit
+
+// CI has no user to open a WindowGroup. Host the same Flight view in a real
+// AppKit window so its lifecycle, layout and SwiftUI preferences run normally.
+@main
+@MainActor
+private final class VerificationApp: NSObject, NSApplicationDelegate {
+    private var window: NSWindow?
+
+    static func main() {
+        beginVerification()
+        let app = NSApplication.shared
+        let delegate = VerificationApp()
+        app.setActivationPolicy(.regular)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: Flight()))
+        self.window = window
+        window.setContentSize(NSSize(width: 420, height: 480))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        print("Opened the Flight window")
+        fflush(nil)
+    }
+}
+#else
 @main
 struct BeaconApp: App {
     #if GUA_VERIFY
-    init() {
-        print("Starting the SwiftUI verification app")
-        fflush(nil)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
-            print("SwiftUI verification timed out")
-            exit(1)
-        }
-    }
+    init() { beginVerification() }
     #endif
 
     var body: some Scene {
         WindowGroup { Flight() }
     }
 }
+#endif
 
 private struct Flight: View {
     @State private var game = Game()
@@ -144,6 +180,7 @@ private struct Flight: View {
         let expired = try runtime.poll(pending)
         try check(expired?.requestId == pending.requestId && expired?.succeeded == false &&
                   expired?.errorCode == -2 && game.step == 0)
+        print("Replaced adapter rejected stale request \(pending.requestId) without advancing")
 
         for step in 1...3 {
             let result = try click("advance")
@@ -163,6 +200,7 @@ private struct Flight: View {
         _ = try click("back")
         _ = try await wait { tree in tree.screen == "flight" && tree.nodes.contains { $0.id == "advance" } }
         try check(runtime.findNodes(id: "back").isEmpty)
+        print("SwiftUI transition passed: flight -> summary -> flight")
         if !player {
             _ = try click("reset")
             _ = try await wait { tree in tree.nodes.contains { $0.id == "progress" && $0.text == "0 / 3" } }

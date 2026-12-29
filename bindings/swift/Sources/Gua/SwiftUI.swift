@@ -19,6 +19,17 @@ private struct Controls: PreferenceKey {
     }
 }
 
+// A screen transition can change both values in one render. Separate onChange
+// handlers can each capture the previous value of the other property.
+private struct ScreenSnapshot: Equatable {
+    let name: String
+    let controls: [Control]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.name.utf8.elementsEqual(rhs.name.utf8) && lhs.controls == rhs.controls
+    }
+}
+
 private struct AdapterKey: EnvironmentKey {
     static let defaultValue: SwiftUIAdapter? = nil
 }
@@ -92,10 +103,10 @@ public struct GuaScreen<Content: View>: View {
     public var body: some View {
         content.environment(\.guaAdapter, adapter)
             .overlayPreferenceValue(Controls.self) { controls in
+                let snapshot = ScreenSnapshot(name: name, controls: controls)
                 Color.clear.allowsHitTesting(false)
-                    .onAppear { adapter.replace(owner, name, controls) }
-                    .onChange(of: controls) { adapter.replace(owner, name, $0) }
-                    .onChange(of: name) { adapter.replace(owner, $0, controls) }
+                    .onAppear { adapter.replace(owner, snapshot.name, snapshot.controls) }
+                    .onChange(of: snapshot) { adapter.replace(owner, $0.name, $0.controls) }
                     .onDisappear { adapter.remove(owner) }
                     .id(ObjectIdentifier(adapter))
             }

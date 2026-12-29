@@ -40,10 +40,14 @@ for mode in off player testing; do
     if [[ $sdk != iphoneos ]]; then settings+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) GUA_VERIFY'); fi
     build_log="$root/$sdk-build.log"
     echo "Building $sdk $(xcrun --sdk "$sdk" --show-sdk-version) $mode $commit" | tee "$build_log"
-    xcodebuild -quiet -project "$root/consumer/Beacon.xcodeproj" -scheme Beacon \
-      -configuration Release -derivedDataPath "$root/Derived" -destination "$destination" \
-      -sdk "$sdk" "${settings[@]}" build \
-      2>&1 | tee -a "$build_log"
+    build=(xcodebuild -quiet -project "$root/consumer/Beacon.xcodeproj" -scheme Beacon
+      -configuration Release -derivedDataPath "$root/Derived" -destination "$destination" -sdk "$sdk")
+    if [[ $sdk == macosx ]]; then
+      # Also compile the normal WindowGroup entry point before the test host.
+      "${build[@]}" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee -a "$build_log"
+      echo "Interactive macOS build passed $mode $commit" | tee -a "$build_log"
+    fi
+    "${build[@]}" "${settings[@]}" build 2>&1 | tee -a "$build_log"
     app="$root/Derived/Build/Products/Release$suffix/Beacon.app"
     test -x "$app/$executable"
     otool -L "$app/$executable" > "$root/$sdk-linked.txt"
@@ -57,8 +61,7 @@ for mode in off player testing; do
         run_app xcrun simctl launch --console "$device" org.gua-project.swift-beacon --verify "$mode" "$commit" | tee "$log"
         ;;
       macosx)
-        # Launch the bundle through Launch Services so WindowGroup has a
-        # normal foreground application session. Require all markers below.
+        # Launch the bundle in a normal application session through Launch Services.
         : > "$log"
         : > "$root/stderr.log"
         status=0

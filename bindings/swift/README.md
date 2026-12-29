@@ -154,7 +154,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory build/swift-web/testing
 
 | 対象 | ビルドと実行の確認方法 |
 | --- | --- |
-| macOS | Xcode Release の `Beacon.app` を起動し、`macosx.log` でネイティブ・SwiftUI の両方を確認 |
+| macOS | Xcode Release で通常のアプリをビルド。検証時は同じ SwiftUI ビューを `NSHostingController` でウィンドウに表示し、`macosx.log` でネイティブ・SwiftUI の両方を確認 |
 | iOS シミュレーター | `iphonesimulator` 用のアプリをインストールして起動し、`iphonesimulator.log` で同じ条件を確認 |
 | iOS 実機向け | `iphoneos` の署名なしビルドとリンク先だけを確認。実機への署名・インストール・起動は未検証 |
 | Linux | SwiftPM の独立した CLI でネイティブ API を検証。SwiftUI は対象外 |
@@ -169,6 +169,7 @@ swift run --package-path build/swift/off/consumer -c release -Xswiftc -DGUA_VERI
 ```
 
 [契約テスト](../../examples/swift-game/Sources/Beacon/Checks.swift)では公開範囲、部分的な公開の拒否、
-古い操作の失効、要求ごとの完了と終了後のエラーを確認します。SwiftUI では非表示、無効化、再描画、往復遷移を確認します。
+古い操作の失効、手動操作の保持件数、要求ごとの完了と終了後のエラーを確認します。
+SwiftUI では非表示、無効化、アダプター交換時の失効、再描画、往復遷移を確認します。
 [ブラウザー試験](../../tests/web-game/swift.ts)は Chrome の WebMCP テスト機能を有効・無効にして操作し、
 ゲームと SDK の各ファイルを差し替えた場合の結果も検証します。
