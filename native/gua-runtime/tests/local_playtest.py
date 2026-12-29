@@ -67,31 +67,63 @@ class Peer:
         return result["result" if expected else "error"]
 
 
+def publish_actions(runtime, host, confirm=False, include_jump=True):
+    assert runtime.gua_runtime_begin_game_input_frame(host, b"course")
+    actions = [(1, b"right"), (2, b"axis"), (3, b"move"), (4, b"write")]
+    if include_jump:
+        actions.append((1, b"jump"))
+    for kind, name in actions:
+        definition = Action(c.sizeof(Action), name, name, kind, -1, 1, int(kind == 2), int(kind == 1),
+                            1, b"[]", b"safe", int(confirm and name == b"right"))
+        assert runtime.gua_runtime_register_game_input_action_v1(host, c.byref(definition))
+    assert runtime.gua_runtime_end_game_input_frame(host)
+
+
 def check_buttons(runtime, host, player, clock, epoch, owner):
     actions = player.call("get_game_input_actions")
-    assert len(actions["actions"]) == 4 and actions == clock.call("get_game_input_actions")
+    assert len(actions["actions"]) == 5 and actions == clock.call("get_game_input_actions")
     guard = dict(expectedSessionEpoch=epoch, expectedRevision=actions["revision"], expectedProfile=1)
     request = Input(c.sizeof(Input))
-    for action, value in [("axis", .5), ("move", {"x": 0, "y": 1}), ("write", "ordinary"), ("right", True)]:
-        for operation in ("set", "release"):
-            command = f"guarded_{operation}_game_input_action"
-            params = dict(guard, actionId=action)
-            if operation == "set":
-                params.update(value=value, leaseMs=5000, confirmed=False, sensitive=False)
-            if action != "right":
-                error = clock.call(command, False, **params)
-                assert error == "Gua game input rejected: unsupported", (action, operation, error)
-                assert not runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
-                continue
-            receipt = clock.call(command, **params)
-            assert receipt["requestId"] > 0
-            assert runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
-            assert request.request_id == receipt["requestId"] and request.owner_id == owner
-            assert request.target == b"right" and request.operation == (2 if operation == "set" else 3)
-            assert runtime.gua_runtime_complete_game_input_request(host, c.c_uint64(request.request_id), 1, 0)
-            reply = clock.call("guarded_poll_game_input", requestId=request.request_id, **guard)
-            assert reply["requestId"] == request.request_id and reply["sessionEpoch"] == epoch
-            assert reply["completed"] and reply["succeeded"] and reply["errorCode"] == 0
+
+    def apply(operation, action, **params):
+        receipt = clock.call(f"guarded_{operation}_game_input_action", **guard, actionId=action, **params)
+        assert receipt["requestId"] > 0
+        assert runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
+        assert request.request_id == receipt["requestId"] and request.owner_id == owner
+        assert request.target == action.encode() and request.operation == (2 if operation == "set" else 3)
+        assert runtime.gua_runtime_complete_game_input_request(host, c.c_uint64(request.request_id), 1, 0)
+        reply = clock.call("guarded_poll_game_input", requestId=request.request_id, **guard)
+        assert reply["requestId"] == request.request_id and reply["sessionEpoch"] == epoch
+        assert reply["completed"] and reply["succeeded"] and reply["errorCode"] == 0
+
+    def reject(operation, action, error, **params):
+        result = clock.call(f"guarded_{operation}_game_input_action", False, **guard, actionId=action, **params)
+        assert result == f"Gua game input rejected: {error}", (action, operation, result)
+        assert not runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
+
+    def held():
+        return sorted(row["target"] for row in clock.call("get_game_input_state")["held"] if row["kind"] == 1)
+
+    hold = dict(leaseMs=5000, confirmed=False, sensitive=False)
+    for action, value in [("axis", .5), ("move", {"x": 0, "y": 1}), ("write", "ordinary")]:
+        reject("set", action, "unsupported", value=value, **hold)
+        reject("release", action, "unsupported")
+    apply("set", "right", value=True, **hold)
+    apply("set", "jump", value=True, **hold)
+    assert held() == ["jump", "right"]
+    publish_actions(runtime, host, confirm=True)
+    reject("release", "right", "invalid_argument")
+    guard["expectedRevision"] = player.call("get_game_input_actions")["revision"]
+    reject("press", "right", "confirmation_required", confirmed=False)
+    reject("set", "right", "confirmation_required", value=True, **hold)
+    apply("release", "right")
+    assert held() == ["jump"]
+    publish_actions(runtime, host, confirm=True, include_jump=False)
+    reject("release", "jump", "invalid_argument")
+    guard["expectedRevision"] = player.call("get_game_input_actions")["revision"]
+    apply("release", "jump")
+    assert held() == []
+    reject("release", "jump", "action_not_found")
 
 
 def check(runtime, host):
@@ -115,12 +147,7 @@ def check(runtime, host):
     semantic_and_keyboard = 1 | (1 << 1)
     runtime.gua_runtime_set_game_input_capabilities(host, semantic_and_keyboard)
     runtime.gua_runtime_set_player_game_input_capabilities(host, semantic_and_keyboard)
-    assert runtime.gua_runtime_begin_game_input_frame(host, b"course")
-    for kind, name in enumerate((b"right", b"axis", b"move", b"write"), 1):
-        definition = Action(c.sizeof(Action), name, name, kind, -1, 1, int(kind == 2), int(kind == 1),
-                            1, b"[]", b"safe", 0)
-        assert runtime.gua_runtime_register_game_input_action_v1(host, c.byref(definition))
-    assert runtime.gua_runtime_end_game_input_frame(host)
+    publish_actions(runtime, host)
     runtime.gua_runtime_begin_frame(host, b"test")
     assert runtime.gua_runtime_end_frame_checked_v1(host)
     assert start()

@@ -55,7 +55,9 @@ MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しな�
    `sourceId` と `sessionEpoch` を照合し、制御範囲と能力を確認してから取得する。
    Debug の観測は起動元の照合専用とする。UI 操作は Player 接続を使う。
    ゲーム入力は時間と同一 owner から、Player が許可するボタン操作とキー押下に限り、
-   `expectedProfile=1` のガード付きで送る。自分の入力の一括解除は復旧時も許す。
+   `expectedProfile=1` のガード付きで送る。保持中のボタンは確認の要否や公開状態が
+   変わっても、同じ所有者が最新の Player revision で確認なしに解除できる。
+   自分の入力の一括解除は復旧時も許す。
 5. 終了・切断・期限切れでは既存の所有者別の解除と設定復元を行う。
    `gua_runtime_stop_inspector_bridge` は両方の待受を閉じる。ホストの固定 tick 登録は
    継続するため、再登録前に `gua_runtime_bind_game_time_v1(runtime, nullptr, 0, 1)`

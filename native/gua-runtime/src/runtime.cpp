@@ -1790,6 +1790,31 @@ static auto observe_handler(gua_runtime_t* runtime, bool playtest)
     };
 }
 
+static std::string game_input_state_locked(gua_runtime_t* runtime, uint64_t owner_id)
+{
+    const int size = gua_copy_game_input_state_json(runtime->context, owner_id, nullptr, 0);
+    if (size <= 0) return "{}";
+    std::string json(static_cast<std::size_t>(size), '\0');
+    if (gua_copy_game_input_state_json(runtime->context, owner_id, json.data(), size) != size) return "{}";
+    json.pop_back();
+    return json;
+}
+
+#if !GUA_COMPILED_PLAYER_ONLY
+static bool holds_playtest_button_locked(gua_runtime_t* runtime, uint64_t owner_id, const std::string& target)
+{
+    // This connection can only have acquired semantic holds on Player buttons.
+    // The map may have hidden, removed or changed one since it was pressed.
+    try {
+        const auto state = gua_value_detail::parser(game_input_state_locked(runtime, owner_id)).parse();
+        const auto& held = state.at("held").items;
+        return std::any_of(held.begin(), held.end(), [&](const auto& row) {
+            return row.at("kind").text == std::to_string(GUA_GAME_INPUT_SEMANTIC) && row.at("target").text == target;
+        });
+    } catch (...) { return false; }
+}
+#endif
+
 static auto game_input_handler(gua_runtime_t* runtime, bool controlled)
 {
     return [runtime, controlled](unsigned long long owner_id, const gua::ws::GameInputCommand& command) -> long long {
@@ -1858,9 +1883,16 @@ static auto game_input_handler(gua_runtime_t* runtime, bool controlled)
             auto button = descriptor;
             button.operation = GUA_GAME_INPUT_PRESS;
             button.value_json = "null";
+            // Release never requires confirmation. Only the type probe changes.
+            if (operation == GUA_GAME_INPUT_RELEASE) button.confirmed = 1;
             const int valid = gua_validate_game_input_guarded_v2(runtime->context, &button,
                 GUA_OBSERVATION_PROFILE_PLAYER, command.expected_epoch, command.expected_revision);
-            if (valid != GUA_GAME_INPUT_OK) return valid;
+            if (valid != GUA_GAME_INPUT_OK) {
+                const bool changed = valid == GUA_GAME_INPUT_ERROR_ACTION_NOT_FOUND ||
+                    valid == GUA_GAME_INPUT_ERROR_INACTIVE || valid == GUA_GAME_INPUT_ERROR_UNSUPPORTED;
+                if (operation != GUA_GAME_INPUT_RELEASE || !changed ||
+                    !holds_playtest_button_locked(runtime, owner_id, command.target)) return valid;
+            }
         }
 #endif
         const int result = command.guarded ? gua_enqueue_game_input_guarded_v2(runtime->context, &descriptor,
@@ -2338,12 +2370,7 @@ try {
         },
         .get_game_input_state_json = [runtime](unsigned long long owner_id) {
             const std::lock_guard lock(runtime->context_mutex);
-            const int size = gua_copy_game_input_state_json(runtime->context, owner_id, nullptr, 0);
-            if (size <= 0) return std::string("{}");
-            std::string json(static_cast<std::size_t>(size), '\0');
-            gua_copy_game_input_state_json(runtime->context, owner_id, json.data(), size);
-            json.resize(static_cast<std::size_t>(size - 1));
-            return json;
+            return game_input_state_locked(runtime, owner_id);
         },
         .enqueue_game_input = game_input_handler(runtime, false),
         .poll_game_input_result_json = [runtime](unsigned long long owner_id, unsigned long long request_id) {
