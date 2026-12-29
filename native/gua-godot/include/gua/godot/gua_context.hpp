@@ -90,6 +90,9 @@ public:
     void enable_virtual_clock_adapter();
     bool bind_game_time(int64_t tick_us, int64_t scopes, int64_t controls, int64_t max_ticks,
         int64_t max_lease_ms, double min_scale, double max_scale, bool paused, double scale);
+    bool start_local_playtest(int64_t player_port, int64_t control_port, const String& key,
+        int64_t tick_us, int64_t scopes, int64_t controls, int64_t max_ticks,
+        int64_t max_lease_ms, double min_scale, double max_scale, bool paused, double scale);
     bool unbind_game_time();
     bool set_host_game_time(bool paused, double scale);
     Dictionary consume_game_tick();

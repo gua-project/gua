@@ -13,7 +13,7 @@ AI が次の入力を選ぶ間も観測と通信を続け、登録したゲー�
 | Godot 4.7 GDScript | [GuaAutoAdapter](../../examples/godot-gdscript/addons/gua/gua_auto_adapter.gd) の `bind_game_time`、`update` | 対応 | 対応 | 対応 | [Node2D の位置](../../examples/godot-gdscript/scripts/main.gd) |
 | Unity 6 | [GuaUnityRuntime](../../bindings/unity/Runtime/GuaUnityRuntime.cs) の `BindGameTime`、`Tick` | 対応 | 対応 | 対応 | [Transform の位置](../../examples/unity-smoke/Assets/GuaUnityFixture.cs) |
 | Stride | [StrideUiAdapter](../../bindings/dotnet/src/Gua.Stride/StrideUiAdapter.cs) の `Runtime.BindGameTime`、`UpdateSimulation` と `AfterDraw` | 対応 | 対応 | 対応 | [Entity の位置](../../examples/dotnet-stride/Program.cs) |
-| 未登録・Player プロファイル・AI Player 版・Shipping 版 | 能力を広告しない | 未対応 | 未対応 | 未対応 | なし |
+| 未登録・Player 観測接続・AI Player 版・Shipping 版 | 能力を広告しない | 未対応 | 未対応 | 未対応 | なし |
 
 各サンプルは `GUA_GAME_TIME_FIXTURE=1` のときだけ移動処理を登録する。
 対応欄は登録した処理についての能力で、選べる操作はホストごとに制限できる。
@@ -25,9 +25,41 @@ AI が次の入力を選ぶ間も観測と通信を続け、登録したゲー�
 
 `GuaClock` の仮想時刻、UI 操作、World Object の登録、ゲーム入力の許可は
 それぞれ独立している。既存の時計をインストールしても時間制御は有効にならない。
-ネイティブの開発版または QA 版を Debug プロファイルで使い、テスト対象を明示登録する。
+ネイティブの開発版または QA 版でテスト対象を明示登録し、Debug 接続で制御する。
 実行経路は C ABI、C++、.NET およびネイティブ WebSocket ブリッジ。
 MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しない。
+
+## local_playtest_v1
+
+開発・QA 用のゲームで Player 観測と時間制御を併用する場合の任意の起動契約。
+通常の Player 起動に制御ポートや鍵は不要で、環境変数だけでは制御を有効にしない。
+対応するホストは [ネイティブ Runtime](../../native/gua-runtime/include/gua/runtime.h)
+と Godot 4.7 GDScript。Unity、Stride、Web、AI Player 版、Shipping 版はこの起動方法に対応しない。
+
+1. 起動元は同じ子プロセスに `GUA_OBSERVATION_PROFILE=player`、`GUA_BRIDGE_PORT`、
+   別の `GUA_PLAYTEST_CONTROL_PORT`、起動ごとにランダムな 32 バイトを小文字 64 桁の
+   16 進数にした `GUA_PLAYTEST_CONTROL_KEY` を渡す。鍵はコマンドライン、ファイル、
+   ログ、観測、AI の入力に含めない。ゲームは取得後に制御用の変数を環境から取り除く。
+2. Player に設定した同一 Runtime で、他の待受や時間登録を開始する前に
+   `gua_runtime_start_local_playtest_v1(runtime, player_port, control_port, key, policy, paused, scale)`
+   を呼ぶ。Godot では `GuaAutoAdapter.start_local_playtest(player_port, control_port, key,
+   tick, tick_us, scopes, controls)` を使い、停止中も `update` を続ける。
+   双方とも IPv4 の `127.0.0.1` に限る。起動失敗時には片方だけを残さない。
+3. Player の `get_version` は `local_playtest_v1` を返す。接続先や鍵を公開せず、
+   `game_time_v1` を広告しない。制御接続では、起動元が接続先の PID を照合した後、
+   WebSocket の最初のテキストメッセージで鍵だけを送る。サーバーは成功時に
+   `{"type":"authenticated"}` を返し、失敗時にはアプリケーションデータを返さず閉じる。
+   復旧確認用の新規接続も同じ認証を行う。非認証接続への再試行は禁止する。
+4. 制御側は `local_playtest_v1` と登録済みの `game_time_v1` を広告する。
+   起動元は双方の `get_observe_snapshot` で Player と Debug のプロファイル、同じ
+   `sourceId` と `sessionEpoch` を照合し、制御範囲と能力を確認してから取得する。
+   Debug の観測は起動元の照合専用とする。UI 操作は Player 接続を使う。
+   ゲーム入力は時間と同一 owner から、Player が許可するボタン操作とキー押下に限り、
+   `expectedProfile=1` のガード付きで送る。自分の入力の一括解除は復旧時も許す。
+5. 終了・切断・期限切れでは既存の所有者別の解除と設定復元を行う。
+   `gua_runtime_stop_inspector_bridge` は両方の待受を閉じる。ホストの固定 tick 登録は
+   継続するため、再登録前に `gua_runtime_bind_game_time_v1(runtime, nullptr, 0, 1)`
+   または `unbind_game_time()` で明示的に解除する。
 
 ## ホストの実装
 

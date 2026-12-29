@@ -398,8 +398,11 @@ Commands are external automation requests.
 [Game time v1](game-time-v1.md) defines the opt-in fixed tick, owner lease,
 pause/resume, stepping, rate limits, recovery and the boundary with Timed
 Segment. The [status schema](../schema/game-time-v1.schema.json) applies to
-all eight commands. Only Debug hosts with an explicitly bound simulation
-expose the capability. Game input still requires separate authorization.
+all eight commands. Only Debug connections with an explicitly bound simulation
+expose the capability. A development or QA game may explicitly pair a Player
+listener with a separately authenticated local controller as described under
+[`local_playtest_v1`](game-time-v1.md#local_playtest_v1). The Player listener
+never exposes game time. Game input still requires separate authorization.
 The virtual clock below is independent.
 
 ### Virtual clock (v1)

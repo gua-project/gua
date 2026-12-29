@@ -751,6 +751,21 @@ bool GuaContext::bind_game_time(int64_t tick_us, int64_t scopes, int64_t control
     return gua_runtime_bind_game_time_v1(runtime_, &policy, paused, scale) == GUA_GAME_TIME_OK;
 }
 
+bool GuaContext::start_local_playtest(int64_t player_port, int64_t control_port, const String& key,
+    int64_t tick_us, int64_t scopes, int64_t controls, int64_t max_ticks,
+    int64_t max_lease_ms, double min_scale, double max_scale, bool paused, double scale)
+{
+    if (player_port < 1 || player_port > 65535 || control_port < 1 || control_port > 65535 ||
+        key.length() != 64) return false;
+    for (const auto value : { tick_us, scopes, controls, max_ticks, max_lease_ms })
+        if (value < 0 || value > UINT32_MAX) return false;
+    const gua_game_time_config_v1_t policy { sizeof(policy), static_cast<uint32_t>(scopes),
+        static_cast<uint32_t>(controls), static_cast<uint32_t>(tick_us), static_cast<uint32_t>(max_ticks),
+        static_cast<uint32_t>(max_lease_ms), min_scale, max_scale };
+    return gua_runtime_start_local_playtest_v1(runtime_, static_cast<int>(player_port), static_cast<int>(control_port),
+        key.utf8().get_data(), &policy, paused, scale) != 0;
+}
+
 bool GuaContext::unbind_game_time()
 {
     return gua_runtime_bind_game_time_v1(runtime_, nullptr, 0, 1) == GUA_GAME_TIME_OK;
@@ -1247,6 +1262,9 @@ void GuaContext::_bind_methods()
     ClassDB::bind_method(D_METHOD("enable_virtual_clock_adapter"), &GuaContext::enable_virtual_clock_adapter);
     ClassDB::bind_method(D_METHOD("bind_game_time", "tick_us", "scopes", "controls", "max_ticks",
         "max_lease_ms", "min_scale", "max_scale", "paused", "scale"), &GuaContext::bind_game_time);
+    ClassDB::bind_method(D_METHOD("start_local_playtest", "player_port", "control_port", "key", "tick_us",
+        "scopes", "controls", "max_ticks", "max_lease_ms", "min_scale", "max_scale", "paused", "scale"),
+        &GuaContext::start_local_playtest);
     ClassDB::bind_method(D_METHOD("unbind_game_time"), &GuaContext::unbind_game_time);
     ClassDB::bind_method(D_METHOD("set_host_game_time", "paused", "scale"), &GuaContext::set_host_game_time);
     ClassDB::bind_method(D_METHOD("consume_game_tick"), &GuaContext::consume_game_tick);

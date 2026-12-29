@@ -30,7 +30,7 @@ struct gua_runtime_t {
     gua_spatial_document_t* spatial_grants = nullptr;
     uint64_t spatial_provider = 0, spatial_epoch = 0, next_spatial_client = 1;
     std::unordered_map<uint64_t,uint64_t> spatial_clients;
-    struct ObserveClient { int profile; std::unordered_set<uint64_t> subscriptions; };
+    struct ObserveClient { int profile; std::unordered_set<uint64_t> subscriptions; bool playtest; };
     uint64_t next_observe_client = 1;
     std::unordered_map<uint64_t, ObserveClient> observe_clients;
     struct ScreenshotBatch {
@@ -48,7 +48,14 @@ struct gua_runtime_t {
     mutable std::mutex context_mutex;
     mutable std::mutex bridge_mutex;
 #if GUA_RUNTIME_WITH_WS
+    // A previous pair must finish disconnecting before a new listener can
+    // accept owners. Bridge callbacks never acquire this lifecycle lock.
+    std::mutex bridge_lifecycle_mutex;
     std::unique_ptr<gua::ws::BridgeServer> bridge;
+#if !GUA_COMPILED_PLAYER_ONLY
+    std::unique_ptr<gua::ws::BridgeServer> playtest_control;
+    bool playtest_simulation = false; // protected by context_mutex, independent of the public profile
+#endif
     bool bridge_network = false;
 #endif
     int bridge_port = 0;
@@ -597,13 +604,19 @@ extern "C" void gua_runtime_destroy(gua_runtime_t* runtime)
 extern "C" gua_context_t* gua_runtime_borrow_context(gua_runtime_t* runtime) {
     return valid_runtime(runtime) ? runtime->context : nullptr;
 }
-extern "C" uint64_t gua_runtime_create_observe_client(gua_runtime_t* r,int profile) {
+static uint64_t create_observe_client(gua_runtime_t* r,int profile, bool playtest) {
     if(!valid_runtime(r) || !gua_build_profile_allowed(profile)) return 0;
     try { std::lock_guard lock(r->context_mutex);
-        if(r->observation_profile==GUA_OBSERVATION_PROFILE_PLAYER && profile==GUA_OBSERVATION_PROFILE_DEBUG) return 0;
+#if GUA_RUNTIME_WITH_WS && !GUA_COMPILED_PLAYER_ONLY
+        if (playtest && !r->playtest_simulation) return 0;
+#endif
+        if(!playtest && r->observation_profile==GUA_OBSERVATION_PROFILE_PLAYER && profile==GUA_OBSERVATION_PROFILE_DEBUG) return 0;
         auto id=r->next_observe_client++;
-        r->observe_clients.emplace(id,gua_runtime_t::ObserveClient{profile,{}}); return id;
+        r->observe_clients.emplace(id,gua_runtime_t::ObserveClient{profile,{},playtest}); return id;
     } catch(...) { return 0; }
+}
+extern "C" uint64_t gua_runtime_create_observe_client(gua_runtime_t* r,int profile) {
+    return create_observe_client(r, profile, false);
 }
 extern "C" void gua_runtime_release_observe_client(gua_runtime_t* r,uint64_t client) {
     if(!valid_runtime(r)) return;
@@ -613,15 +626,19 @@ extern "C" void gua_runtime_release_observe_client(gua_runtime_t* r,uint64_t cli
         r->observe_clients.erase(i);
     } catch(...) {}
 }
-extern "C" int gua_runtime_observe_command(gua_runtime_t* r,uint64_t client,int command,uint64_t subscription,
-    uint64_t* out_subscription,gua_observe_result_t** result) {
+static int observe_command(gua_runtime_t* r,uint64_t client,int command,uint64_t subscription,
+    uint64_t* out_subscription,gua_observe_result_t** result, bool playtest) {
     if(result) *result=nullptr; if(out_subscription) *out_subscription=0;
     if(!valid_runtime(r) || !result || !out_subscription || command<1 || command>4 ||
         ((command>=3)!=(subscription!=0))) return GUA_OBSERVE_ARGUMENT;
     try { std::lock_guard lock(r->context_mutex); auto i=r->observe_clients.find(client);
         if(i==r->observe_clients.end()) return GUA_OBSERVE_STALE;
         auto& c=i->second;
-        if(r->observation_profile==GUA_OBSERVATION_PROFILE_PLAYER && c.profile==GUA_OBSERVATION_PROFILE_DEBUG) {
+        if (c.playtest != playtest) return GUA_OBSERVE_STALE;
+#if GUA_RUNTIME_WITH_WS && !GUA_COMPILED_PLAYER_ONLY
+        if (playtest && !r->playtest_simulation) return GUA_OBSERVE_STALE;
+#endif
+        if(!playtest && r->observation_profile==GUA_OBSERVATION_PROFILE_PLAYER && c.profile==GUA_OBSERVATION_PROFILE_DEBUG) {
             for(auto id:c.subscriptions) gua_observe_unsubscribe(r->context,id);
             c.subscriptions.clear(); return GUA_OBSERVE_STALE;
         }
@@ -638,6 +655,11 @@ extern "C" int gua_runtime_observe_command(gua_runtime_t* r,uint64_t client,int 
         if(command==GUA_OBSERVE_POLL) return gua_observe_poll(r->context,subscription,result);
         int status=gua_observe_unsubscribe(r->context,subscription); c.subscriptions.erase(subscription); return status;
     } catch(...) { return GUA_OBSERVE_INTERNAL; }
+}
+
+extern "C" int gua_runtime_observe_command(gua_runtime_t* r,uint64_t client,int command,uint64_t subscription,
+    uint64_t* out_subscription,gua_observe_result_t** result) {
+    return observe_command(r, client, command, subscription, out_subscription, result, false);
 }
 
 extern "C" void gua_runtime_begin_frame(gua_runtime_t* runtime, const char* screen)
@@ -1432,6 +1454,9 @@ extern "C" int gua_runtime_set_observation_profile(gua_runtime_t* runtime, int p
     const std::lock_guard context_lock(runtime->context_mutex);
     if ((inspector_bridge_running_unlocked(runtime) && runtime->observation_profile != profile) ||
         (runtime->observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && profile == GUA_OBSERVATION_PROFILE_DEBUG)) return 0;
+#if GUA_RUNTIME_WITH_WS && !GUA_COMPILED_PLAYER_ONLY
+    if (runtime->playtest_simulation) return profile == GUA_OBSERVATION_PROFILE_PLAYER;
+#endif
     if (profile == GUA_OBSERVATION_PROFILE_PLAYER &&
         gua_bind_game_time_v1(runtime->context, nullptr, 0, 1) == GUA_GAME_TIME_BUSY) return 0;
     runtime->observation_profile = profile;
@@ -1750,6 +1775,94 @@ extern "C" int gua_runtime_start_inspector_bridge(gua_runtime_t* runtime, int po
 }
 
 #if GUA_RUNTIME_WITH_WS
+static auto observe_handler(gua_runtime_t* runtime, bool playtest)
+{
+    return [runtime, playtest](unsigned long long client,int operation,unsigned long long subscription) -> gua::ws::CommandResult {
+        gua_observe_result_t* raw=nullptr; uint64_t id=0;
+        int status=observe_command(runtime,client,operation,subscription,&id,&raw,playtest);
+        std::unique_ptr<gua_observe_result_t,decltype(&gua_observe_result_destroy)> result(raw,gua_observe_result_destroy);
+        if(status) return {false,"","observe_rejected"};
+        if(operation==4) return {true,"null",""};
+        int n=gua_observe_result_copy_transport_json(raw,nullptr,0); if(n<=0) return {false,"","observe_failed"};
+        std::string json(static_cast<size_t>(n),'\0'); gua_observe_result_copy_transport_json(raw,json.data(),n); json.pop_back();
+        if(operation==2) json="{\"subscriptionId\":"+std::to_string(id)+",\"snapshot\":"+json+"}";
+        return {true,std::move(json),""};
+    };
+}
+
+static auto game_input_handler(gua_runtime_t* runtime, bool controlled)
+{
+    return [runtime, controlled](unsigned long long owner_id, const gua::ws::GameInputCommand& command) -> long long {
+        int kind = 0, operation = 0;
+        unsigned int required = 0;
+        if (command.type == "press_game_input_action" || command.type == "set_game_input_action" ||
+            command.type == "release_game_input_action") {
+            kind = GUA_GAME_INPUT_SEMANTIC; required = GUA_RUNTIME_GAME_INPUT_SEMANTIC;
+            operation = command.type == "press_game_input_action" ? GUA_GAME_INPUT_PRESS :
+                command.type == "set_game_input_action" ? GUA_GAME_INPUT_SET : GUA_GAME_INPUT_RELEASE;
+        } else if (command.type == "key_down" || command.type == "key_up" || command.type == "press_physical_key") {
+            kind = GUA_GAME_INPUT_KEYBOARD; required = GUA_RUNTIME_GAME_INPUT_KEYBOARD;
+            operation = command.type == "key_down" ? GUA_GAME_INPUT_DOWN :
+                command.type == "key_up" ? GUA_GAME_INPUT_UP : GUA_GAME_INPUT_PRESS;
+        } else if (command.type.rfind("pointer_", 0) == 0) {
+            kind = GUA_GAME_INPUT_POINTER; required = GUA_RUNTIME_GAME_INPUT_POINTER;
+            operation = command.type == "pointer_move" ?
+                (command.target.rfind("delta:", 0) == 0 ? GUA_GAME_INPUT_MOVE_DELTA : GUA_GAME_INPUT_MOVE_ABSOLUTE) :
+                command.type == "pointer_button_down" ? GUA_GAME_INPUT_DOWN :
+                command.type == "pointer_button_up" ? GUA_GAME_INPUT_UP : GUA_GAME_INPUT_WHEEL;
+        } else if (command.type == "gamepad_button_down" || command.type == "gamepad_button_up" ||
+            command.type == "set_gamepad_axis" || command.type == "reset_gamepad") {
+            kind = GUA_GAME_INPUT_GAMEPAD; required = GUA_RUNTIME_GAME_INPUT_GAMEPAD;
+            operation = command.type == "gamepad_button_down" ? GUA_GAME_INPUT_DOWN :
+                command.type == "gamepad_button_up" ? GUA_GAME_INPUT_UP :
+                command.type == "set_gamepad_axis" ? GUA_GAME_INPUT_SET : GUA_GAME_INPUT_RESET;
+        } else if (command.type == "text_input") {
+            kind = GUA_GAME_INPUT_TEXT_INPUT; operation = GUA_GAME_INPUT_SET; required = GUA_RUNTIME_GAME_INPUT_TEXT;
+        } else if (command.type == "release_all_game_inputs") {
+            kind = GUA_GAME_INPUT_CLEANUP; operation = GUA_GAME_INPUT_RELEASE_ALL;
+            required = GUA_RUNTIME_GAME_INPUT_SEMANTIC | GUA_RUNTIME_GAME_INPUT_KEYBOARD |
+                GUA_RUNTIME_GAME_INPUT_POINTER | GUA_RUNTIME_GAME_INPUT_GAMEPAD | GUA_RUNTIME_GAME_INPUT_TEXT;
+        }
+        const std::lock_guard lock(runtime->context_mutex);
+        // The control socket may dispatch only for the current time owner.
+        // Test and enqueue under the same lock, including across host revocation.
+#if !GUA_COMPILED_PLAYER_ONLY
+        if (controlled && kind != GUA_GAME_INPUT_CLEANUP) {
+            if (!command.guarded || command.expected_profile != GUA_OBSERVATION_PROFILE_PLAYER ||
+                command.confirmed || (kind != GUA_GAME_INPUT_SEMANTIC &&
+                    !(kind == GUA_GAME_INPUT_KEYBOARD && operation == GUA_GAME_INPUT_PRESS)))
+                return GUA_GAME_INPUT_ERROR_UNSUPPORTED;
+            gua_game_time_status_v1_t state{sizeof(state)};
+            if (!runtime->playtest_simulation ||
+                gua_game_time_command_v1(runtime->context, owner_id, GUA_OBSERVATION_PROFILE_DEBUG,
+                    GUA_GAME_TIME_READ, 0, 0, 0, &state) != GUA_GAME_TIME_OK || !state.owned)
+                return GUA_GAME_INPUT_ERROR_LEASE;
+        }
+#else
+        if (controlled) return GUA_GAME_INPUT_ERROR_UNSUPPORTED;
+#endif
+        const uint32_t available = effective_game_input_capabilities(runtime, runtime->observation_profile);
+        if (kind == 0 || required == 0 || (kind != GUA_GAME_INPUT_CLEANUP && (available & required) == 0))
+            return static_cast<long long>(GUA_GAME_INPUT_ERROR_UNSUPPORTED);
+        gua_game_input_request_descriptor_v2_t descriptor { sizeof(descriptor), owner_id, kind, operation,
+            command.target.c_str(), command.value_json.c_str(), command.x, command.y, command.lease_ms,
+            command.device_index, command.sensitive ? 1 : 0, command.confirmed ? 1 : 0 };
+        std::uint64_t request_id = 0;
+        if (command.guarded && command.expected_profile != runtime->observation_profile)
+            return GUA_GAME_INPUT_ERROR_INVALID_ARGUMENT;
+        const int result = command.guarded ? gua_enqueue_game_input_guarded_v2(runtime->context, &descriptor,
+            runtime->observation_profile, command.expected_epoch, command.expected_revision, &request_id) :
+            gua_enqueue_game_input_for_profile_v2(runtime->context, &descriptor, runtime->observation_profile, &request_id);
+        if (result == GUA_GAME_INPUT_OK)
+            runtime->game_input_request_profiles[request_id] = { runtime->observation_profile, owner_id, false, command.guarded };
+        return result == GUA_GAME_INPUT_OK ? static_cast<long long>(request_id) : static_cast<long long>(result);
+    };
+}
+
+#if !GUA_COMPILED_PLAYER_ONLY
+#include "local_playtest.inc"
+#endif
+
 static std::string query_ui_nodes_locked(gua_runtime_t* runtime, const gua_selector_v1_t& selector)
 {
     const int size = gua_query_nodes_json_for_profile(runtime->context, &selector, runtime->observation_profile, nullptr, 0);
@@ -1776,8 +1889,20 @@ static bool legacy_self_select_locked(gua_runtime_t* runtime, const std::string&
 }
 #endif
 
-extern "C" int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options)
+namespace {
+struct LocalPlaytest {
+    int port;
+    const char* key;
+    const gua_game_time_config_v1_t* policy;
+    int paused;
+    double scale;
+};
+
+int start_bridge(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options, const LocalPlaytest* playtest)
 try {
+#if !GUA_RUNTIME_WITH_WS || GUA_COMPILED_PLAYER_ONLY
+    if (playtest) return 0;
+#endif
 #if !GUA_RUNTIME_WITH_WS
     (void)runtime;
     (void)options;
@@ -1798,10 +1923,14 @@ try {
     if (network && !options->network_key) return 0;
     if (tls && (!options->certificate_chain_file || !options->private_key_file)) return 0;
 
+    const std::lock_guard lifecycle(runtime->bridge_lifecycle_mutex);
     const std::lock_guard bridge_lock(runtime->bridge_mutex);
     if (runtime->bridge != nullptr && runtime->bridge->running()) {
-        return !network && !runtime->bridge_network && runtime->bridge->port() == static_cast<unsigned short>(port);
+        return !playtest && !network && !runtime->bridge_network && runtime->bridge->port() == static_cast<unsigned short>(port);
     }
+    if (playtest && (network || !playtest->policy || !playtest->key || playtest->port < 1 ||
+        playtest->port > 65535 || playtest->port == port ||
+        runtime->observation_profile != GUA_OBSERVATION_PROFILE_PLAYER)) return 0;
     runtime->bridge_stopping.store(false);
 
     gua::ws::BridgeHandlers handlers {
@@ -1825,17 +1954,7 @@ try {
 #endif
         .create_observe_client = [runtime] { return gua_runtime_create_observe_client(runtime,runtime->observation_profile); },
         .release_observe_client = [runtime](unsigned long long client) { gua_runtime_release_observe_client(runtime,client); },
-        .observe_command = [runtime](unsigned long long client,int operation,unsigned long long subscription) -> gua::ws::CommandResult {
-            gua_observe_result_t* raw=nullptr; uint64_t id=0;
-            int status=gua_runtime_observe_command(runtime,client,operation,subscription,&id,&raw);
-            std::unique_ptr<gua_observe_result_t,decltype(&gua_observe_result_destroy)> result(raw,gua_observe_result_destroy);
-            if(status) return {false,"","observe_rejected"};
-            if(operation==4) return {true,"null",""};
-            int n=gua_observe_result_copy_transport_json(raw,nullptr,0); if(n<=0) return {false,"","observe_failed"};
-            std::string json(static_cast<size_t>(n),'\0'); gua_observe_result_copy_transport_json(raw,json.data(),n); json.pop_back();
-            if(operation==2) json="{\"subscriptionId\":"+std::to_string(id)+",\"snapshot\":"+json+"}";
-            return {true,std::move(json),""};
-        },
+        .observe_command = observe_handler(runtime, false),
         .get_ui_tree_json = [runtime] {
             return copy_ui_tree_json(runtime);
         },
@@ -1918,9 +2037,14 @@ try {
         .get_version_json = [runtime] {
             return copy_version_json(runtime);
         },
-        .get_connection_version_json = [runtime](unsigned long long client) {
+        .get_connection_version_json = [runtime, paired = playtest != nullptr](unsigned long long client) {
             const std::lock_guard lock(runtime->context_mutex);
-            return decorate_version_json(runtime,core_version_json(),client);
+            auto version = decorate_version_json(runtime,core_version_json(),client);
+            constexpr std::string_view marker = "\"capabilities\":[";
+            const auto at = version.find(marker);
+            if (paired && at != std::string::npos)
+                version.insert(at + marker.size(), "\"local_playtest_v1\",");
+            return version;
         },
 #if !GUA_COMPILED_PLAYER_ONLY
         .clock_supported = [runtime] {
@@ -2208,54 +2332,7 @@ try {
             json.resize(static_cast<std::size_t>(size - 1));
             return json;
         },
-        .enqueue_game_input = [runtime](unsigned long long owner_id, const gua::ws::GameInputCommand& command) -> long long {
-            int kind = 0, operation = 0;
-            unsigned int required = 0;
-            if (command.type == "press_game_input_action" || command.type == "set_game_input_action" ||
-                command.type == "release_game_input_action") {
-                kind = GUA_GAME_INPUT_SEMANTIC; required = GUA_RUNTIME_GAME_INPUT_SEMANTIC;
-                operation = command.type == "press_game_input_action" ? GUA_GAME_INPUT_PRESS :
-                    command.type == "set_game_input_action" ? GUA_GAME_INPUT_SET : GUA_GAME_INPUT_RELEASE;
-            } else if (command.type == "key_down" || command.type == "key_up" || command.type == "press_physical_key") {
-                kind = GUA_GAME_INPUT_KEYBOARD; required = GUA_RUNTIME_GAME_INPUT_KEYBOARD;
-                operation = command.type == "key_down" ? GUA_GAME_INPUT_DOWN :
-                    command.type == "key_up" ? GUA_GAME_INPUT_UP : GUA_GAME_INPUT_PRESS;
-            } else if (command.type.rfind("pointer_", 0) == 0) {
-                kind = GUA_GAME_INPUT_POINTER; required = GUA_RUNTIME_GAME_INPUT_POINTER;
-                operation = command.type == "pointer_move" ?
-                    (command.target.rfind("delta:", 0) == 0 ? GUA_GAME_INPUT_MOVE_DELTA : GUA_GAME_INPUT_MOVE_ABSOLUTE) :
-                    command.type == "pointer_button_down" ? GUA_GAME_INPUT_DOWN :
-                    command.type == "pointer_button_up" ? GUA_GAME_INPUT_UP : GUA_GAME_INPUT_WHEEL;
-            } else if (command.type == "gamepad_button_down" || command.type == "gamepad_button_up" ||
-                command.type == "set_gamepad_axis" || command.type == "reset_gamepad") {
-                kind = GUA_GAME_INPUT_GAMEPAD; required = GUA_RUNTIME_GAME_INPUT_GAMEPAD;
-                operation = command.type == "gamepad_button_down" ? GUA_GAME_INPUT_DOWN :
-                    command.type == "gamepad_button_up" ? GUA_GAME_INPUT_UP :
-                    command.type == "set_gamepad_axis" ? GUA_GAME_INPUT_SET : GUA_GAME_INPUT_RESET;
-            } else if (command.type == "text_input") {
-                kind = GUA_GAME_INPUT_TEXT_INPUT; operation = GUA_GAME_INPUT_SET; required = GUA_RUNTIME_GAME_INPUT_TEXT;
-            } else if (command.type == "release_all_game_inputs") {
-                kind = GUA_GAME_INPUT_CLEANUP; operation = GUA_GAME_INPUT_RELEASE_ALL;
-                required = GUA_RUNTIME_GAME_INPUT_SEMANTIC | GUA_RUNTIME_GAME_INPUT_KEYBOARD |
-                    GUA_RUNTIME_GAME_INPUT_POINTER | GUA_RUNTIME_GAME_INPUT_GAMEPAD | GUA_RUNTIME_GAME_INPUT_TEXT;
-            }
-            const std::lock_guard lock(runtime->context_mutex);
-            const uint32_t available = effective_game_input_capabilities(runtime, runtime->observation_profile);
-            if (kind == 0 || required == 0 || (kind != GUA_GAME_INPUT_CLEANUP && (available & required) == 0))
-                return static_cast<long long>(GUA_GAME_INPUT_ERROR_UNSUPPORTED);
-            gua_game_input_request_descriptor_v2_t descriptor { sizeof(descriptor), owner_id, kind, operation,
-                command.target.c_str(), command.value_json.c_str(), command.x, command.y, command.lease_ms,
-                command.device_index, command.sensitive ? 1 : 0, command.confirmed ? 1 : 0 };
-            std::uint64_t request_id = 0;
-            if (command.guarded && command.expected_profile != runtime->observation_profile)
-                return GUA_GAME_INPUT_ERROR_INVALID_ARGUMENT;
-            const int result = command.guarded ? gua_enqueue_game_input_guarded_v2(runtime->context, &descriptor,
-                runtime->observation_profile, command.expected_epoch, command.expected_revision, &request_id) :
-                gua_enqueue_game_input_for_profile_v2(runtime->context, &descriptor, runtime->observation_profile, &request_id);
-            if (result == GUA_GAME_INPUT_OK)
-                runtime->game_input_request_profiles[request_id] = { runtime->observation_profile, owner_id, false, command.guarded };
-            return result == GUA_GAME_INPUT_OK ? static_cast<long long>(request_id) : static_cast<long long>(result);
-        },
+        .enqueue_game_input = game_input_handler(runtime, false),
         .poll_game_input_result_json = [runtime](unsigned long long owner_id, unsigned long long request_id) {
             const std::lock_guard lock(runtime->context_mutex);
             const int size = copy_game_input_result_unlocked(runtime, owner_id, request_id, nullptr, 0);
@@ -2307,7 +2384,8 @@ try {
             if (result != GUA_GAME_TIME_OK) return gua::ws::CommandResult { false, {}, game_time_error(result) };
             return gua::ws::CommandResult { true, game_time_json(status), {} };
         },
-        .defer_snapshot_writes = [runtime] {
+        .defer_snapshot_writes = [runtime, paired = playtest != nullptr] {
+            if (paired) return true;
             gua_game_time_status_v1_t status { sizeof(status) };
             return gua_runtime_game_time_command_v1(runtime, 0, GUA_OBSERVATION_PROFILE_DEBUG,
                 GUA_GAME_TIME_READ, 0, 0, 0, &status) == GUA_GAME_TIME_OK;
@@ -2315,6 +2393,10 @@ try {
 #endif
     };
 
+#if !GUA_COMPILED_PLAYER_ONLY
+    std::unique_ptr<gua::ws::BridgeServer> control;
+    if (playtest) control = make_playtest_control(runtime, handlers, playtest->port, playtest->key);
+#endif
     const gua::ws::BridgeOptions listener{static_cast<unsigned short>(port)};
     gua::ws::BridgeAccessOptions access;
     std::string url = "ws://127.0.0.1:" + std::to_string(port);
@@ -2331,18 +2413,34 @@ try {
         : std::make_unique<gua::ws::BridgeServer>(std::move(handlers), listener, access,
             network ? options->network_key : "");
 
+    // Nothing can observe a half-initialized pair. Listener startup reports
+    // bind/listen independently of callbacks. Unlock before joining on failure.
+    std::unique_lock registration(runtime->context_mutex, std::defer_lock);
+#if !GUA_COMPILED_PLAYER_ONLY
+    if (control) {
+        registration.lock();
+        if (runtime->playtest_simulation || runtime->playtest_control) return 0;
+        control->start();
+        if (!control->running()) return 0;
+    }
+#endif
     bridge->start();
+    if (!registration.owns_lock()) registration.lock();
     if (!bridge->running()) {
-        const std::lock_guard lock(runtime->context_mutex);
         gua_add_log(runtime->context, GUA_LOG_ERROR, "Inspector bridge failed to listen.");
         return 0;
     }
 
-    {
-        const std::lock_guard lock(runtime->context_mutex);
-        const std::string message = "Inspector bridge listening on " + url;
-        gua_add_log(runtime->context, GUA_LOG_INFO, message.c_str());
+    const std::string message = "Inspector bridge listening on " + url;
+#if !GUA_COMPILED_PLAYER_ONLY
+    if (control) {
+        if (gua_bind_game_time_v1(runtime->context, playtest->policy, playtest->paused, playtest->scale)
+                != GUA_GAME_TIME_OK) return 0;
+        runtime->playtest_simulation = true;
+        runtime->playtest_control = std::move(control);
     }
+#endif
+    gua_add_log(runtime->context, GUA_LOG_INFO, message.c_str());
     runtime->bridge_port = port;
     runtime->bridge_network = network;
     runtime->bridge_url = std::move(url);
@@ -2351,6 +2449,22 @@ try {
 #endif
 } catch (...) {
     return 0;
+}
+} // namespace
+
+extern "C" int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options)
+{
+    return start_bridge(runtime, options, nullptr);
+}
+
+extern "C" int gua_runtime_start_local_playtest_v1(gua_runtime_t* runtime, int player_port, int control_port,
+    const char* control_key, const gua_game_time_config_v1_t* policy, int paused, double scale)
+{
+    gua_runtime_bridge_options_t options{};
+    options.size = sizeof(options);
+    options.port = player_port;
+    const LocalPlaytest playtest{control_port, control_key, policy, paused, scale};
+    return start_bridge(runtime, &options, &playtest);
 }
 
 extern "C" void gua_runtime_stop_inspector_bridge(gua_runtime_t* runtime)
@@ -2362,15 +2476,25 @@ extern "C" void gua_runtime_stop_inspector_bridge(gua_runtime_t* runtime)
         return;
     }
 
+    const std::lock_guard lifecycle(runtime->bridge_lifecycle_mutex);
     runtime->bridge_stopping.store(true);
     std::unique_ptr<gua::ws::BridgeServer> bridge;
+#if !GUA_COMPILED_PLAYER_ONLY
+    std::unique_ptr<gua::ws::BridgeServer> control;
+#endif
     {
         const std::lock_guard bridge_lock(runtime->bridge_mutex);
         bridge = std::move(runtime->bridge);
+#if !GUA_COMPILED_PLAYER_ONLY
+        control = std::move(runtime->playtest_control);
+#endif
         runtime->bridge_port = 0;
         runtime->bridge_url.clear();
     }
 
+#if !GUA_COMPILED_PLAYER_ONLY
+    if (control) control->stop();
+#endif
     if (bridge != nullptr) {
         bridge->stop();
     }
