@@ -77,7 +77,15 @@ func verifyNative(mode: String, commit: String) throws {
     try expect(.invalidString) {
         try runtime.publishUI("bad", nodes: [nodes[0], UINode("x", role: .text, label: "bad\0label")])
     }
+    let longest = String(repeating: "探", count: 42) + "x"
+    try expect(.invalidUI) {
+        try runtime.publishUI("bad", nodes: [UINode(longest + "x", role: .button, label: "128 bytes")])
+    }
     try expect(.invalidWorld) { try runtime.publishWorld("bad", objects: [objects[0], objects[0]]) }
+    let inconsistent = try JSONDecoder().decode(WorldObject.self, from: Data(
+        String(decoding: try JSONEncoder().encode(objects[3]), as: UTF8.self)
+            .replacingOccurrences(of: "world3d", with: "world2d").utf8))
+    try expect(.invalidWorld) { try runtime.publishWorld("bad", objects: [inconsistent]) }
     var bad = objects[3]
     bad.state["value"] = .number(9_007_199_254_740_992)
     try expect(.invalidWorld) { try runtime.publishWorld("bad", objects: [objects[0], bad]) }
@@ -93,22 +101,36 @@ func verifyNative(mode: String, commit: String) throws {
     try game.publish(to: other)
     let unrelated = try other.click("advance")
     try expect(.invalidRequest) { try runtime.poll(unrelated) }
+    try expect(.invalidRequest) { try runtime.cancel(unrelated) }
+    try check(other.pump { $0.nodeId == "advance" })
+    try check(other.poll(unrelated)?.succeeded == true)
+    try other.publishUI("boundary", nodes: [UINode(longest, role: .button, label: "127 bytes")])
+    let boundary = try other.click(longest)
+    try check(other.pump { $0.nodeId.utf8.elementsEqual(longest.utf8) })
+    try check(other.poll(boundary)?.succeeded == true)
     try other.close()
     var applied: [UInt64] = []
     try runtime.observeClick("advance")
     try runtime.pump { request in
         try expect(.reentrant) { try runtime.close() }
         try expect(.reentrant) { try runtime.pump { _ in true } }
+        try check(runtime.cancel(first) == .inFlight)
         applied.append(request.requestId)
         return true
     }
     try check(applied == [first.requestId] && runtime.poll(second) == nil)
+    try check(runtime.cancel(first) == .notFound)
     try expect(.invalidQuery) { try runtime.pump { _ in throw GuaError.invalidQuery } }
     let failure = try runtime.poll(second)
     try check(failure?.requestId == second.requestId && failure?.succeeded == false && failure?.errorCode == -5)
     let success = try runtime.poll(first)
     try check(success?.requestId == first.requestId && success?.succeeded == true && success?.frameSequence == 2)
     try expect(.invalidRequest) { try runtime.poll(first) }
+
+    let cancelled = try runtime.click("advance")
+    try check(runtime.cancel(cancelled) == .cancelled)
+    try expect(.invalidRequest) { try runtime.poll(cancelled) }
+    try check(!runtime.pump { _ in applied.append(98); return true })
 
     // Delay dispatch across a rebind, removal, or loss of Player authorization.
     let stale = try runtime.click("advance")

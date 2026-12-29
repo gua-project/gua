@@ -54,11 +54,15 @@ jobs:
         with:
           version: 4.0.20
           actions-cache-folder: emsdk-cache
-      - uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: "6.2.3"
-      - name: Install the matching WebAssembly SDK
+      - name: Install the matching Swift compiler and WebAssembly SDK
         run: |
+          cd "$RUNNER_TEMP"
+          curl --retry 3 -fsSL -o swift.tar.gz https://download.swift.org/swift-6.2.3-release/ubuntu2404/swift-6.2.3-RELEASE/swift-6.2.3-RELEASE-ubuntu24.04.tar.gz
+          echo '3e0b8eaf9210131a1756e6a1a9e9103bac83609a0ae604d6f2e791053f98f115  swift.tar.gz' | sha256sum -c -
+          mkdir swift
+          tar -xzf swift.tar.gz --strip-components=1 -C swift
+          export PATH="$RUNNER_TEMP/swift/usr/bin:$PATH"
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
           swift sdk install https://download.swift.org/swift-6.2.3-release/wasm-sdk/swift-6.2.3-RELEASE/swift-6.2.3-RELEASE_wasm.artifactbundle.tar.gz \
             --checksum 394040ecd5260e68bb02f6c20aeede733b9b90702c2204e178f3e42413edad2a
       - name: Verify Swift and Core modules, grants and integrity in Chrome

@@ -390,7 +390,7 @@ cmake --build --preset windows-msvc-debug
 ネイティブコア、WebSocket ブリッジ、ランタイム共有ライブラリ、ネイティブブリッジの
 サンプルは、Linux では GCC または Clang、Intel・Apple Silicon macOS では Apple
 Clang でもビルドできます。Godot・Unity のネイティブアダプター対応範囲は各統合
-セクションの記載どおりで、iOS・Android は現在の対応対象外です。
+セクションの記載どおりで、この 2 つのアダプターでは iOS・Android は対象外です。
 
 ## デスクトップの共通 Testing SDK
 
@@ -400,6 +400,13 @@ C++20 では対象の `gua-testing-<rid>-v<version>.zip` を展開し、
 操作後は ホストからの完了通知 と実際の状態をそれぞれ確認します。ゲーム側での要求処理も必要です。
 [導入と互換性](docs/testing-abi.ja.md)、[C ABI の契約](protocol/specs/testing-abi-v1.md)、
 [独立した C++ サンプル](tests/testing-consumer/consumer.cpp)を参照してください。
+
+## Swift・SwiftUI・WebAssembly
+
+`cmake -S bindings/swift -B build/swift/off` でローカル Swift パッケージを作成します。
+[Swift SDK の導入手順](bindings/swift/README.md)と[独立したサンプル Beacon](examples/swift-game)で、
+macOS・iOS シミュレーターでの実行方法、SwiftUI コントロールの登録範囲を確認できます。
+ブラウザー版は同じ Swift のゲームロジックを使い、[Web SDK](bindings/web/README.md) と HTML・SVG を組み合わせます。
 
 ## Rust でゲームとテストを作る
 

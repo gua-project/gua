@@ -45,6 +45,10 @@ public struct Click: Sendable {
     fileprivate let runtime: UUID
 }
 
+public enum Cancellation: Sendable {
+    case cancelled, inFlight, notFound
+}
+
 public struct Completion: Sendable {
     public let requestId: UInt64
     public let nodeId: String
@@ -220,12 +224,32 @@ public final class GuaRuntime {
         return true
     }
 
+    /// Only a queued local click can be cancelled. A finished click can
+    /// already have a completion waiting for poll(_:) even after notFound.
+    public func cancel(_ click: Click) throws -> Cancellation {
+        let raw = try runtime()
+        guard click.runtime == identity, pending.contains(click.requestId) else { throw GuaError.invalidRequest }
+        switch Int(gua_runtime_cancel_action_request(raw, click.requestId)) {
+        case GUA_ACTION_CANCELLED:
+            pending.remove(click.requestId)
+            return .cancelled
+        case GUA_ACTION_CANCEL_IN_FLIGHT: return .inFlight
+        case GUA_ACTION_CANCEL_NOT_FOUND: return .notFound
+        default: throw GuaError.invalidResponse
+        }
+    }
+
     public func poll(_ click: Click) throws -> Completion? {
         let raw = try runtime()
         guard click.runtime == identity, pending.contains(click.requestId) else { throw GuaError.invalidRequest }
         var event = gua_event_v3_t()
         event.struct_size = size(of: event)
-        guard gua_runtime_poll_event_v3_for_request(raw, click.requestId, &event) != 0 else { return nil }
+        guard gua_runtime_poll_event_v3_for_request(raw, click.requestId, &event) != 0 else {
+            // A context reset or a second reader may have discarded the result.
+            if gua_runtime_get_action_request_observation_profile(raw, click.requestId) >= 0 { return nil }
+            pending.remove(click.requestId)
+            throw GuaError.invalidRequest
+        }
         pending.remove(click.requestId)
         let nodeId = target(event.base.node_id)
         guard event.base.request_id == click.requestId, event.base.action == GUA_ACTION_CLICK,

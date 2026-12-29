@@ -549,8 +549,7 @@ cmake --build --preset windows-msvc-debug
 The native core, WebSocket bridge, runtime shared library, and native bridge
 example also build on Linux with GCC or Clang and on Intel and Apple Silicon
 macOS with Apple Clang. Godot and Unity desktop adapters support the same four
-RIDs described above. iOS and Android are
-not currently supported targets.
+RIDs described above. These adapters do not target iOS or Android.
 
 ## Shared desktop Testing SDK
 
@@ -562,6 +561,14 @@ C++20 helpers and NuGet installation. A development build produces a separate
 The [standalone consumer](tests/testing-consumer/consumer.cpp) demonstrates
 local and loopback actions, host completion and state checks. The game host
 must pump its requests. The test library stays outside shipping builds.
+
+## Swift, SwiftUI and WebAssembly
+
+Export a local Swift package with `cmake -S bindings/swift -B build/swift/off`.
+The [Swift SDK guide](bindings/swift/README.md) covers the Release builds,
+the [standalone Beacon app](examples/swift-game), and verification on macOS and
+iOS Simulator. SwiftUI controls opt in to observation. The browser example runs
+the same Swift game logic with HTML and SVG through the [Web SDK](bindings/web/README.md).
 
 ## Rust game and test SDK
 

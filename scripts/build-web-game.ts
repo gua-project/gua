@@ -21,11 +21,12 @@ async function prepareExport(out: string) {
   if (items.length === 0) return;
   const files = new Set(items.filter(item => item.isFile()).map(item => item.name));
   const index = join(out, "index.html"), game = join(out, "game.js");
+  const bootstrap = files.has("game.js") ? await readFile(game, "utf8") : "";
   if (!files.has("index.html") || !(await readFile(index, "utf8")).startsWith(marker) ||
-      !files.has("game.js") || !(await readFile(game, "utf8")).startsWith(gameMarker)) {
+      !bootstrap.startsWith(gameMarker)) {
     throw new Error("Use an empty or previously generated Gua Web export directory.");
   }
-  const previousWasm = (await readFile(game, "utf8")).startsWith(wasmMarker + "\n");
+  const previousWasm = bootstrap.startsWith(wasmMarker + "\n");
   await writeFile(index, marker + "\nBuild incomplete.");
   await writeFile(game, gameMarker + "\n");
   const assets = ["gua.js", "gua.wasm"];
@@ -114,6 +115,7 @@ async function exportGame(out: string, entry: string, selected: string, omitSdk:
     return new Uint8Array(await result.outputs[0].arrayBuffer());
   }
   const module = gameWasm === undefined ? undefined : await readFile(gameWasm);
+  if (module && !WebAssembly.validate(module)) throw new Error("Expected a valid game WASM module.");
   // The game is the trust root. Reject a swapped game before starting even
   // the optional SDK. Use the same verified bytes for instantiation.
   let boot = module ? `

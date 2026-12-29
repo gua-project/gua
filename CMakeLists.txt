@@ -4,7 +4,6 @@ project(gua LANGUAGES C CXX)
 
 include(cmake/GuaRemoteBuild.cmake)
 
-set(GUA_VERSION "0.5.0-preview.3" CACHE STRING "Gua component version")
 set(GUA_BUILD_ID "development" CACHE STRING "Reproducible Gua build identifier")
 set(GUA_GODOT_PLUGIN_VERSION "0.4.0" CACHE STRING "Gua Godot plugin version")
 add_compile_definitions(

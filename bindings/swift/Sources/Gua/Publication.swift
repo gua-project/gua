@@ -82,6 +82,8 @@ extension GuaRuntime {
 
 private extension WorldObject {
     func register(in raw: OpaquePointer) throws {
+        // Decoded input can carry a space which disagrees with the coordinates.
+        guard space == (position.z == nil ? "world2d" : "world3d") else { throw GuaError.invalidWorld }
         let strings = Strings()
         defer { strings.release() }
         var descriptor = gua_world_object_descriptor_v1_t()

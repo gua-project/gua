@@ -21,7 +21,6 @@ export async function verified(file: string, expected: string): Promise<ArrayBuf
 }
 
 export async function load(policy: GamePolicy): Promise<CreateWebGame> {
-  if (!globalThis.crypto?.subtle) throw new Error("Gua requires Web Crypto.");
   // Bind both assets before executing either one. A later response at the
   // original URL, or a manifest next to the SDK, cannot change these bytes.
   const [js, wasm] = await Promise.all([verified("gua.js", policy.js), verified("gua.wasm", policy.wasm)]);

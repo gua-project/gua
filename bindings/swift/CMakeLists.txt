@@ -16,6 +16,8 @@ if(GUA_SWIFT_MODE STREQUAL "off")
     set(remote OFF)
 endif()
 set(GUA_ENABLE_REMOTE_AUTOMATION "${remote}" CACHE BOOL "" FORCE)
+# This header is only used by CGua. WASI uses the separately built Web SDK.
+set(EMSCRIPTEN OFF)
 set(GUA_BUILD_WS_BRIDGE "${remote}")
 set(GUA_DESKTOP_NATIVE ON)
 set(CMAKE_BUILD_TYPE Release)
@@ -43,6 +45,7 @@ if(remote)
         PATTERN "tls_transport.cpp" EXCLUDE PATTERN "socket_win32.cpp" EXCLUDE)
 endif()
 file(WRITE "${native}/config/gua/build_config.h"
-    "${config}\n#define GUA_BUILD_ID GUA_SOURCE_COMMIT\n#define GUA_BUILD_CONFIGURATION \"Release\"\n")
+    "${config}\n#define GUA_VERSION \"${GUA_VERSION}\"\n"
+    "#define GUA_BUILD_ID GUA_SOURCE_COMMIT\n#define GUA_BUILD_CONFIGURATION \"Release\"\n")
 configure_file(Package.swift.in "${package}/Package.swift" @ONLY)
 message(STATUS "SwiftPM package (${GUA_SWIFT_MODE}): ${package}")

@@ -355,10 +355,23 @@ for (const mode of ["off", "player", "testing"] as WebMode[]) {
 
 const old = await mkdtemp(join(root, "prior-testing-"));
 for (const file of await readdir(join(root, "testing"))) await copyFile(join(root, "testing", file), join(old, file));
-await buildGame(old, resolve("examples/web-game/game.ts"), "off", true);
+const entry = resolve("examples/web-game/game.ts");
+const wasm = join(root, "testing", "gua.wasm");
+await buildGame(old, entry, "off", true);
 assert.deepEqual((await readdir(old)).sort(), ["game.js", "index.html"]);
 assert.doesNotMatch(await readFile(join(old, "game.js"), "utf8"), /registerWebMcp|gua\.wasm|modelContext/);
+await buildGame(old, entry, "off", true, false, wasm);
+assert.deepEqual((await readdir(old)).sort(), ["game.js", "game.wasm", "index.html"]);
+assert.deepEqual(await readFile(join(old, "game.wasm")), await readFile(wasm));
+await buildGame(old, entry, "off", true);
+assert.deepEqual((await readdir(old)).sort(), ["game.js", "index.html"]);
+// A file added by the user after a JS-only export must never be deleted.
+await copyFile(wasm, join(old, "game.wasm"));
+await assert.rejects(buildGame(old, entry, "off", true), /Previous bootstrap disabled/);
+assert.deepEqual(await readFile(join(old, "game.wasm")), await readFile(wasm));
+assert.match(await readFile(join(old, "index.html"), "utf8"), /Build incomplete/);
 const bad = await mkdtemp(join(root, "bad-mode-"));
+await assert.rejects(buildGame(bad, entry, "off", true, false, entry), /Expected a valid game WASM/);
 await assert.rejects(buildGame(bad, "", "debug"), /Choose off/);
 await assert.rejects(buildGame(bad, "", "testing", true), /Only off/);
 await assert.rejects(buildGame(resolve("build/web-game/player"), "", "off", true), /separate/);

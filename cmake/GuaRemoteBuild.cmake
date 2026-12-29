@@ -1,3 +1,4 @@
+set(GUA_VERSION "0.5.0-preview.3" CACHE STRING "Gua component version")
 set(GUA_DISTRIBUTION_FLAVOR "shipping" CACHE STRING "Gua purpose: shipping, development, qa, ai-player")
 set_property(CACHE GUA_DISTRIBUTION_FLAVOR PROPERTY STRINGS shipping development qa ai-player)
 option(GUA_ENABLE_REMOTE_AUTOMATION "Compile Gua remote transports and dispatch (explicit opt-in)." OFF)
