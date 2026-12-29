@@ -12,6 +12,7 @@ MCP 経由で AI エージェントからも操作できます。
 - [ログイン不要の公開デモ](https://cloud.gua-project.dev/demo)でテスト結果の例を見る
 - [結果共有の手順](https://core.gua-project.dev/ja/cloud/)で Gua Cloud の使い方を確認する
 - [サポート用 Discord サーバー](https://discord.gg/B495mwsTKK)で質問・相談する
+- [お問い合わせ](https://gua-project.dev/ja/contact/) — 法人・営業・個別相談や不具合報告の窓口を選ぶ
 
 [![License](https://img.shields.io/github/license/gua-project/gua)](https://github.com/gua-project/gua/blob/main/LICENSE)
 

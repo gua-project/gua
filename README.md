@@ -12,6 +12,7 @@ Run tests locally without a Gua Cloud account. You can optionally share results 
 - [View the public demo](https://cloud.gua-project.dev/demo) — explore a test report without signing in.
 - [Gua Cloud](https://core.gua-project.dev/cloud/) — learn how to share test results.
 - [Support Discord](https://discord.gg/B495mwsTKK) — ask questions about Gua.
+- [Contact us](https://gua-project.dev/contact/) — find the right channel for business inquiries, private questions or bug reports.
 
 [![License](https://img.shields.io/github/license/gua-project/gua)](https://github.com/gua-project/gua/blob/main/LICENSE)
 
