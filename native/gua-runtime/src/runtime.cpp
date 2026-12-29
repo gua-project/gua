@@ -1850,6 +1850,19 @@ static auto game_input_handler(gua_runtime_t* runtime, bool controlled)
         std::uint64_t request_id = 0;
         if (command.guarded && command.expected_profile != runtime->observation_profile)
             return GUA_GAME_INPUT_ERROR_INVALID_ARGUMENT;
+#if !GUA_COMPILED_PLAYER_ONLY
+        if (controlled && kind == GUA_GAME_INPUT_SEMANTIC && operation != GUA_GAME_INPUT_PRESS) {
+            // Core Press validation resolves a visible, active button without
+            // enqueueing. Set and Release alone also accept non-button actions.
+            // The actual operation rechecks the same epoch and Player revision.
+            auto button = descriptor;
+            button.operation = GUA_GAME_INPUT_PRESS;
+            button.value_json = "null";
+            const int valid = gua_validate_game_input_guarded_v2(runtime->context, &button,
+                GUA_OBSERVATION_PROFILE_PLAYER, command.expected_epoch, command.expected_revision);
+            if (valid != GUA_GAME_INPUT_OK) return valid;
+        }
+#endif
         const int result = command.guarded ? gua_enqueue_game_input_guarded_v2(runtime->context, &descriptor,
             runtime->observation_profile, command.expected_epoch, command.expected_revision, &request_id) :
             gua_enqueue_game_input_for_profile_v2(runtime->context, &descriptor, runtime->observation_profile, &request_id);

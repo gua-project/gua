@@ -20,6 +20,14 @@ class Policy(c.Structure):
                     ("minimum", c.c_double), ("maximum", c.c_double)]
 
 
+class Action(c.Structure):
+    _fields_ = [
+        ("size", c.c_uint32), ("id", c.c_char_p), ("description", c.c_char_p), ("type", c.c_int),
+        ("low", c.c_double), ("high", c.c_double), ("has_range", c.c_int), ("holdable", c.c_int),
+        ("active", c.c_int), ("bindings", c.c_char_p), ("risk", c.c_char_p), ("confirm", c.c_int),
+    ]
+
+
 class Input(c.Structure):
     _fields_ = [
         ("size", c.c_uint32), ("request_id", c.c_uint64), ("owner_id", c.c_uint64),
@@ -59,6 +67,33 @@ class Peer:
         return result["result" if expected else "error"]
 
 
+def check_buttons(runtime, host, player, clock, epoch, owner):
+    actions = player.call("get_game_input_actions")
+    assert len(actions["actions"]) == 4 and actions == clock.call("get_game_input_actions")
+    guard = dict(expectedSessionEpoch=epoch, expectedRevision=actions["revision"], expectedProfile=1)
+    request = Input(c.sizeof(Input))
+    for action, value in [("axis", .5), ("move", {"x": 0, "y": 1}), ("write", "ordinary"), ("right", True)]:
+        for operation in ("set", "release"):
+            command = f"guarded_{operation}_game_input_action"
+            params = dict(guard, actionId=action)
+            if operation == "set":
+                params.update(value=value, leaseMs=5000, confirmed=False, sensitive=False)
+            if action != "right":
+                error = clock.call(command, False, **params)
+                assert error == "Gua game input rejected: unsupported", (action, operation, error)
+                assert not runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
+                continue
+            receipt = clock.call(command, **params)
+            assert receipt["requestId"] > 0
+            assert runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
+            assert request.request_id == receipt["requestId"] and request.owner_id == owner
+            assert request.target == b"right" and request.operation == (2 if operation == "set" else 3)
+            assert runtime.gua_runtime_complete_game_input_request(host, c.c_uint64(request.request_id), 1, 0)
+            reply = clock.call("guarded_poll_game_input", requestId=request.request_id, **guard)
+            assert reply["requestId"] == request.request_id and reply["sessionEpoch"] == epoch
+            assert reply["completed"] and reply["succeeded"] and reply["errorCode"] == 0
+
+
 def check(runtime, host):
     policy = Policy(c.sizeof(Policy), 1, 15, 20000, 100, 10000, .1, .9)
     key = secrets.token_hex(32).encode()
@@ -77,9 +112,15 @@ def check(runtime, host):
         # orphaned control listener may prevent the next legitimate attempt.
         assert not start()
         assert not runtime.gua_runtime_inspector_bridge_running(host)
-    keyboard = 1 << 1
-    runtime.gua_runtime_set_game_input_capabilities(host, keyboard)
-    runtime.gua_runtime_set_player_game_input_capabilities(host, keyboard)
+    semantic_and_keyboard = 1 | (1 << 1)
+    runtime.gua_runtime_set_game_input_capabilities(host, semantic_and_keyboard)
+    runtime.gua_runtime_set_player_game_input_capabilities(host, semantic_and_keyboard)
+    assert runtime.gua_runtime_begin_game_input_frame(host, b"course")
+    for kind, name in enumerate((b"right", b"axis", b"move", b"write"), 1):
+        definition = Action(c.sizeof(Action), name, name, kind, -1, 1, int(kind == 2), int(kind == 1),
+                            1, b"[]", b"safe", 0)
+        assert runtime.gua_runtime_register_game_input_action_v1(host, c.byref(definition))
+    assert runtime.gua_runtime_end_game_input_frame(host)
     runtime.gua_runtime_begin_frame(host, b"test")
     assert runtime.gua_runtime_end_frame_checked_v1(host)
     assert start()
@@ -130,6 +171,7 @@ def check(runtime, host):
             reply = clock.call("guarded_poll_game_input", requestId=request.request_id, **dispatch)
             assert reply["requestId"] == request.request_id and reply["sessionEpoch"] == identity["sessionEpoch"]
             assert reply["completed"] and reply["succeeded"] and reply["errorCode"] == 0
+            check_buttons(runtime, host, player, clock, identity["sessionEpoch"], request.owner_id)
             runtime.gua_runtime_set_player_game_input_capabilities(host, 0)
             assert "raw_keyboard_input_v1" not in clock.call("get_version")["capabilities"]
             assert clock.call(command, False, **dispatch, **press) == "Gua game input rejected: unsupported"
