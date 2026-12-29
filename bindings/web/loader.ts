@@ -8,7 +8,8 @@ export interface GamePolicy {
   wasm: string;
 }
 
-async function verified(file: string, expected: string): Promise<ArrayBuffer> {
+export async function verified(file: string, expected: string): Promise<ArrayBuffer> {
+  if (!globalThis.crypto?.subtle) throw new Error("Gua requires Web Crypto.");
   const url = new URL(file, import.meta.url);
   const response = await fetch(url, { mode: "same-origin", redirect: "error", cache: "no-store" });
   if (!response.ok) throw new Error("Cannot load " + file);

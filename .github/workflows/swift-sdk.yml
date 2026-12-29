@@ -1,0 +1,72 @@
+name: Swift SDK
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
+  apple:
+    name: SwiftUI / macOS and iOS
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify standalone SwiftPM consumer and SwiftUI for all three builds
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid // empty')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          bash scripts/test-swift-apple.sh "$device" build/swift-apple
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swift-apple-${{ github.sha }}
+          path: |
+            build/swift-apple/*/*.log
+            build/swift-apple/*/*-linked.txt
+          if-no-files-found: error
+
+  browser:
+    name: Swift WASM / Chrome WebMCP
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: emscripten-core/setup-emsdk@v15
+        with:
+          version: 4.0.20
+          actions-cache-folder: emsdk-cache
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.2.3"
+      - name: Install the matching WebAssembly SDK
+        run: |
+          swift sdk install https://download.swift.org/swift-6.2.3-release/wasm-sdk/swift-6.2.3-RELEASE/swift-6.2.3-RELEASE_wasm.artifactbundle.tar.gz \
+            --checksum 394040ecd5260e68bb02f6c20aeede733b9b90702c2204e178f3e42413edad2a
+      - name: Verify Swift and Core modules, grants and integrity in Chrome
+        run: |
+          bun install --frozen-lockfile
+          bash scripts/test-swift-web.sh build/swift-web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swift-browser-${{ github.sha }}
+          path: build/swift-web/swift-browser-results.json
+          if-no-files-found: error

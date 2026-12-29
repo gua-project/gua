@@ -64,4 +64,5 @@ export interface WebGame {
   dispose(): void;
 }
 export type CreateWebGame = (host: GameHost) => WebGame;
-export type StartGame = (create?: CreateWebGame) => void | Promise<void>;
+/** Optional game WASM is verified independently of the Gua SDK. */
+export type StartGame = (create?: CreateWebGame, gameWasm?: ArrayBuffer) => void | Promise<void>;

@@ -7,6 +7,10 @@ artifacts/
 bin/
 obj/
 target/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
 CMakeFiles/
 CMakeCache.txt
 cmake-build-*/

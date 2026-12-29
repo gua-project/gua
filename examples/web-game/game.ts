@@ -1,11 +1,11 @@
 import type { StartGame, WebMode } from "../../bindings/web";
+import { showSession } from "./session";
 
 declare const GUA_REMOTE_MODE: WebMode; // Replaced by the game build.
 const element = (id: string) => document.getElementById(id)!;
 
 const start: StartGame = async create => {
   const beacons = [...document.querySelectorAll<SVGCircleElement>("#beacons circle")];
-  const status = element("status");
   let step = 0, thrust = false, lastMove = 0;
   function move(id: string) {
     if (id === "reset") step = 0;
@@ -58,45 +58,6 @@ const start: StartGame = async create => {
     requestAnimationFrame(frame);
   }
   frame(performance.now());
-  element("mode").textContent = game?.mode.toUpperCase() ?? "GAME ONLY";
-  status.textContent = game ? "ローカル実行中" : "ゲーム単体で実行中";
-  if (GUA_REMOTE_MODE !== "off" && game?.registerWebMcp) {
-    const grant = element("grant") as HTMLButtonElement;
-    let session: AbortController | undefined;
-    const register = async (testing?: AbortSignal) => {
-      try {
-        const registration = await game.registerWebMcp!({ testing });
-        status.textContent = registration.supported ? "WebMCP 接続中" : "WebMCP 未対応";
-        return registration.supported;
-      } catch {
-        if (!testing?.aborted) status.textContent = "WebMCP 登録失敗";
-        return false;
-      }
-    };
-    if (GUA_REMOTE_MODE === "player") {
-      addEventListener("pageshow", event => { if (event.persisted) void register(); });
-      void register();
-    } else {
-      const stop = () => {
-        session?.abort();
-        session = undefined;
-        grant.textContent = "テストを許可";
-        status.textContent = "ローカル実行中";
-      };
-      addEventListener("pagehide", stop);
-      grant.hidden = false;
-      grant.onclick = async event => {
-        if (!event.isTrusted) return;
-        if (session) return stop();
-        grant.disabled = true;
-        try {
-          session = new AbortController();
-          if (await register(session.signal)) grant.textContent = "テストを終了";
-          else session = undefined;
-        } finally { grant.disabled = false; }
-      };
-    }
-  }
-  addEventListener("pagehide", event => { if (!event.persisted) game?.dispose(); });
+  showSession(game);
 };
 export default start;

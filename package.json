@@ -6,6 +6,9 @@
   "license": "MIT",
   "packageManager": "bun@1.4.5",
   "workspaces": ["packages/*"],
+  "devDependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2"
+  },
   "scripts": {
     "check": "bun run --workspaces check",
     "inspector": "bun run --filter @gua/inspector dev",

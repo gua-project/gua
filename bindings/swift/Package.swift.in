@@ -1,0 +1,21 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "Gua",
+    platforms: [.macOS("13.3"), .iOS("16.3")],
+    products: [.library(name: "Gua", targets: ["Gua"])],
+    targets: [
+        .target(name: "CGua", cxxSettings: [
+            .headerSearchPath("config"),
+            .define("GUA_RUNTIME_WITH_WS", to: "@GUA_COMPILED_REMOTE@"),
+            .define("GUA_BUILD_IS_RELEASE", to: "1", .when(configuration: .release)),
+        ]),
+        .target(name: "CGuaWeb"),
+        .target(name: "Gua", dependencies: [
+            .target(name: "CGua", condition: .when(platforms: [.iOS, .macOS, .linux])),
+            .target(name: "CGuaWeb", condition: .when(platforms: [.wasi])),
+        ]),
+    ],
+    cxxLanguageStandard: .cxx20
+)
