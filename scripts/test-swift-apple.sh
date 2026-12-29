@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Pass a booted, disposable iPhone simulator. No physical-device install.
 set -euo pipefail
-device=${1:?pass a simulator UDID}
+device=${1:?pass a simulator UDID or - for non-simulator builds}
 out=${2:?pass a new output directory}
+case "${3:-all}" in
+  all) sdks=(macosx iphoneos iphonesimulator) ;;
+  macosx|iphoneos|iphonesimulator) sdks=("$3") ;;
+  *) exit 2 ;;
+esac
 commit=$(git rev-parse HEAD)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -10,7 +15,12 @@ echo "Swift acceptance $commit"
 sw_vers
 swift --version
 xcodebuild -version
-xcrun simctl list devices available | grep -F "$device"
+if [[ $device != - ]]; then xcrun simctl list devices available | grep -F "$device"; fi
+
+run_app() {
+  python3 -c 'import subprocess, sys
+sys.exit(subprocess.run(sys.argv[1:], timeout=120).returncode)' "$@"
+}
 
 for mode in off player testing; do
   root="$out/$mode"
@@ -18,7 +28,7 @@ for mode in off player testing; do
   if [[ $mode != off ]]; then args+=("-DGUA_SWIFT_MODE=$mode"); fi
   cmake "${args[@]}"
   cp -R examples/swift-game "$root/consumer"
-  for sdk in macosx iphonesimulator iphoneos; do
+  for sdk in "${sdks[@]}"; do
     case "$sdk" in
       macosx) destination="platform=macOS,arch=$(uname -m)"; suffix=''; executable=Contents/MacOS/Beacon ;;
       iphonesimulator) destination="platform=iOS Simulator,id=$device"; suffix=-iphonesimulator; executable=Beacon ;;
@@ -44,9 +54,19 @@ for mode in off player testing; do
       iphoneos) echo 'Unsigned device build only. No physical-device run.' | tee -a "$build_log"; continue ;;
       iphonesimulator)
         xcrun simctl install "$device" "$app"
-        xcrun simctl launch --console "$device" org.gua-project.swift-beacon --verify "$mode" "$commit" | tee "$log"
+        run_app xcrun simctl launch --console "$device" org.gua-project.swift-beacon --verify "$mode" "$commit" | tee "$log"
         ;;
-      macosx) "$app/$executable" --verify "$mode" "$commit" | tee "$log" ;;
+      macosx)
+        # Launch the bundle through Launch Services so WindowGroup has a
+        # normal foreground application session. Require all markers below.
+        : > "$log"
+        : > "$root/stderr.log"
+        status=0
+        run_app open -n -W -F --stdout "$log" --stderr "$root/stderr.log" "$app" \
+          --args --verify "$mode" "$commit" || status=$?
+        cat "$log" "$root/stderr.log"
+        if [[ $status != 0 ]]; then exit "$status"; fi
+        ;;
     esac
     grep -F "Native Swift passed: click 1, frame 2, ship 40" "$log"
     grep -F "Swift contracts passed $mode $commit" "$log"

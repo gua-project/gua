@@ -24,19 +24,25 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Verify standalone SwiftPM consumer and SwiftUI for all three builds
+      - name: Run the standalone app on macOS
+        run: bash scripts/test-swift-apple.sh - build/swift-apple/mac macosx
+      - name: Build the interactive app for unsigned iOS devices
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-swift-apple.sh - build/swift-apple/device iphoneos
+      - name: Run the standalone app on iOS Simulator
+        if: ${{ !cancelled() }}
         run: |
           device=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone"))][0].udid // empty')
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
-          bash scripts/test-swift-apple.sh "$device" build/swift-apple
+          bash scripts/test-swift-apple.sh "$device" build/swift-apple/simulator iphonesimulator
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: swift-apple-${{ github.sha }}
           path: |
-            build/swift-apple/*/*.log
-            build/swift-apple/*/*-linked.txt
+            build/swift-apple/*/*/*.log
+            build/swift-apple/*/*/*-linked.txt
           if-no-files-found: error
 
   browser:

@@ -4,6 +4,17 @@ import SwiftUI
 
 @main
 struct BeaconApp: App {
+    #if GUA_VERIFY
+    init() {
+        print("Starting the SwiftUI verification app")
+        fflush(nil)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+            print("SwiftUI verification timed out")
+            exit(1)
+        }
+    }
+    #endif
+
     var body: some Scene {
         WindowGroup { Flight() }
     }
@@ -56,8 +67,11 @@ private struct Flight: View {
             guard let index = arguments.firstIndex(of: "--verify"), arguments.count > index + 2
             else { throw GuaError.initialization }
             let mode = arguments[index + 1], commit = arguments[index + 2]
+            print("Mounted Flight for \(mode) \(commit)")
+            fflush(nil)
             try runGame()
             try verifyNative(mode: mode, commit: commit)
+            fflush(nil)
             try await verifyViews(controls, player: mode == "player")
             try runtime.close()
             print("SwiftUI passed \(mode) \(commit)")

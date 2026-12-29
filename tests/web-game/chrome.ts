@@ -41,7 +41,19 @@ export async function launch(root: string, evidence: unknown[], enabled: boolean
     if (browser.exitCode === null) browser.kill();
     await browser.exited;
     assert(profile.startsWith(root + sep));
-    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+    // On Windows a Chrome child can still hold the profile after the main
+    // process exits. Bun can surface EBUSY despite fs.rm's maxRetries option.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== "win32" || attempt === 5 ||
+            (code !== "EBUSY" && code !== "ENOTEMPTY" && code !== "EPERM")) throw error;
+        await Bun.sleep(100 * 2 ** attempt);
+      }
+    }
   }
 }
 
