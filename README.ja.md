@@ -91,7 +91,11 @@ AI は World Object Tree で目的地、敵、扉、チェックポイントな�
 
 ### ブラウザネイティブWebMCP（実験的）
 
-Godot Web Export と Unity WebGL では、ブラウザーの実験的な API `document.modelContext` を通じて Semantic UI Tree を公開できます。
+JavaScript／TypeScript のゲームでは、[Web 版の導入手順](bindings/web/README.md)と[サンプル Beacon Run](examples/web-game/game.ts)を参照してください。
+WASM 版 Core・Runtime にゲームが UI と World Object を明示登録します。既定ではローカル機能だけが使えます。
+Player の公開範囲で連携する場合は `player`、ゲーム側で許可したセッションで開発用の検証をする場合は `testing` を選びます。
+
+JS／TS のゲーム、Godot Web Export、Unity WebGL では、ブラウザーの実験的な API `document.modelContext` を通じて Semantic UI Tree を公開できます。
 各タブがゲームとツールの登録を個別に管理するため、独自のセッションルーター、`gui-mcp`、WebSocket 接続は不要です。
 WebMCP に対応していないブラウザーでもゲーム自体は動作します。
 

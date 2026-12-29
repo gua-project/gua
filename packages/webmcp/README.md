@@ -2,7 +2,7 @@
 
 ## browser内のgameへツールをつなぐ
 
-Godot Web ExportやUnity WebGLのページ内で、ブラウザーのツール呼出しを
+JS／TS ゲーム、Godot Web Export や Unity WebGL のページ内で、ブラウザーのツール呼出しを
 同じページのengine bridgeへ渡すadapterです。
 例えばUIを読み、確認済みのボタン操作を送り、engineが適用した完了を受け取ります。
 外部MCP serverの起動やWebSocket接続はこのpackageの役割ではありません。
@@ -18,7 +18,11 @@ Player公開範囲とgame inputの許可はhostが決め、tool引数では昇�
 実験的なbrowser API・実engine exportの確認は別に必要です。
 fake modelContextの成功はbrowser/物理機能の実行証拠ではありません。
 
-Browser-native WebMCP adapter for a Gua-enabled Godot Web Export or Unity WebGL page.
+[JS／TS ゲームの導入例](../../bindings/web/README.md)では、同じページの WASM 版 Runtime に
+`createGuaInPageBridge` を接続します。Testing の権限と有効期間はゲーム側が管理します。
+`registerGuaWebMcp` の `signal` は登録と処理中の呼出しを終了するために使います。これ自体に権限を付与する効果はありません。
+
+Browser-native WebMCP adapter for a Gua-enabled JavaScript game, Godot Web Export or Unity WebGL page.
 It registers tools on the experimental `document.modelContext` API and calls an
 engine bridge in the same page. It does not start an MCP server or WebSocket.
 Alongside Semantic UI Tree actions, the Godot and Unity bridge helpers register
@@ -35,9 +39,12 @@ debug profile.
 The existing find and wait tools accept `relativeToObjectId`, `maxDistance`, and
 an optional positive `limit`. Nearby results carry the projected snapshot's
 epoch/frame/revision and one distance for every returned match.
-The engine ports always use the runtime's Player projection for UI and World
+The built-in Godot and Unity ports always use the runtime's Player projection for UI and World
 observations and Player authorization for actions. This is independent of the
 profile used by a local Inspector, and no WebMCP tool exposes a profile argument.
+The [standalone Web binding](../../bindings/web/README.md) can also open a game-authorized
+Testing session in a QA build. The optional `registerGuaWebMcp` signal ends
+registration and in-flight calls. It grants no privileges.
 
 ```ts
 import { createGodotWebBridge, registerGuaWebMcp } from "gua-webmcp";

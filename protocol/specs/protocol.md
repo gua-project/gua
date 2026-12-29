@@ -545,8 +545,8 @@ no active pump and neutral-release path must omit the capability and return
 
 Player/Public Agent game input is a separate, host-owned opt-in and is denied by
 default. Enabling input for a local Debug inspector does not authorize the same
-Semantic or Raw capability for WebMCP. The engine captures the Player profile
-for page-owned requests and the runtime intersects the Player authorization with
+Semantic or Raw capability for WebMCP. For Player sessions the host captures the
+Player profile for page-owned requests and the runtime intersects the Player authorization with
 the initialized adapter capabilities both at enqueue and immediately before the
 host consumes the request. Transports cannot select or elevate that profile.
 Neutral cleanup remains available for an already-created owner even when the
@@ -723,10 +723,22 @@ in-page engine contract reads the current protocol UI tree, performs an action
 and resolves only with its request-ID-correlated host completion, and may expose
 the latest published screenshot. JavaScript validates live visibility, enabled
 state, and the advertised action but never owns or recreates the semantic tree.
-The engine boundary always projects UI and World observations as Player and
+The built-in Godot and Unity ports always project UI and World observations as Player and
 captures browser action and game-input requests as Player, even when the same local runtime
 continues to serve Debug observations to an Inspector. Neither tool arguments
 nor transport payloads may select or elevate an observation profile.
+
+The [standalone JS/TS game binding](../../bindings/web/README.md) publishes UI and
+read-only World Objects explicitly. Its default `off` build has no WebMCP port.
+The `player` build enforces the Player ceiling in Core and Runtime. Only a
+`testing` build with a live, explicit game grant may register a Debug session.
+The grant stays in the trusted game. URL parameters, tool registration and
+tool inputs cannot grant access. One registration owns one session. Revocation,
+unregister, page hide and disposal invalidate its tools and outstanding calls
+and release its held input. A new grant cannot reactivate old handles.
+This port supports UI v2 and World v1 reads, queries and waits, base UI actions,
+and separately enabled semantic game input. It has no raw input, time control,
+screenshot or Spatial provider.
 
 Feature detection is required. Missing WebMCP, a missing engine bridge, invalid
 input, unsupported action, host failure, timeout, and cancellation are structured

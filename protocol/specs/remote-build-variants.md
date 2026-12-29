@@ -23,6 +23,15 @@ address and a shared key enable Network, and each connection must authenticate
 before receiving game data. Game mode `player` selects AI-player and retains
 its Player-only Loopback listener. Even valid Network options are rejected.
 
+Web exports use the [shared mode table](../../bindings/web/variants.json) and
+have no network listener. The standalone game binds the selected mode, build
+identity and SHA-256 of both the SDK JavaScript and WASM in its trusted entry.
+It must verify both artifacts before executing either, and use the verified
+bytes directly. A missing verifier or mismatch leaves the SDK inactive.
+Only an explicit game grant in a testing build can open the standalone
+[Testing session](protocol.md#browser-native-webmcp). Godot Web retains its
+engine-specific loader and Player-only browser port.
+
 The compile gate applies to native shared and Godot embedded runtimes, WS and
 WebMCP registration, and managed engine dispatch. Compiled-out bridge C ABI calls
 remain compatibility stubs: start/running return false, URL is empty, stop/publish

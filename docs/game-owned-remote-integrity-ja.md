@@ -115,6 +115,25 @@ Release の module initializer は Godot の native callback 表が初期化さ�
 
 Godot .NET の新規範囲では独立レビューを2回行い、対応すべき指摘はありませんでした。レビュー側でも、同一 DLL はロックしたまま上書きせず、構成変更はロックを解かずビルドで拒否することを確認しました。以前の基盤監査2回とは別の限定範囲であり、既存全体の監査を繰り返したものではありません。ローカル成果と最終 HEAD CI の結果は PR に分けて記載します。
 
+## JS／TS ゲームでの Web 版の選択
+
+[Web 版の導入手順](../bindings/web/README.md)に、サンプルの実行方法とゲームへの組み込み例があります。
+[構成表](../bindings/web/variants.json)を Godot Web のビルド・ステージングと JS／TS ゲームで共有し、
+実際にリンクしたモジュールの用途と権限上限を照合します。既定の `off` は遠隔機能を除き、ローカル機能を残します。
+`--without-sdk` では SDK も除外します。`player` は Core・Runtime が Player 上限を守り、
+`testing` はゲームが明示的に許可したセッション中だけ Debug の検証を受け付けます。
+この許可は JS／TS ゲームのポートに限ります。既存の Godot・Unity のブラウザーポートは Player のままです。
+
+[ゲームのビルド](../scripts/build-web-game.ts)で HTML から読み込む起動コードに構成、ビルド識別情報、
+選んだ `gua.js` と `gua.wasm` の期待 SHA-256 を固定します。
+[ゲーム側の検証処理](../bindings/web/loader.ts)が両方を確認してから検証済みのバイト列だけを使います。
+SDK 側の manifest は読みません。検証不能・不一致時は SDK を起動しません。ゲームの HTML、起動コード、
+同じページのスクリプト、ビルド環境、ブラウザーを信頼し、ページ全体の改変は対象外です。
+
+[実 WASM と模擬登録先での試験](../tests/web-game/runtime.ts)と、[Chrome での実 WebMCP 試験](../tests/web-game/browser.ts)
+を分けています。後者では正規の Testing 版 WASM への交換、JS 単体の交換、両方と manifest の同時交換、
+検証処理の拒否、Web Crypto が使えない場合、WebMCP がない場合も扱います。
+
 ## Godot Web：ページ側で検証してから読み込む
 
 ゲーム開発者が指定する設定は GDScript 版と同じ `gua/remote_mode=off|testing|player` です。省略時は通常配布用の `off`、テスト用は `testing`、AIプレイヤー対応の配布用は `player` を選びます。提供者が用意する3構成から書き出し処理が自動選択するため、利用者による Gua のソースビルドやモジュールの手動交換は不要です。現在の対応は Godot 4.7 の GDExtension 対応・単一スレッドの Release Web テンプレートです。

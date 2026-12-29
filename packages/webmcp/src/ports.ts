@@ -1,3 +1,4 @@
+import { worldQueryCommand } from "./world-query.js";
 import {
   GuaWebError, guaGameInputCapabilities, type GuaBridgeCallOptions, type GuaBrowserBridge,
   type GuaGameInputActionMap, type GuaGameInputCapability, type GuaGameInputCompletion, type GuaGameInputRequest,
@@ -9,7 +10,6 @@ import { parseInputActionMetadataJson, validInputActionMetadata } from "./input-
 import {
   parseWorldObjectTree,
   parseWorldQueryResult,
-  type GuaWorldSelector,
 } from "gua-world-tools";
 
 export interface GuaInPagePort {
@@ -140,38 +140,6 @@ export function createGodotWebBridge(portName = "__guaGodotWebPort", options: Gu
 
 export function createUnityWebGlBridge(portName = "__guaUnityWebPort", options: GuaInPageBridgeOptions = {}): GuaBrowserBridge {
   return createGuaInPageBridge(globalPort(portName, "Unity WebGL"), { ...options, world: options.world ?? true, gameInput: options.gameInput ?? true });
-}
-
-function worldQueryCommand(selector: GuaWorldSelector): GuaInPageCommand {
-  const state = selector.state;
-  return compact({
-    type: "query_world_objects" as const,
-    worldId: selector.id,
-    kind: selector.kind,
-    label: selector.label,
-    tag: selector.tag,
-    parentId: selector.parentId,
-    directChild: selector.directChild ? 1 as const : undefined,
-    visibleToPlayer: filter(selector.visibleToPlayer),
-    active: filter(selector.active),
-    stateKey: state?.key,
-    stateType: state === undefined ? undefined : state.value === null ? 0 as const
-      : typeof state.value === "string" ? 1 as const : typeof state.value === "number" ? 2 as const : 3 as const,
-    stateString: typeof state?.value === "string" ? state.value : undefined,
-    stateNumber: typeof state?.value === "number" ? state.value : undefined,
-    stateBool: typeof state?.value === "boolean" ? state.value : undefined,
-    relativeToObjectId: selector.near?.relativeToObjectId,
-    maxDistance: selector.near?.maxDistance,
-    limit: selector.limit,
-  }) as GuaInPageCommand;
-}
-
-function filter(value: boolean | undefined): 0 | 1 | 2 | undefined {
-  return value === undefined ? undefined : value ? 2 : 1;
-}
-
-function compact<T extends Record<string, unknown>>(value: T): T {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 }
 
 function globalPort(name: string, engine: string): GuaInPagePort {

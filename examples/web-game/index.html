@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beacon Run · Gua Web</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #0a1523;
+    color: #f0f7fb; font: 16px/1.65 system-ui, sans-serif }
+  main { width: min(92vw, 640px); padding: 32px 0 }
+  header, footer, nav { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
+  header, footer { justify-content: space-between }
+  header, small, footer { color: #a9c4d6; font-size: 14px }
+  header { font: 600 13px monospace; letter-spacing: .13em }
+  h1 { font-size: clamp(36px, 9vw, 62px); letter-spacing: -.045em; margin: 14px 0 0; line-height: 1.2 }
+  p { margin: 8px 0 20px; color: #c0d3e2 }
+  figure { margin: 0; padding: 24px; border: 1px solid #375066; border-radius: 20px;
+    background: radial-gradient(ellipse at 75% 35%, #214759, #102638) }
+  svg { display: block; width: 100% }
+  figcaption { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums }
+  #progress { color: #80f6cf; font-weight: 700 }
+  nav { margin: 16px 0 22px }
+  button { font: inherit; font-weight: 650; padding: 11px 22px; border-radius: 12px;
+    background: #1c3348; border: 1px solid #41596e; color: inherit; cursor: pointer }
+  button:focus-visible { outline: 3px solid #ffc768; outline-offset: 3px }
+  button:hover { filter: brightness(1.12) }
+  button:disabled { cursor: default; opacity: .6 }
+  #advance { flex: 1; background: #80f6cf; color: #072029; border-color: transparent }
+  footer { border-top: 1px solid #314556; padding-top: 14px }
+  #grant { font-size: 14px; padding: 7px 12px; color: #ffda8e }
+</style>
+<main>
+  <header><span>GUA / WEB</span><span id="mode"></span></header>
+  <h1>Beacon Run</h1>
+  <p>探査艇を進めて、5つのビーコンを点灯させよう。</p>
+  <figure>
+    <svg viewBox="0 0 540 180" aria-hidden="true">
+      <defs><pattern id="stars" width="36" height="36" patternUnits="userSpaceOnUse">
+        <circle cx="4" cy="6" r="1.2" fill="#4f7289"/>
+      </pattern></defs>
+      <rect width="540" height="180" fill="url(#stars)"/>
+      <polyline points="36,110 130,55 224,100 318,134 412,70 506,34"
+        fill="none" stroke="#98c4d4" stroke-width="2" stroke-dasharray="6 6"/>
+      <g id="beacons" stroke="#80f6cf" stroke-width="4" fill="#102638">
+        <circle cx="130" cy="55" r="13"/><circle cx="224" cy="100" r="13"/>
+        <circle cx="318" cy="134" r="13"/><circle cx="412" cy="70" r="13"/><circle cx="506" cy="34" r="13"/>
+      </g>
+      <g id="ship"><path d="M-17,-16 23,0 -17,16 -9,0Z" fill="#ffca6d" stroke="#192b38" stroke-width="3"/></g>
+    </svg>
+    <figcaption><span id="progress" aria-live="polite"></span><small id="world"></small></figcaption>
+  </figure>
+  <nav><button id="advance">次の地点へ</button><button id="reset">最初に戻る</button></nav>
+  <footer><span id="status" role="status"></span><button hidden id="grant">テストを許可</button></footer>
+</main>
+<!-- gua-game -->
+</html>

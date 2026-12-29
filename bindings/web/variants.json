@@ -1,0 +1,5 @@
+{
+  "off": { "flavor": "shipping", "ceiling": "none" },
+  "player": { "flavor": "ai-player", "ceiling": "player" },
+  "testing": { "flavor": "qa", "ceiling": "debug" }
+}

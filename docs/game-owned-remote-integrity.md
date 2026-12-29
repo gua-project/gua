@@ -636,6 +636,26 @@ native sync (no rewrite) and a locked mode change (clean refusal). This did not
 restart the earlier foundation2/2 review gate. Final hosted CI is reported
 separately in the PR.
 
+## Standalone JavaScript and TypeScript games
+
+The [Web build](../scripts/build-web-game.ts) and the Godot Web provider use
+the same [mode table](../bindings/web/variants.json). The standalone export
+defaults to local-only `off`. Use `--without-sdk` to omit the SDK entirely.
+`player` is capped at Player by the linked Core and Runtime. A `testing` export
+can open a Debug session only while the game grants permission. This grant
+does not apply to the built-in Godot or Unity ports.
+
+The game HTML pins its module with SRI. That module embeds the selected mode,
+linked build identity and both SDK digests. The [game loader](../bindings/web/loader.ts)
+checks the JavaScript and WASM before executing either and passes the verified
+bytes directly to the module loader and Emscripten. It never reads an SDK
+manifest. A missing verifier, rejected fetch or mismatch leaves the SDK
+inactive. This assumes a trusted build, page, other page scripts and browser.
+
+See the [integration guide](../bindings/web/README.md), [linked WASM checks](../tests/web-game/runtime.ts)
+and [native Chrome WebMCP checks](../tests/web-game/browser.ts) for the distinct
+local and browser acceptance paths.
+
 ## Godot Web follow-up: game-page verification before side-module loading
 
 The GDScript consumer setting remains `gua/remote_mode=off|testing|player`, default `off`. These mean an ordinary release without remote control, development/testing, and an AI-player-enabled release with a fixed Player ceiling. The provider builds all three inputs; a normal game export selects them automatically. Consumers do not build Gua source or manually swap native files.
