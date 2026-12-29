@@ -18,13 +18,15 @@ if($NativeSdkDirectory){
         if((Get-Content (Join-Path $NativeSdkDirectory "addons/gua/.variants/$mode/gua-build-manifest.json") -Raw|ConvertFrom-Json).build.sourceCommit -ne $identity){throw 'Native SDK modes have different sources.'}
     }
 }
-foreach($case in @(@{mode='off';flavor='shipping';ceiling='none'},@{mode='testing';flavor='qa';ceiling='debug'},@{mode='player';flavor='ai-player';ceiling='player'})) {
-    $package=Join-Path $ProviderInputs $case.mode
+$webModes=Get-Content -Raw (Join-Path $root 'bindings/web/variants.json') | ConvertFrom-Json -AsHashtable
+foreach($mode in 'off','testing','player') {
+    $case=$webModes[$mode]
+    $package=Join-Path $ProviderInputs $mode
     $manifest=Get-Content (Join-Path $package 'gua-build-manifest.json') -Raw|ConvertFrom-Json
     $b=$manifest.build;$identity ??= $b.sourceCommit
-    if($manifest.schemaVersion -ne 1 -or $manifest.engineBuildKind -ne 'release' -or $b.configuration -ne 'Release' -or $b.sourceCommit -notmatch '^[a-f0-9]{40}$' -or $b.sourceCommit -ne $identity -or $b.flavor -ne $case.flavor -or $b.remoteEnabled -ne ($case.mode -ne 'off') -or $b.remotePermissionCeiling -ne $case.ceiling){throw 'Web provider identity/mode mismatch.'}
+    if($manifest.schemaVersion -ne 1 -or $manifest.engineBuildKind -ne 'release' -or $b.configuration -ne 'Release' -or $b.sourceCommit -notmatch '^[a-f0-9]{40}$' -or $b.sourceCommit -ne $identity -or $b.flavor -ne $case.flavor -or $b.remoteEnabled -ne ($mode -ne 'off') -or $b.remotePermissionCeiling -ne $case.ceiling){throw 'Web provider identity/mode mismatch.'}
     $required=@('gua.wasm','gua_auto_adapter.gd','gua_observe_owner.gd','gua_composite_ui.gd','gua_spatial.gd')
-    if($case.mode -ne 'off'){$required+='gua_webmcp_bridge.gd'}
+    if($mode -ne 'off'){$required+='gua_webmcp_bridge.gd'}
     $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach($entry in $manifest.files) {
         if($entry.path -notin $required -or !$seen.Add($entry.path) -or $entry.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Unexpected/duplicate Web SDK member.'}
@@ -34,7 +36,7 @@ foreach($case in @(@{mode='off';flavor='shipping';ceiling='none'},@{mode='testin
     if($seen.Count -ne $required.Count){throw 'Missing Web provider member.'}
     $actual=@(Get-ChildItem $package -Recurse -File)
     if($actual.Count -ne $required.Count+1){throw 'Unmanifested Web provider file.'}
-    Copy-Item $package (Join-Path $variants $case.mode) -Recurse
+    Copy-Item $package (Join-Path $variants $mode) -Recurse
 }
 $editor=(New-Item -ItemType Directory (Join-Path $addon 'editor') -Force).FullName
 foreach($name in 'plugin.gd','export.gd','policy.gd.txt','native_guard.gd','web_export.gd','web_guard.js.txt','web_policy.gd.txt','web-custom-shell.html'){Copy-Item (Join-Path $root "bindings/godot/game-build/$name") $editor -Force}

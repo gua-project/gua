@@ -317,6 +317,40 @@ jobs:
             artifacts/linux-game-provider/identities.json
             artifacts/linux-game-provider/environment.json
           if-no-files-found: error
+  web-game:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    name: Standalone JS game and browser WebMCP
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: emscripten-core/setup-emsdk@v15
+        with:
+          version: 4.0.20
+          actions-cache-folder: emsdk-cache
+      - name: Type-check the binding, sample and acceptance scripts
+        run: |
+          bun install --frozen-lockfile
+          bun run --cwd packages/webmcp tsc -p ../../bindings/web
+          bun run --cwd packages/webmcp tsc -p ../../tests/web-game
+      - name: Build isolated games and verify linked WASM
+        run: |
+          bun scripts/build-web-game.ts --out build/games/off
+          bun scripts/build-web-game.ts --out build/games/player --mode player --minify
+          bun scripts/build-web-game.ts --out build/games/testing --mode testing
+          bun scripts/build-web-game.ts --out build/games/none --without-sdk
+          bun tests/web-game/runtime.ts build/games
+      - name: Exercise Chrome WebMCP, off, refusal and unsupported browser paths
+        run: bun tests/web-game/browser.ts build/games
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-game-browser-${{ github.sha }}
+          path: build/games/browser-results.json
+          if-no-files-found: error
   godot-web-game:
     needs: scope
     if: needs.scope.outputs.docs_only != 'true'

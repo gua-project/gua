@@ -103,7 +103,13 @@ values. Debug logs are unavailable, and screenshots are denied by default.
 
 ### Browser-native WebMCP (experimental)
 
-Godot Web Export and Unity WebGL pages can expose the live Semantic UI Tree
+For a JavaScript or TypeScript game, follow the [Web binding guide](bindings/web/README.md)
+and [Beacon Run sample](examples/web-game/game.ts). Register UI and World Objects
+explicitly with the WASM build of Core and Runtime. The default export keeps the
+local API. Choose `player` for the Player projection or `testing` for a session
+explicitly granted by the game.
+
+Standalone games, Godot Web Export and Unity WebGL pages can expose the live Semantic UI Tree
 through the experimental `document.modelContext` browser API. Each tab manages
 its own game and tools. WebMCP requires no custom session router, `gui-mcp`,
 or WebSocket connection. The game still runs in browsers without WebMCP.

@@ -1,9 +1,9 @@
 import { matchesUiCompletion } from "gua-value-tools";
 export * from "./tool-definitions.js";
-/** Built-in engine browser ports are PublicAgent/Player projections. r1 has no
- * browser privilege grant protocol; registering tool names cannot confer one. */
+/** Neither the built-in Player ports nor the standalone game's Testing
+ * session provide a Spatial host. Registering tool names cannot confer one. */
 export const guaSpatialBrowserSupport = Object.freeze({ status: "Unsupported" as const,
-  reason: "No host-authorized Testing/Debug browser session exists in the built-in ports.",
+  reason: "No browser port exposes a host-authorized Spatial provider.",
   tools: [] as readonly string[] });
 import { observeTools, observeSubscriptionId, type ObserveTransport, type ObserveSubscription } from "gua-value-tools";
 export * from "./ports.js";
@@ -138,6 +138,8 @@ export interface GuaBridgeCallOptions { signal?: AbortSignal; timeoutMs?: number
 
 /** Implemented by the engine adapter in the same page. performAction resolves only after host completion. */
 export interface GuaBrowserBridge {
+  /** Synchronous owner cleanup on cancellation, including a cancelled wait. */
+  cancelGameInputs?(): void;
   disposeObservations?(): Promise<void>;
   getObserveSnapshot?(options?: GuaBridgeCallOptions): Promise<ObserveTransport>;
   subscribeObservations?(options?: GuaBridgeCallOptions): Promise<ObserveSubscription>;
@@ -184,6 +186,8 @@ interface ModelContext {
 
 export interface RegisterGuaWebMcpOptions {
   document?: Document & { modelContext?: ModelContext };
+  /** Ends this registration and its pending operations. Grants no permissions. */
+  signal?: AbortSignal;
   pollIntervalMs?: number;
   defaultTimeoutMs?: number;
 }
@@ -204,17 +208,22 @@ export async function registerGuaWebMcp(
   const modelContext = documentValue?.modelContext;
   const controller = new AbortController();
   const registeredTools: string[] = [];
-  if (!modelContext || typeof modelContext.registerTool !== "function") {
+  if (!modelContext || typeof modelContext.registerTool !== "function" ||
+      (options.signal && typeof AbortSignal.any !== "function")) {
     return {
       supported: false,
       registeredTools,
       unregister: () => controller.abort(),
-      error: new GuaWebError("webmcp_unsupported", "This browser does not expose document.modelContext.registerTool()."),
+      error: new GuaWebError("webmcp_unsupported", "This browser does not support the requested WebMCP registration."),
     };
   }
 
+  const lifetime = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
   let defaultTimeoutMs: number;
-  try { defaultTimeoutMs = timerDelay(options.defaultTimeoutMs ?? 5000, "defaultTimeoutMs"); }
+  try {
+    throwIfAborted(lifetime);
+    defaultTimeoutMs = timerDelay(options.defaultTimeoutMs ?? 5000, "defaultTimeoutMs");
+  }
   catch (error) {
     return {
       supported: false,
@@ -226,7 +235,7 @@ export async function registerGuaWebMcp(
 
   let gameInputCapabilities: GuaGameInputCapability[] = [];
   if (bridge.getGameInputCapabilities && bridge.performGameInput) {
-    try { gameInputCapabilities = await withTimeout(bridge.getGameInputCapabilities(), defaultTimeoutMs, controller.signal,
+    try { gameInputCapabilities = await withTimeout(bridge.getGameInputCapabilities(), defaultTimeoutMs, lifetime,
       "Timed out reading game input capabilities."); }
     catch { gameInputCapabilities = []; }
   }
@@ -246,18 +255,21 @@ export async function registerGuaWebMcp(
   try {
     const pollIntervalMs = timerDelay(options.pollIntervalMs ?? 25, "pollIntervalMs");
     for (const definition of definitions) {
-      await modelContext.registerTool({
+      throwIfAborted(lifetime);
+      const result = modelContext.registerTool({
         ...definition,
         execute: async (input, executionOptions) => executeTool(
           definition.name,
           input === undefined ? {} : input,
           bridge,
-          executionOptions?.signal,
+          executionOptions?.signal ? AbortSignal.any([lifetime, executionOptions.signal]) : lifetime,
           pollIntervalMs,
           defaultTimeoutMs,
           gameInputCapabilities.includes("semantic_game_input_search_v1"),
         ),
-      }, { signal: controller.signal });
+      }, { signal: lifetime });
+      await withTimeout(Promise.resolve(result), defaultTimeoutMs, lifetime, "Timed out registering WebMCP tools.");
+      throwIfAborted(lifetime);
       registeredTools.push(definition.name);
     }
   } catch (error) {
@@ -271,17 +283,13 @@ export async function registerGuaWebMcp(
       error: error instanceof GuaWebError ? error : new GuaWebError("webmcp_unsupported", message),
     };
   }
-  return {
-    supported: true,
-    registeredTools,
-    unregister: () => {
-      void bridge.disposeObservations?.().catch(() => undefined);
-      if (bridge.performGameInput && gameInputCapabilities.length > 0) {
-        void bridge.performGameInput({ type: "release_all_game_inputs" }).catch(() => undefined);
-      }
-      controller.abort();
-    },
-  };
+  lifetime.addEventListener("abort", () => {
+    void bridge.disposeObservations?.().catch(() => undefined);
+    if (bridge.performGameInput && gameInputCapabilities.length > 0) {
+      void bridge.performGameInput({ type: "release_all_game_inputs" }).catch(() => undefined);
+    }
+  }, { once: true });
+  return { supported: true, registeredTools, unregister: () => controller.abort() };
 }
 
 function gameInputDefinitions(capabilities: GuaGameInputCapability[], bridge: GuaBrowserBridge) {
@@ -338,6 +346,7 @@ async function executeTool(
       return await withTimeout(bridge.getUiTreeV3(), defaultTimeoutMs, signal, "Timed out reading UI Tree v3.");
     }
     if (name === "get_ui_tree") {
+      rejectUnknownArguments(input, new Set());
       return await withTimeout(
         bridge.getUiTree(),
         defaultTimeoutMs,
@@ -462,6 +471,9 @@ async function executeTool(
       : completion;
     return safeCompletion;
   } catch (error) {
+    if (error instanceof GuaWebError && (error.code === "aborted" || error.code === "timeout")) {
+      bridge.cancelGameInputs?.();
+    }
     if (name === "text_input" && input?.sensitive === true) {
       const code = error instanceof GuaWebError ? error.code : "action_failed";
       const normalized = new GuaWebError(code, "Sensitive text input failed; engine details were [REDACTED].");
@@ -807,7 +819,6 @@ function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
   });
 }
 function withTimeout<T>(operation: Promise<T>, timeoutMs: number, signal: AbortSignal | undefined, message: string): Promise<T> {
-  throwIfAborted(signal);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish(() => reject(new GuaWebError("timeout", message, { timeoutMs }))), Math.max(0, timeoutMs));
     const aborted = () => finish(() => reject(new GuaWebError("aborted", "The Gua WebMCP tool call was aborted.")));
@@ -817,6 +828,7 @@ function withTimeout<T>(operation: Promise<T>, timeoutMs: number, signal: AbortS
       settle();
     };
     signal?.addEventListener("abort", aborted, { once: true });
+    if (signal?.aborted) aborted();
     operation.then((value) => finish(() => resolve(value)), (error) => finish(() => reject(error)));
   });
 }

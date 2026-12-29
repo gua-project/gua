@@ -89,6 +89,57 @@ describe("registerGuaWebMcp", () => {
     expect(registration.error?.code).toBe("webmcp_unsupported");
   });
 
+  test("a revoked registration cannot discover capabilities or finish a partial tool set", async () => {
+    const page = modelDocument();
+    const bridge = bridgeWithTree(tree());
+    let reads = 0;
+    bridge.getGameInputCapabilities = async () => { reads++; return []; };
+    bridge.performGameInput = async () => { throw new Error("Unexpected input"); };
+    const denied = await registerGuaWebMcp(bridge, { document: page.document, signal: AbortSignal.abort() });
+    expect(denied.error?.code).toBe("aborted");
+    expect(reads).toBe(0);
+    expect(page.tools.size).toBe(0);
+
+    const grant = new AbortController();
+    const register = page.document.modelContext.registerTool;
+    page.document.modelContext.registerTool = (tool, options) => {
+      register(tool, options);
+      if (page.tools.size === 2) {
+        queueMicrotask(() => grant.abort());
+        return new Promise<void>(() => {});
+      }
+    };
+    const partial = await registerGuaWebMcp(bridge, { document: page.document, signal: grant.signal });
+    expect(reads).toBe(1);
+    expect(partial.supported).toBe(false);
+    expect(partial.registeredTools).toEqual([]);
+    expect(partial.error?.code).toBe("aborted");
+    expect(page.signals.size).toBe(2);
+    for (const signal of page.signals.values()) expect(signal?.aborted).toBe(true);
+  });
+
+  test("registration lifetime cancels an in-flight call, stale handles and observations exactly once", async () => {
+    const page = modelDocument();
+    const grant = new AbortController();
+    let calls = 0, cleanups = 0;
+    const bridge: GuaBrowserBridge = {
+      ...bridgeWithTree(tree()),
+      getUiTree: () => { calls++; return new Promise(() => {}); },
+      disposeObservations: async () => { cleanups++; },
+    };
+    const registration = await registerGuaWebMcp(bridge, { document: page.document, signal: grant.signal });
+    const tool = page.tools.get("get_ui_tree")!;
+    const pending = tool.execute({}, { signal: new AbortController().signal });
+    expect(calls).toBe(1);
+    grant.abort();
+    registration.unregister();
+    for (const result of [await pending, await tool.execute({})]) {
+      expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('"aborted"') }] });
+    }
+    expect(calls).toBe(1);
+    expect(cleanups).toBe(1);
+  });
+
   test("cleans up partial registrations when the browser rejects access", async () => {
     let registrations = 0;
     let firstSignal: AbortSignal | undefined;

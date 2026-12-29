@@ -1,0 +1,8 @@
+{
+  "extends": "../../bindings/web/tsconfig.json",
+  "compilerOptions": {
+    "typeRoots": ["../../packages/webmcp/node_modules"],
+    "types": ["bun-types"]
+  },
+  "include": ["*.ts", "../../scripts/build-web-game.ts"]
+}
