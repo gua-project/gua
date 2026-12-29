@@ -770,7 +770,9 @@ consume them and emit events only after the corresponding host UI action has
 been applied.
 Requestless host-observed events remain available to Debug consumers. Player
 consumers receive them only when the target belongs to the Player projection at
-both emission and polling time.
+both emission and polling time. Player `unconsumedEventCount` includes readable
+completions of Player requests even after the target disappears or becomes
+private, consistent with request-specific polling.
 
 Hosts can limit the backlog of requestless events with
 `gua_trim_observed_events_v1`. It keeps the newest specified number of these

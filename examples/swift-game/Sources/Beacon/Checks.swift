@@ -150,8 +150,12 @@ func verifyNative(mode: String, commit: String) throws {
         try runtime.publishUI("flight", nodes: [replacement])
         try check(runtime.uiTree().nodes.isEmpty)
         try check(!runtime.pump { _ in applied.append(99); return true })
+        // The target's manual observations are now hidden, but the rejected
+        // Player request still has one readable, correlated completion.
+        try check(runtime.unconsumedEventCount() == 1)
         let lost = try runtime.poll(revoked)
         try check(lost?.requestId == revoked.requestId && lost?.succeeded == false && lost?.errorCode == -2)
+        try check(runtime.unconsumedEventCount() == 0)
     }
     try check(applied == [first.requestId])
     try runtime.close()

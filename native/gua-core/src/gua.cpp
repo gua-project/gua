@@ -772,10 +772,15 @@ int action_authorization_error(
     return GUA_ACTION_ACCEPTED;
 }
 
+bool is_player_completion(const Event& event)
+{
+    return event.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && event.request_id != 0;
+}
+
 bool event_observable_for_profile(const std::vector<Node>& nodes, const Event& event, int profile)
 {
     if (profile == GUA_OBSERVATION_PROFILE_DEBUG) return true;
-    if (event.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER && event.request_id != 0) return true;
+    if (is_player_completion(event)) return true;
     if (event.node_id.empty()) return event.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER;
     const auto visible = project_nodes(nodes, profile);
     return std::any_of(visible.begin(), visible.end(), [&](const Node& node) { return node.id == event.node_id; });
@@ -2043,7 +2048,12 @@ std::string build_player_diagnostics_json(const gua_context_t& ctx)
         if (comma) pending += ',';
         pending += build_request_json(request); comma = true; ++in_flight_count;
     }
-    for (const auto& event : ctx.events) if (event_matches_profile(event, GUA_OBSERVATION_PROFILE_PLAYER) && observable(event.node_id)) ++event_count;
+    // As in polling, the original Player request still owns its completion
+    // when the current frame hides or removes the target.
+    for (const auto& event : ctx.events) {
+        if (event_matches_profile(event, GUA_OBSERVATION_PROFILE_PLAYER) &&
+            (is_player_completion(event) || observable(event.node_id))) ++event_count;
+    }
     pending += "]";
     return "{\"schemaVersion\":1,\"sessionEpoch\":" + std::to_string(ctx.session_epoch) +
         ",\"frameSequence\":" + std::to_string(ctx.frame_sequence) + ",\"revision\":" + std::to_string(ctx.player_revision) +

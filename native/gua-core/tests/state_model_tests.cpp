@@ -414,6 +414,7 @@ int main()
     gua_copy_diagnostics_json_for_profile(player_history, GUA_OBSERVATION_PROFILE_PLAYER,
         public_history_buffer.data(), public_history_size);
     const std::string public_history_json = public_history_buffer.data();
+    assert(public_history_json.find("\"unconsumedEventCount\":1,") != std::string::npos);
     assert(public_history_json.find("\"value\":\"public-value\"") != std::string::npos);
     assert(public_history_json.find("player-request") == std::string::npos);
     assert(public_history_json.find("player-result") == std::string::npos);
@@ -447,12 +448,18 @@ int main()
     gua_copy_diagnostics_json_for_profile(player_history, GUA_OBSERVATION_PROFILE_PLAYER,
         player_history_buffer.data(), player_history_size);
     const std::string player_history_json = player_history_buffer.data();
+    // Only the Player completion is readable, even after its target becomes private.
+    assert(player_history_json.find("\"unconsumedEventCount\":1,") != std::string::npos);
     assert(player_history_json.find("\"operations\":[]") == std::string::npos);
     assert(player_history_json.find("\"events\":[]") == std::string::npos);
     assert(player_history_json.find("\"requestId\":" + std::to_string(player_history_id)) != std::string::npos);
     assert(player_history_json.find("\"requestId\":" + std::to_string(debug_history_id) + ",") == std::string::npos);
     assert(player_history_json.find("player-request") == std::string::npos);
     assert(player_history_json.find("player-result") == std::string::npos);
+    gua_event_v2_t retained_event { sizeof(gua_event_v2_t) };
+    assert(gua_poll_event_v2_for_profile(player_history, GUA_OBSERVATION_PROFILE_PLAYER, &retained_event));
+    assert(retained_event.request_id == player_history_id && retained_event.status == GUA_ACTION_STATUS_SUCCEEDED);
+    assert(!gua_poll_event_v2_for_profile(player_history, GUA_OBSERVATION_PROFILE_PLAYER, &retained_event));
     gua_destroy_context(player_history);
 
     struct SliderHistoryCase { int mode; double replacement; double quantum; const char* expected; };
