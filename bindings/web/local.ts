@@ -3,9 +3,10 @@ import { worldQueryCommand } from "../../packages/webmcp/src/world-query.js";
 import type {
   GuaBridgeCallOptions, GuaWebActionCompletion, GuaWebActionRequest,
 } from "../../packages/webmcp/src/index.js";
-import type { GameHost, UiAction, WebGame, WebMode } from "./index.js";
+import type { GameHost, UiAction, UiBinding, WebGame, WebMode } from "./index.js";
 import type { NativeGame } from "./native.js";
 import { failure, Requests } from "./requests.js";
+import { worldBinding, worldSelector } from "./world.js";
 
 declare const GUA_REMOTE_MODE: WebMode;
 
@@ -60,41 +61,45 @@ export function bindGame(mode: WebMode, native: NativeGame, host: GameHost, conn
     return native.enqueue(token, uiActionCodes[request.action], request);
   }, options);
   const remote = GUA_REMOTE_MODE !== "off" ? connect?.(action, useNative) : undefined;
+  // Retain only binding identities, never the entered value. A control may
+  // disappear for a frame, then return after a new session has been granted.
+  let lifetimes = new Map<string, number>();
+  const sensitive = new Set<string>();
 
   return {
     mode,
     publishUi(screen, nodes) {
       check();
-      const bindings = nodes.map(node => {
+      if (!Array.isArray(nodes)) throw new TypeError("Expected an array of UI bindings.");
+      const bindings = Array.from(nodes, (source: UiBinding) => {
+        const node = { ...source };
         if (!Number.isSafeInteger(node.lifetime) || node.lifetime < 1) throw new TypeError("Invalid UI lifetime.");
         const actionMask = mask(node.actions ?? []);
         const playerMask = node.playerActions === undefined ? undefined : mask(node.playerActions);
+        if (sensitive.has(node.lifetime + ":" + node.id)) {
+          node.label = node.id;
+          delete node.text;
+          delete node.value;
+        }
         return { ...node, actionMask, playerMask };
       });
       if (!native.publishUi(name(screen), bindings)) throw new TypeError("Rejected UI frame.");
+      lifetimes = new Map(bindings.map(({ id, lifetime }) => [id, lifetime]));
     },
     publishWorld(scene, objects) {
       check();
-      const bindings = objects.map(object => {
-        const entries = Object.entries(object.state ?? {});
-        if (entries.some(([, v]) => Number.isInteger(v) && !Number.isSafeInteger(v))) {
-          throw new TypeError("Unsafe World state integer.");
-        }
-        return { ...object, entries };
-      });
-      if (!native.publishWorld(name(scene), bindings)) throw new TypeError("Rejected World frame.");
+      if (!Array.isArray(objects)) throw new TypeError("Expected an array of World bindings.");
+      const bindings = Array.from(objects, worldBinding);
+      let published: boolean;
+      try { published = native.publishWorld(name(scene), bindings); }
+      catch (error) { native.abortWorld(); throw error; }
+      if (!published) throw new TypeError("Rejected World frame.");
     },
     getUiTree() { check(); return read(native.ui(0)); },
     getWorldObjectTree() { check(); return read(native.world(0)); },
     findWorldObjects(selector) {
       check();
-      if ((selector.limit !== undefined && (!selector.near || !Number.isInteger(selector.limit) ||
-          selector.limit < 1 || selector.limit > 0xffffffff)) ||
-          (selector.directChild && !selector.parentId) ||
-          (Number.isInteger(selector.state?.value) && !Number.isSafeInteger(selector.state?.value))) {
-        throw new TypeError("Invalid World selector.");
-      }
-      return read(native.find(0, worldQueryCommand(selector)));
+      return read(native.find(0, worldQueryCommand(worldSelector(selector))));
     },
     click(nodeId, options) { return action(0, { action: "click", nodeId }, options); },
     ...(GUA_REMOTE_MODE !== "off" && remote ? { registerWebMcp: remote.register } : {}),
@@ -110,6 +115,12 @@ export function bindGame(mode: WebMode, native: NativeGame, host: GameHost, conn
           const action = (Object.keys(uiActionCodes) as UiAction[]).find(key => uiActionCodes[key] === request.action);
           let applied = false;
           try {
+            // Mark before calling the host, which may publish synchronously.
+            if (request.sensitive) {
+              const lifetime = request.nodeId && lifetimes.get(request.nodeId);
+              if (!lifetime) throw new Error("Missing sensitive UI binding.");
+              sensitive.add(lifetime + ":" + request.nodeId);
+            }
             applied = !!action && host.onAction({ ...request, action } as Parameters<GameHost["onAction"]>[0]) === true;
           } catch { /* Host exceptions (including sensitive values) stay local. */ }
           if (!native.complete(applied)) throw new Error("Could not complete UI request.");

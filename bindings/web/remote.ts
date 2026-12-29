@@ -61,6 +61,9 @@ export function connectGame(mode: WebMode, native: RemoteGame, host: GameHost): 
                   }
                 } catch { /* Do not return host exception text to the agent. */ }
                 if (!native.completeInput(requestId, applied)) throw new Error("Could not complete game input.");
+                // Do not give another request to the host if the preceding
+                // synchronous callback ran past its deadline.
+                pending.expire();
                 if (!applied && operation === "release" && !pending.has(requestId)) {
                   // An expired lease is already absent from Core. If the
                   // host rejected its key-up, neutralize the entire owner.

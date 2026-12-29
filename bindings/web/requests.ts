@@ -53,7 +53,7 @@ export class Requests<T extends { requestId: number }> {
   }
 
   expire() {
-    // A resumed tab can pump before its delayed JS timers get to run.
+    // A suspended tab or a slow synchronous host callback delays JS timers.
     const now = performance.now();
     for (const entry of this.pending.values()) if (now >= entry.deadline) entry.timeout();
   }
@@ -62,14 +62,16 @@ export class Requests<T extends { requestId: number }> {
     for (const [id, entry] of this.pending) {
       const result = poll(id);
       if (!result) continue;
-      if (result.requestId !== id) entry.reject(failure("invalid_request", "Host completion ID mismatch."));
+      if (performance.now() >= entry.deadline) entry.timeout();
+      else if (result.requestId !== id) entry.reject(failure("invalid_request", "Host completion ID mismatch."));
       else entry.resolve(result);
     }
   }
 
   abortAll(cancelIndividually = true) {
     for (const [id, entry] of this.pending) {
-      entry.reject(failure("aborted", "Host session ended."));
+      const expired = performance.now() >= entry.deadline;
+      entry.reject(failure(expired ? "timeout" : "aborted", "Host session ended."));
       if (cancelIndividually) this.cancel(id);
     }
   }

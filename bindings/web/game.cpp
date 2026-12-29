@@ -249,6 +249,10 @@ public:
         return gua_runtime_end_world_frame(runtime);
     }
 
+    // A JavaScript exception in an Embind conversion can leave the native
+    // transaction open without returning through publish_world's error path.
+    void abort_world() { gua_runtime_abort_world_frame(runtime); }
+
     std::string ui(unsigned token) const
     {
         return active(token) ? json([&](char* p, int n) { return gua_runtime_copy_ui_tree_json(runtime, p, n); }) : "";
@@ -525,6 +529,7 @@ EMSCRIPTEN_BINDINGS(gua_game)
         .function("active", &Game::active)
         .function("publishUi", &Game::publish_ui)
         .function("publishWorld", &Game::publish_world)
+        .function("abortWorld", &Game::abort_world)
         .function("ui", &Game::ui)
         .function("world", &Game::world)
         .function("find", &Game::find)

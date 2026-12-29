@@ -8,11 +8,12 @@ export interface NativeGame {
   active(token: number): boolean;
   publishUi(screen: string, nodes: (UiBinding & { actionMask: number; playerMask?: number })[]): boolean;
   publishWorld(scene: string, objects: (WorldBinding & { entries: [string, unknown][] })[]): boolean;
+  abortWorld(): void;
   ui(token: number): string;
   world(token: number): string;
   find(token: number, query: GuaInPageCommand): string;
   enqueue(token: number, action: number, request: GuaWebActionRequest): number;
-  consume(): { action: number; requestId: number } | null;
+  consume(): { action: number; requestId: number; nodeId?: string; sensitive?: boolean } | null;
   complete(applied: boolean): boolean;
   poll(id: number): GuaWebActionCompletion | null;
   cancel(id: number): void;

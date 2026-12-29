@@ -13,7 +13,7 @@ const button: UiBinding = {
 };
 const ship: WorldBinding = {
   id: "probe", label: "探査艇", kind: "ship", space: "world3d", position: { x: 1, y: 2, z: 3 },
-  active: true, visibleToPlayer: true, state: { level: 2, awake: false, name: "星", note: null }, tags: ["ship"],
+  active: true, visibleToPlayer: true, state: { level: 2, awake: false, count: 0, name: "星", note: null }, tags: ["ship"],
 };
 const nodes: UiBinding[] = [
   button, { ...button, id: "test", agentExposure: "private" }, { ...button, id: "locked", playerActions: [] },
@@ -88,10 +88,28 @@ for (const mode of ["off", "player", "testing"] as WebMode[]) {
   assert.deepEqual(near.matches.map(m => m.id), ["station"]);
   assert.deepEqual(near.spatial?.distances, [{ objectId: "station", distance: 4 }]);
   assert.throws(() => game.publishWorld("bad", [ship, ship]), /Rejected World frame/);
+  for (const invalid of [{ position: null }, { state: [1, 2] }, { tags: "abc" }, { position: { x: 1, y: 2 } }]) {
+    assert.throws(() => game.publishWorld("bad", [{ ...ship, ...invalid } as unknown as WorldBinding]), TypeError);
+    assert.deepEqual(game.getWorldObjectTree(), world);
+  }
+  for (const bad of [{ state: { key: "awake" } }, { state: { value: true } }, { near: { maxDistance: 2 } },
+    { near: { relativeToObjectId: "probe" } }, { state: { key: "level", value: 2 ** 53 } },
+    { directChild: true }, { active: 1 }, { limit: 1 }]) {
+    assert.throws(() => game.findWorldObjects(bad as Parameters<typeof game.findWorldObjects>[0]), TypeError);
+  }
+  for (const [key, value] of [["awake", false], ["count", 0], ["note", null]] as const) {
+    const result = game.findWorldObjects({ id: "probe", state: { key, value } });
+    assert(result.valid && result.matches.length === 1 && result.matches[0]!.id === "probe");
+  }
   assert.throws(() => game.publishUi("bad", [button, button]), /Rejected UI frame/);
   assert.throws(() => game.publishUi("bad", [{ ...button, id: "go\0hidden" }]), /Rejected UI frame/);
   assert.deepEqual(game.getUiTree(), ui);
   assert.deepEqual(game.getWorldObjectTree(), world);
+  game.publishWorld("recovered", [ship]);
+  const recovered = game.getWorldObjectTree();
+  assert.equal(recovered.scene, "recovered");
+  assert.equal(recovered.frameSequence, world.frameSequence + 1);
+  assert.deepEqual(recovered.objects.map(object => object.id), ["probe"]);
   const queued = game.click("go");
   assert.deepEqual(received, []);
   game.pump();
@@ -132,7 +150,7 @@ for (const mode of ["off", "player", "testing"] as WebMode[]) {
   if (mode === "off") {
     assert.equal("registerWebMcp" in game, false);
     assert.equal(typeof raw.open, "undefined");
-    assert.doesNotMatch(await readFile(join(dir, "gua.js"), "utf8"), /registerTool|registerWebMcp|modelContext/);
+    assert.doesNotMatch(await readFile(join(dir, "gua.js"), "utf8"), /registerTool|registerWebMcp|modelContext|find_world_objects/);
     assert.doesNotMatch(await readFile(join(dir, "game.js"), "utf8"), /registerWebMcp|modelContext/);
   } else {
     assert.equal(raw.open(!testing), 0);
@@ -181,13 +199,25 @@ for (const mode of ["off", "player", "testing"] as WebMode[]) {
       assert.equal(error.details.requestId, received[1]);
     }
 
-    game.publishUi("level", [...nodes, { ...button, id: "pin", role: "textbox", actions: ["set_value"] }]);
+    const pin: UiBinding = { ...button, id: "pin", role: "textbox", actions: ["set_value"] };
+    game.publishUi("level", [...nodes, pin]);
     const secret = call("set_value", { nodeId: "pin", value: "test-marker", sensitive: true });
     await flush();
     game.pump();
     const completion = await secret;
     assert(sensitiveApplied && completion.succeeded && completion.requestId === received.at(-1));
     assert.doesNotMatch(JSON.stringify(completion), /test-marker/);
+    const echoed = { ...pin, label: "PIN test-marker", text: "test-marker", value: "test-marker" };
+    game.publishUi("level", [...nodes, echoed]);
+    function assertRedacted(tree: ReturnType<typeof game.getUiTree>) {
+      const match = tree.nodes.filter(n => n.id === "pin");
+      assert.equal(match.length, 1);
+      assert(!("text" in match[0]!) && !("value" in match[0]!));
+      assert.doesNotMatch(JSON.stringify(tree), /test-marker/);
+    }
+    assertRedacted(game.getUiTree());
+    assertRedacted(await call("get_ui_tree"));
+    game.publishUi("level", nodes);
     fail(await call("press_game_input_action", { actionId: "jump" }), "invalid_request");
     assert.equal(inputCalls, 0);
     const rejected = call("press_game_input_action", { actionId: "thrust" });
@@ -239,6 +269,13 @@ for (const mode of ["off", "player", "testing"] as WebMode[]) {
     assert(renewed.supported);
     fail(await oldTool.execute({}), "aborted");
     reg.unregister();
+    game.publishUi("level", [echoed]);
+    assertRedacted(await call("get_ui_tree"));
+    game.publishUi("level", [{ ...pin, lifetime: 2, text: "new", value: "new" }]);
+    const replacement = await call("get_ui_tree");
+    assert.equal(replacement.nodes.length, 1);
+    assert.equal(replacement.nodes[0].text, "new");
+    assert.equal(replacement.nodes[0].value, "new");
     for (rejectLeaseRelease of [false, true]) {
       const expired = call("set_game_input_action", { actionId: "thrust", value: true, leaseMs: 5 });
       await flush();
@@ -269,6 +306,46 @@ for (const mode of ["off", "player", "testing"] as WebMode[]) {
     last.unregister();
     assert(!held && tools.size === 0);
     assert.throws(() => final.pump(), { code: "aborted" });
+
+    // Simulate a synchronous host that crosses the deadline without yielding
+    // to a timer. A second queued command must never reach that host.
+    const clock = Object.getOwnPropertyDescriptor(performance, "now");
+    let now = 0, clicks = 0, applications = 0, cleanups = 0;
+    Object.defineProperty(performance, "now", { configurable: true, value: () => now });
+    try {
+      const slow = create({
+        onAction() { ++clicks; now += 1000; return true; },
+        input: { ...host.input!,
+          apply(request) { ++applications; held = request.operation === "set"; now += 1000; return true; },
+          releaseAll() { ++cleanups; held = false; },
+        },
+      });
+      slow.publishUi("level", [button]);
+      const result = await slow.registerWebMcp!({ testing: testing ? new AbortController().signal : undefined,
+        defaultTimeoutMs: 500 });
+      assert(result.supported);
+      const late = call("click_node", { nodeId: "go" });
+      await flush();
+      slow.pump();
+      fail(await late, "timeout");
+      assert.equal(clicks, 1);
+      const first = hold();
+      const second = call("press_game_input_action", { actionId: "thrust" });
+      await flush();
+      slow.pump();
+      fail(await first, "timeout");
+      fail(await second, "timeout");
+      slow.pump();
+      assert.equal(applications, 1);
+      assert.equal(cleanups, 1);
+      assert.equal(held, false);
+      assert.deepEqual((await call("get_game_input_state")).held, []);
+      slow.dispose();
+      assert.equal(tools.size, 0);
+    } finally {
+      if (clock) Object.defineProperty(performance, "now", clock);
+      else Reflect.deleteProperty(performance, "now");
+    }
   }
   raw.delete();
   game.dispose();

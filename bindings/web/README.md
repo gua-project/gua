@@ -99,10 +99,14 @@ SDK を省略した場合や検証に失敗した場合、`create` は `undefine
 
 - 同じ UI の `id` と正の整数 `lifetime` はフレーム間で維持します。同じ ID を別の操作対象に再利用するときは世代を変えます。
   `agentExposure: "private"` は Player から子孫も隠します。`playerActions: []` は閲覧だけを許可します。
+- `sensitive: true` の値をホストへ渡すと、その ID と世代では以後の公開から `text` と `value` を除き、ラベルには ID を使います。
+  画面を閉じたり WebMCP を再登録したりしても保護は続きます。秘密は ID、別の UI、World の状態、ログにも書かないでください。
 - フレームごとに現在の状態を公開し、シミュレーションを止めている間も `pump()` を呼びます。1 回で最大 1 件の UI 操作を適用します。
   `onAction` は通常のゲーム処理を同期的に呼び、適用できた場合だけ `true` を返します。次の公開で状態変化を観測できます。
 - `game.getUiTree()`、`game.getWorldObjectTree()`、`game.findWorldObjects({ kind: "ship" })` はローカルで同期的に読めます。
   World は `world2d` と `world3d`、タグ、状態、親子関係、距離検索に対応します。World 自体への操作はありません。
+  `state: { key, value }` と `near: { relativeToObjectId, maxDistance }` はそれぞれ両方の項目が必要です。
+  不正なフレームを拒否した場合は直前の正常な状態を保ちます。
 - `game.click("next", { signal, timeoutMs: 1000 })` は適用後の完了を返す Promise です。ポンプを止めて完了を待つとタイムアウトします。
   既に適用した副作用は取り消せません。ゲームを終了するときは `dispose()` を呼びます。
 
