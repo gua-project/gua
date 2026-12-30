@@ -261,6 +261,8 @@ Stride can keep publishing UI while that function is paused. A test can apply
 input, advance exactly ten fixed ticks, check the position, release input and
 resume at half speed. The host declares which subsystems and operations it
 supports. This feature requires a Debug session and explicit host registration.
+See the [MCP fixed-tick example](packages/mcp/README.md#fixed-simulation-ticks)
+to drive the Godot sample from one `gui-mcp` session without Playtest.
 
 ### Semantic game actions and raw input
 
@@ -847,6 +849,14 @@ clock_install
 clock_pause
 clock_run_for
 clock_resume
+get_game_time
+game_time_acquire
+game_time_pause
+game_time_resume
+game_time_step
+game_time_slow
+game_time_normal
+game_time_release
 start_recording
 stop_recording
 save_recording

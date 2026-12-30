@@ -26,7 +26,10 @@ AI が次の入力を選ぶ間も観測と通信を続け、登録したゲー�
 `GuaClock` の仮想時刻、UI 操作、World Object の登録、ゲーム入力の許可は
 それぞれ独立している。既存の時計をインストールしても時間制御は有効にならない。
 ネイティブの開発版または QA 版でテスト対象を明示登録し、Debug 接続で制御する。
-実行経路は C ABI、C++、.NET およびネイティブ WebSocket ブリッジ。
+実行経路は C ABI、C++、.NET、ネイティブ WebSocket ブリッジと
+[通常の MCP](../../packages/mcp/README.md#固定-tick-でゲームを進める)。
+MCP の `controlId` は同じサーバーセッション内の取得を識別する。
+ブリッジには元の接続でホストの `controlId` を送る。step と解放の `timeoutMs` は MCP 側で扱う。
 MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しない。
 
 ## local_playtest_v1

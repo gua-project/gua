@@ -3,6 +3,7 @@ export * from "./observe.js";
 export * from "./ui-actions.js";
 import { unicode, ValueError } from "./validation.js";
 export { ValueError } from "./validation.js";
+export { parseWireJson } from "./json.js";
 export type { ValueErrorCode } from "./validation.js";
 export type ScalarType = "bool" | "integer" | "number" | "string" | "enum";
 export type ValueType = ScalarType | "list" | "set";
