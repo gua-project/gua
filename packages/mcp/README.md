@@ -61,6 +61,8 @@ callback and separately authorize the inputs you need. Only the registered work
 advances. Inspect `gameLogic`, `timers`, `physics`, `tickUs`, the `can*` flags
 and limits first. The sample controls game logic only. Engine timers and physics
 keep their normal behavior. `clock_*` stays independent. No Playtest installation is needed.
+Use one regular Debug connection. The paired `local_playtest_v1` controller
+requires separate launcher checks and cannot be used for these MCP tools.
 
 For the built Godot 4.7 sample, set `GUA_GAME_TIME_FIXTURE=1`,
 `GUA_OBSERVATION_PROFILE=debug` and `GUA_BRIDGE_PORT=8765` in the **game process**.
@@ -121,6 +123,8 @@ own input cleanup and must run outside a game time lease.
 最初に `gameLogic`、`timers`、`physics`、`tickUs`、`can*` と各上限を確認してください。
 サンプルの対象はゲームロジックだけで、エンジン標準のタイマーや物理は動き続けます。
 `clock_*` は引き続き GuaClock 専用です。Playtest は不要です。
+通常の Debug 接続を1つ使います。`local_playtest_v1` の専用制御ポートは
+起動元による照合が必要なため、通常の MCP の時間制御には使えません。
 
 ビルド済みの Godot 4.7 サンプルでは、**ゲーム側**で `GUA_GAME_TIME_FIXTURE=1`、
 `GUA_OBSERVATION_PROFILE=debug`、`GUA_BRIDGE_PORT=8765` を設定し、

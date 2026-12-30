@@ -272,6 +272,67 @@ test("a bad receipt or a mismatched step cannot be successful or replayed on a f
   }
 }, 30000);
 
+test("paired Playtest ports never confer game time authority on the ordinary MCP client", async () => {
+  for (const controlPort of [false, true]) {
+    const f = fixture();
+    try {
+      f.state.capabilities = ["local_playtest_v1", "observe_v1", "guarded_dispatch_v1"];
+      if (controlPort) f.state.capabilities.push("game_time_v1");
+      f.state.hook = (r, _, reply, reject) => {
+        if (!controlPort && r.type === "get_game_time") { reject("permission_denied"); return true; }
+        if (r.type === "get_observe_snapshot") {
+          reply({ document: { kind: "snapshot", schemaVersion: 1, sourceId: "fixture", sessionEpoch: 7,
+            profile: controlPort ? "debug" : "player", sequence: 1, revision: 1, uiFrame: 1,
+            uiRevision: 1, worldFrame: 0, worldRevision: 0, entries: [] }, catalogs: [] });
+          return true;
+        }
+      };
+      const failure = await f.call("get_game_time", {}, true);
+      expect(failure).toMatchObject({ code: controlPort ? "unsupported" : "permission_denied", requestSent: false });
+      expect((await f.call("game_time_acquire", grant, true)).code).toBe("stale_session");
+      expect(f.requests.map(r => r.type)).toEqual(controlPort ? ["get_version"] : ["get_version", "get_game_time"]);
+      expect(f.connections()).toBe(1);
+    } finally { f.stop(); }
+  }
+});
+
+test("loss of the advertised time capability retires a previously valid control even if a read still works", async () => {
+  const f = fixture();
+  try {
+    await f.acquire();
+    f.state.capabilities = ["virtual_clock_v1"];
+    expect((await f.call("get_game_time", {}, true)).code).toBe("unsupported");
+    expect((await f.call("game_time_resume", control, true)).code).toBe("stale_session");
+    expect(f.count("game_time_resume")).toBe(0);
+    await until(() => f.closed() === 1);
+  } finally { f.stop(); }
+});
+
+test("release uses the latest guarded revision even when the held action has disappeared", async () => {
+  const f = fixture();
+  try {
+    await f.acquire();
+    expect((await f.call("set_game_input_action", hold)).completion.requestId).toBe(37);
+    f.state.hook = (r, _, reply) => {
+      if (r.type === "get_game_input_actions") reply({ sessionEpoch: 7, revision: 10, actions: [] });
+      else if (r.type === "guarded_release_game_input_action") reply({ requestId: 38 });
+      else if (r.type === "guarded_poll_game_input")
+        reply({ sessionEpoch: 7, completed: true, requestId: 38, succeeded: true, errorCode: 0 });
+      else return;
+      return true;
+    };
+    expect((await f.call("set_game_input_action", hold, true)).code).toBe("unsupported");
+    expect(await f.call("release_game_input_action", { actionId: "right" })).toMatchObject({
+      ok: true, requestId: 38, completion: { requestId: 38, succeeded: true },
+    });
+    const guard = { expectedSessionEpoch: 7, expectedProfile: 0, expectedRevision: 10 };
+    expect(f.requests.filter(r => r.type.startsWith("guarded_")).slice(2).map(({ id, ...r }) => r)).toEqual([
+      { type: "guarded_release_game_input_action", actionId: "right", ...guard },
+      { type: "guarded_poll_game_input", requestId: 38, ...guard },
+    ]);
+  } finally { f.stop(); }
+});
+
 test("game time grants no input capability or confirmation and replay cannot interfere", async () => {
   const f = fixture();
   try {

@@ -30,6 +30,7 @@ AI が次の入力を選ぶ間も観測と通信を続け、登録したゲー�
 [通常の MCP](../../packages/mcp/README.md#固定-tick-でゲームを進める)。
 MCP の `controlId` は同じサーバーセッション内の取得を識別する。
 ブリッジには元の接続でホストの `controlId` を送る。step と解放の `timeoutMs` は MCP 側で扱う。
+通常の MCP は単一の Debug 接続を使い、下記の `local_playtest_v1` の専用制御ポートには対応しない。
 MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しない。
 
 ## local_playtest_v1

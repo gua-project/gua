@@ -7,6 +7,10 @@ import {
 
 export class BridgeRejectionError extends Error {}
 
+// Only rejected preconditions for an individual command preserve a valid lease.
+// A bridge that withdraws game_time_v1 can also report "unsupported".
+class LocalPreconditionError extends GameTimeError {}
+
 type InputGuard = { expectedSessionEpoch: number; expectedProfile: 0; expectedRevision: number };
 export type TimeWireCommand = GameTimeCommand | GameInputCommandInput
   | { type: "get_version" | "get_observe_snapshot" | "get_ui_tree" | "get_game_input_state" | "get_game_input_actions" }
@@ -212,13 +216,13 @@ function checkControl(command: GameTimeCommand, status: GameTimeStatus) {
       (command.type === "game_time_resume" && !status.canResume) ||
       (command.type === "game_time_step" && !status.canStep) ||
       ((command.type === "game_time_slow" || command.type === "game_time_normal") && !status.canScale))
-    throw new GameTimeError("unsupported", hints.unsupported!);
+    throw new LocalPreconditionError("unsupported", hints.unsupported!);
   if ((command.type === "game_time_step" && command.ticks > status.maxStepTicks) ||
       (command.type === "game_time_slow" && (command.scale < status.minScale || command.scale > status.maxScale)))
-    throw new GameTimeError("invalid_request", hints.invalid_request!);
+    throw new LocalPreconditionError("invalid_request", hints.invalid_request!);
   if ((command.type === "game_time_step" && !status.paused) ||
       ((command.type === "game_time_slow" || command.type === "game_time_normal") && status.paused))
-    throw new GameTimeError("invalid_state", hints.invalid_state!);
+    throw new LocalPreconditionError("invalid_state", hints.invalid_state!);
 }
 
 async function hasHeldInput(exchange: Exchange, socket: WebSocket) {
@@ -265,6 +269,8 @@ async function discover(exchange: Exchange, socket: WebSocket): Promise<Observat
   const capabilities = version.capabilities;
   if (!capabilities.every(item => typeof item === "string") || new Set(capabilities).size !== capabilities.length)
     invalid("Invalid bridge capabilities.");
+  if (capabilities.includes("local_playtest_v1") && capabilities.includes("game_time_v1"))
+    throw new GameTimeError("unsupported", "The paired Playtest controller requires a verified Player connection. Use the ordinary development or QA Debug listener for MCP.");
   if (!capabilities.includes("game_time_v1")) {
     // Native Player, unbound Debug and pre-v1 bridges omit the same flag.
     // Only a read can distinguish their refusals. Never accept an unadvertised provider.
@@ -295,7 +301,7 @@ async function inputGuard(exchange: Exchange, lease: Lease, input: GameInputComm
   const capability = "actionId" in input ? "semantic_game_input_v1" : "code" in input ? "raw_keyboard_input_v1" :
     input.type.startsWith("pointer_") ? "raw_pointer_input_v1" : input.type === "text_input" ? "text_input_v1" : "raw_gamepad_input_v1";
   if (!lease.capabilities.includes(capability))
-    throw new GameTimeError("unsupported", `The host did not authorize ${capability}. Game time does not grant input permissions.`);
+    throw new LocalPreconditionError("unsupported", `The host did not authorize ${capability}. Game time does not grant input permissions.`);
   if (input.type === "reset_gamepad") return undefined;
   let revision = 0;
   if ("actionId" in input) {
@@ -304,11 +310,15 @@ async function inputGuard(exchange: Exchange, lease: Lease, input: GameInputComm
         (map.revision as number) < 0 || !Array.isArray(map.actions))
       invalid("Invalid action map for the controlled epoch.");
     revision = map.revision as number;
-    const actions = map.actions.filter(a => record(a) && a.id === input.actionId);
-    if (actions.length !== 1 || typeof actions[0].requiresConfirmation !== "boolean")
-      throw new GameTimeError("unsupported", "Expected one authorized input action on the current map.");
-    if (input.type !== "release_game_input_action" && actions[0].requiresConfirmation && !input.confirmed)
-      throw new GameTimeError("confirmation_required", "This game input action requires confirmed=true.");
+    // A held ID can disappear from the current map. The host still accepts
+    // its owner-scoped release with the latest revision, without confirmation.
+    if (input.type !== "release_game_input_action") {
+      const actions = map.actions.filter(a => record(a) && a.id === input.actionId);
+      if (actions.length !== 1 || typeof actions[0].requiresConfirmation !== "boolean")
+        throw new LocalPreconditionError("unsupported", "Expected one authorized input action on the current map.");
+      if (actions[0].requiresConfirmation && !input.confirmed)
+        throw new LocalPreconditionError("confirmation_required", "This game input action requires confirmed=true.");
+    }
   }
   if (!lease.capabilities.includes("guarded_dispatch_v1")) return undefined;
   return { expectedSessionEpoch: lease.status.sessionEpoch, expectedRevision: revision, expectedProfile: 0 };
@@ -398,7 +408,7 @@ export class GameTimeSession {
         return this.forClient(status, this.lease);
       }
       const lease = this.lease;
-      if (!lease || command.controlId !== lease.handle) throw new GameTimeError("stale_session", stale);
+      if (!lease || command.controlId !== lease.handle) throw new LocalPreconditionError("stale_session", stale);
       command.controlId = lease.status.controlId;
       const before = await this.current(exchange, lease);
       checkControl(command, before);
@@ -433,7 +443,7 @@ export class GameTimeSession {
   }
 
   private async acquire(exchange: Exchange, command: Extract<GameTimeCommand, { type: "game_time_acquire" }>) {
-    if (this.lease) throw new GameTimeError("busy", busy);
+    if (this.lease) throw new LocalPreconditionError("busy", busy);
     const seen = this.observation;
     if (!seen || seen.status.sessionEpoch !== command.expectedSessionEpoch || seen.socket.readyState !== WebSocket.OPEN)
       throw new GameTimeError("stale_session", stale);
@@ -488,8 +498,7 @@ export class GameTimeSession {
         failure.diagnostics.status = this.forClient(error.status, this.lease);
       else if (exchange.recovery) failure.diagnostics.status = this.forClient(exchange.recovery, this.lease);
       const rejected = error instanceof BridgeRejectionError && exchange.stage === "awaiting_receipt";
-      const local = !exchange.mutation && error instanceof GameTimeError && !error.status &&
-        ["busy", "invalid_request", "invalid_state", "confirmation_required", "unsupported", "stale_session"].includes(error.code);
+      const local = !exchange.mutation && error instanceof LocalPreconditionError;
       if ((!local && !rejected && (this.lease || exchange.bridgeCommandId !== undefined)) ||
           (this.lease && rejected && ["stale_session", "permission_denied", "host_failed"].includes(error.message)) ||
           (rejected && exchange.mutation === "game_time_acquire" && error.message === "invalid_state")) {
