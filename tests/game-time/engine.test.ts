@@ -75,6 +75,31 @@ test.skipIf(!executable || !!player)("game takeover keeps the game's settings an
   }, resolve(import.meta.dir, "takeover.gd"));
 }, 20000);
 
+test.skipIf(!executable)("a fresh observation permits acquisition after input expiry before or during control", async () => {
+  await withGame(true, "debug", async url => {
+    const client = startMcp(url, cli), observer = startMcp(url, cli);
+    try {
+      const { call } = client;
+      const hold = { actionId: "right", value: true, leaseMs: 400 };
+      const acquire = async (expectError = false) => {
+        const state = await call("get_game_time");
+        return call("game_time_acquire", { expectedSessionEpoch: state.sessionEpoch, leaseMs: 10000 }, expectError);
+      };
+      await call("set_game_input_action", hold);
+      await until(() => call("get_game_input_state"), s => s.held.length === 0);
+      expect(await acquire(true)).toMatchObject({ code: "invalid_state", outcome: "rejected" });
+      const first = await acquire();
+      expect(first.owned).toBeTrue();
+      await call("set_game_input_action", hold);
+      await until(() => observer.call("get_game_time"), s => s.lastEnd === "inputExpired" && s.cleanup === "confirmed");
+      const next = await acquire();
+      expect(next.owned).toBeTrue();
+      expect(next.controlId).toBeGreaterThan(first.controlId);
+      expect(await call("game_time_release", { controlId: next.controlId })).toMatchObject({ cleanup: "confirmed", restored: true });
+    } finally { client.kill(); observer.kill(); }
+  });
+}, 25000);
+
 test.skipIf(!executable)("bundled MCP: fixed ticks drive the Godot object, input and clock have separate lifetimes", async () => {
   await withGame(true, "debug", async url => {
     const owner = startMcp(url, cli), observer = startMcp(url, cli);

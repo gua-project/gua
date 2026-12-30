@@ -106,7 +106,10 @@ the operation**. Read `get_game_time` again, inspect `lastEnd`, `cleanup`,
 concerns time settings only. `takenOver` preserves the game's settings.
 An empty input list on a new connection cannot verify an old owner.
 Resolve failed or unknown recovery on the host. After loss, observe again
-and acquire a fresh handle before further control or input. Start a new
+and acquire a fresh handle before further control or input. If an earlier
+input lease expired before acquisition, the host can reject acquisition
+with `invalid_state`. MCP retires that connection. Call `get_game_time`
+on the fresh connection before requesting control again. Start a new
 MCP session to return to ordinary input without acquiring. Replay has its
 own input cleanup and must run outside a game time lease.
 
@@ -161,7 +164,10 @@ World とスクリーンショットの更新は別途確認します。速度�
 `restored: true` は時間設定の復元を示します。`takenOver` ならゲーム側の設定を保ちます。
 新しい接続の保持一覧が空でも、古い所有者の解除は確認できません。
 復旧失敗や確認不能時はホストの状態を確認してください。制御を失った後は
-再観測し、入力や時間操作の前に制御権を取得し直します。通常の入力だけに戻す場合は
+再観測し、入力や時間操作の前に制御権を取得し直します。制御権の取得前に保持入力が
+失効していた場合、取得は `invalid_state` で拒否されることがあります。MCP が古い接続を
+閉じるので、`get_game_time` で新しい接続の状態を確認してから改めて取得します。
+通常の入力だけに戻す場合は
 新しい MCP セッションを開始します。Replay は入力を一括解除するため、制御権の解放後に実行します。
 
 ## Semantic actions

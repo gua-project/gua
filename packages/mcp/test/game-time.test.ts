@@ -126,6 +126,30 @@ test("missing capability is diagnostic only, even if a read succeeds", async () 
   } finally { f.stop(); }
 });
 
+test("an advertised capability cannot override Player or a mismatched observation epoch", async () => {
+  const f = fixture();
+  try {
+    f.state.capabilities.push("observe_v1");
+    const snapshot = { kind: "snapshot", schemaVersion: 1, sourceId: "fixture", sessionEpoch: 7, profile: "player",
+      sequence: 1, revision: 1, uiFrame: 1, uiRevision: 1, worldFrame: 0, worldRevision: 0, entries: [] };
+    f.state.hook = (r, _, reply) => {
+      if (r.type !== "get_observe_snapshot") return;
+      reply({ document: snapshot, catalogs: [] });
+      return true;
+    };
+    expect((await f.call("get_game_time", {}, true)).code).toBe("permission_denied");
+    expect(f.count("get_game_time")).toBe(0);
+    snapshot.profile = "debug";
+    snapshot.sessionEpoch = 8;
+    expect((await f.call("get_game_time", {}, true)).code).toBe("stale_session");
+    snapshot.sessionEpoch = 7;
+    await f.call("get_game_time");
+    snapshot.profile = "player";
+    expect(await f.call("game_time_acquire", grant, true)).toMatchObject({ code: "permission_denied", requestSent: false });
+    expect(f.requests.every(r => ["get_version", "get_observe_snapshot", "get_game_time"].includes(r.type))).toBeTrue();
+  } finally { f.stop(); }
+});
+
 test("capabilities, observed epoch, pre-existing holds and operation limits gate mutations", async () => {
   const f = fixture();
   try {
@@ -248,6 +272,26 @@ test("a bad receipt or a mismatched step cannot be successful or replayed on a f
   }
 }, 30000);
 
+test("game time grants no input capability or confirmation and replay cannot interfere", async () => {
+  const f = fixture();
+  try {
+    await f.acquire();
+    f.state.hook = (r, _, reply) => {
+      if (r.type !== "get_game_input_actions") return;
+      reply({ sessionEpoch: 7, revision: 9, actions: [{ id: "right", requiresConfirmation: true }] });
+      return true;
+    };
+    expect((await f.call("key_down", { code: "KeyD" }, true)).code).toBe("unsupported");
+    expect((await f.call("set_game_input_action", hold, true)).code).toBe("confirmation_required");
+    expect((await f.call("replay_recording", { recording: { schemaVersion: 1, steps: [] } }, true)).code).toBe("busy");
+    expect(f.requests.filter(r => !r.type.startsWith("get_")).map(r => r.type)).toEqual(["game_time_acquire"]);
+    expect(await f.call("set_game_input_action", { ...hold, confirmed: true })).toMatchObject({
+      requestId: 37, completion: { requestId: 37, succeeded: true },
+    });
+    expect(f.count("guarded_set_game_input_action")).toBe(1);
+  } finally { f.stop(); }
+});
+
 test("guarded input and completion share the epoch and socket; wrong completion retires the owner", async () => {
   const f = fixture();
   try {
@@ -328,6 +372,11 @@ test("release waits for owner cleanup and checks the original pause and scale in
       else expect(response).toMatchObject({ stage: "cleanup",
         inputCleanup: ({ missing: "pending", wrong_scale: "confirmed", held: "unconfirmed", failed: "failed" } as Record<string, string>)[outcome],
         timeRestoration: outcome === "wrong_scale" ? "failed" : "confirmed" });
+      if (outcome === "held") {
+        expect(response).toMatchObject({ code: "invalid_response", outcome: "completion_unconfirmed", requestSent: true });
+        await until(() => f.closed() === 1);
+        expect(await f.end()).toContain("input cleanup=unconfirmed, time restoration=confirmed");
+      }
       expect(f.count("game_time_release")).toBe(1);
       expect(f.count("release_all_game_inputs")).toBe(0);
     } finally { f.stop(); }
@@ -385,6 +434,27 @@ test("host rejection, an invalid acquisition and an expired delayed grant have d
     await until(() => f.closed() === 2);
     expect(f.count("game_time_acquire")).toBe(3);
     expect(f.count("game_time_release")).toBe(0);
+  } finally { f.stop(); }
+});
+
+test("an expired ordinary input owner is retired without replaying a rejected acquisition", async () => {
+  const f = fixture();
+  try {
+    await f.call("get_game_time");
+    f.state.hook = (r, _, __, reject) => {
+      if (r.type === "game_time_acquire") { reject("invalid_state"); return true; }
+    };
+    const refusal = await f.call("game_time_acquire", grant, true);
+    expect(refusal).toMatchObject({ code: "invalid_state", outcome: "rejected", requestSent: true });
+    expect(refusal.error).toContain("input lease");
+    await until(() => f.closed() === 1);
+    expect((await f.call("game_time_acquire", grant, true)).code).toBe("stale_session");
+    expect(f.connections()).toBe(1);
+    expect(f.count("game_time_acquire")).toBe(1);
+    f.state.hook = undefined;
+    await f.acquire();
+    expect(f.connections()).toBe(2);
+    expect(f.count("game_time_acquire")).toBe(2);
   } finally { f.stop(); }
 });
 

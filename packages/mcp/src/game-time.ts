@@ -73,6 +73,7 @@ class Exchange {
   private expires = Infinity;
   stage: "before_send" | "awaiting_receipt" | "awaiting_completion" | "awaiting_observation" | "cleanup" = "before_send";
   bridgeCommandId?: number;
+  mutation?: TimeWireCommand["type"];
   requestId?: number;
   stepId?: number;
   recovery?: GameTimeStatus;
@@ -99,6 +100,7 @@ class Exchange {
   async request(socket: WebSocket, command: TimeWireCommand, mutation = false): Promise<unknown> {
     const result = await this.transport.request(command, this.remaining(), this.signal, socket, mutation ? (_, id) => {
       this.bridgeCommandId = id;
+      this.mutation = command.type;
       this.stage = "awaiting_receipt";
       // Once release is submitted, recovery can outlive the original lease.
       if (command.type === "game_time_release") this.expires = Infinity;
@@ -128,6 +130,8 @@ class Exchange {
     const sent = this.bridgeCommandId !== undefined;
     const refused = error instanceof BridgeRejectionError && this.stage === "awaiting_receipt";
     const reason = error instanceof GameTimeError ? error :
+      refused && this.mutation === "game_time_acquire" && error.message === "invalid_state" ?
+        new GameTimeError("invalid_state", "This input owner cannot acquire game time after an input lease expires. " + stale) :
       error instanceof BridgeRejectionError ? rejection(error.message) :
       this.signal?.aborted ? new GameTimeError("cancelled", "MCP request was cancelled.") :
       performance.now() >= this.expires ? new GameTimeError("expired", stale) :
@@ -217,10 +221,10 @@ function checkControl(command: GameTimeCommand, status: GameTimeStatus) {
     throw new GameTimeError("invalid_state", hints.invalid_state!);
 }
 
-async function checkNoHolds(exchange: Exchange, socket: WebSocket) {
+async function hasHeldInput(exchange: Exchange, socket: WebSocket) {
   const state = await exchange.request(socket, { type: "get_game_input_state" });
   if (!record(state) || state.schemaVersion !== 1 || !Array.isArray(state.held)) invalid("Invalid owner input state.");
-  if (state.held.length !== 0) throw new GameTimeError("busy", "Release this connection's held inputs first.");
+  return state.held.length !== 0;
 }
 
 // Release is itself the host's owner-scoped cleanup request. No second input
@@ -237,7 +241,8 @@ async function release(exchange: Exchange, lease: Lease) {
     if (state.cleanup === "confirmed") {
       if (lease.capabilities.includes("game_input_lease_v1")) {
         exchange.cleanup = "unconfirmed";
-        await checkNoHolds(exchange, lease.socket);
+        if (await hasHeldInput(exchange, lease.socket))
+          invalid("The host reported cleanup but this owner still has held input.");
         exchange.cleanup = "confirmed";
       }
       if (exchange.restoration !== "confirmed") throw new GameTimeError("restoration_failed", "The host did not restore the original pause and scale.", state);
@@ -249,7 +254,13 @@ async function release(exchange: Exchange, lease: Lease) {
 }
 
 async function discover(exchange: Exchange, socket: WebSocket): Promise<Observation> {
-  const version = await exchange.request(socket, { type: "get_version" });
+  let version;
+  try { version = await exchange.request(socket, { type: "get_version" }); }
+  catch (error) {
+    if (error instanceof BridgeRejectionError && error.message === "unsupported")
+      throw new GameTimeError("legacy_bridge", legacy);
+    throw error;
+  }
   if (!record(version) || !Array.isArray(version.capabilities)) throw new GameTimeError("legacy_bridge", legacy);
   const capabilities = version.capabilities;
   if (!capabilities.every(item => typeof item === "string") || new Set(capabilities).size !== capabilities.length)
@@ -336,7 +347,7 @@ export class GameTimeSession {
   private observation?: Observation;
   private lease?: Lease;
   private lastHandle = 0;
-  private lost = false;
+  private loss?: GameTimeFailure;
   private active?: { finished: Promise<void>; abort: AbortController };
   private ordinaryInputs = 0;
   constructor(private readonly transport: Transport) {}
@@ -344,7 +355,7 @@ export class GameTimeSession {
   get ownerSocket() { return this.lease?.socket; }
 
   async ordinaryInput<T>(work: () => Promise<T>): Promise<T> {
-    if (this.lost) throw new GameTimeError("stale_session", stale);
+    if (this.loss) throw new GameTimeError("stale_session", stale);
     if (this.active || this.lease) throw new GameTimeError("busy", busy);
     this.ordinaryInputs++;
     try { return await work(); }
@@ -366,15 +377,21 @@ export class GameTimeSession {
     return this.run(timeoutMs, signal, async exchange => {
       if (command.type === "get_game_time") {
         this.observation = undefined;
-        const socket = await this.transport.connect(exchange.remaining(), signal);
-        const observed = await discover(exchange, socket);
+        let observed = await this.observe(exchange);
         const lease = this.lease;
         if (lease) {
-          if (socket !== lease.socket || !observed.status.owned) this.abandon();
-          else checkState(lease, observed.status);
+          if (observed.socket === lease.socket && observed.status.owned) checkState(lease, observed.status);
+          else {
+            const retired = observed.socket === lease.socket;
+            if (retired) exchange.noteRecovery(lease.status, observed.status);
+            this.abandon(exchange.failure(new GameTimeError("stale_session", stale)));
+            // An expired input owner cannot acquire again. Establish the
+            // observation on the live connection the next acquire will use.
+            if (retired) observed = await this.observe(exchange);
+          }
         }
         this.observation = observed;
-        return this.forClient(observed.status, socket === lease?.socket ? lease : undefined);
+        return this.forClient(observed.status, this.lease);
       }
       if (command.type === "game_time_acquire") {
         const status = await this.acquire(exchange, command);
@@ -410,6 +427,11 @@ export class GameTimeSession {
       ? { ...state, controlId: lease.handle } : state;
   }
 
+  private async observe(exchange: Exchange) {
+    const socket = await this.transport.connect(exchange.remaining(), exchange.signal);
+    return discover(exchange, socket);
+  }
+
   private async acquire(exchange: Exchange, command: Extract<GameTimeCommand, { type: "game_time_acquire" }>) {
     if (this.lease) throw new GameTimeError("busy", busy);
     const seen = this.observation;
@@ -421,7 +443,8 @@ export class GameTimeSession {
     if (before.faulted || before.cleanup === "failed") throw new GameTimeError("host_failed", hints.host_failed!, before);
     if (before.controlled || before.cleanup === "pending") throw new GameTimeError("busy", busy, before);
     if (command.leaseMs > before.maxLeaseMs) throw new GameTimeError("invalid_request", hints.invalid_request!);
-    if (current.capabilities.includes("game_input_lease_v1")) await checkNoHolds(exchange, seen.socket);
+    if (current.capabilities.includes("game_input_lease_v1") && await hasHeldInput(exchange, seen.socket))
+      throw new GameTimeError("busy", "Release this connection's held inputs first.");
     const expires = performance.now() + command.leaseMs;
     exchange.limitToLease(expires);
     const status = await exchange.status(seen.socket, command);
@@ -432,7 +455,7 @@ export class GameTimeSession {
     if (!Number.isSafeInteger(handle)) invalid("MCP game time handle range exhausted.");
     this.lastHandle = handle;
     this.lease = { ...current, handle, status, expires, last: status };
-    this.lost = false;
+    this.loss = undefined;
     return status;
   }
 
@@ -443,10 +466,10 @@ export class GameTimeSession {
     return status;
   }
 
-  private abandon() {
+  private abandon(failure: GameTimeFailure) {
     const socket = this.lease?.socket ?? this.observation?.socket;
     this.lease = this.observation = undefined;
-    this.lost = true;
+    this.loss = failure;
     socket?.close();
   }
 
@@ -465,11 +488,12 @@ export class GameTimeSession {
         failure.diagnostics.status = this.forClient(error.status, this.lease);
       else if (exchange.recovery) failure.diagnostics.status = this.forClient(exchange.recovery, this.lease);
       const rejected = error instanceof BridgeRejectionError && exchange.stage === "awaiting_receipt";
-      const local = error instanceof GameTimeError && !error.status &&
+      const local = !exchange.mutation && error instanceof GameTimeError && !error.status &&
         ["busy", "invalid_request", "invalid_state", "confirmation_required", "unsupported", "stale_session"].includes(error.code);
       if ((!local && !rejected && (this.lease || exchange.bridgeCommandId !== undefined)) ||
-          (this.lease && rejected && ["stale_session", "permission_denied", "host_failed"].includes(error.message))) {
-        this.abandon();
+          (this.lease && rejected && ["stale_session", "permission_denied", "host_failed"].includes(error.message)) ||
+          (rejected && exchange.mutation === "game_time_acquire" && error.message === "invalid_state")) {
+        this.abandon(failure);
       }
       throw failure;
     } finally { this.active = undefined; finish(); }
@@ -483,7 +507,7 @@ export class GameTimeSession {
       const timer = setTimeout(() => active.abort.abort(), 500);
       try { await active.finished; } finally { clearTimeout(timer); }
     }
-    if (this.lost) throw new GameTimeError("stale_session", stale);
+    if (this.loss) throw this.loss;
     if (!this.lease) return;
     return this.call("game_time_release", { controlId: this.lease.handle, timeoutMs: 2000 });
   }
