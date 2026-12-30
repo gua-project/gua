@@ -70,6 +70,13 @@ arguments, settings or a bridge API call. AI-player cannot gain Debug through th
 paths. This is a guarantee about Gua's supplied build and API paths, not arbitrary
 game-defined IPC, code injection, or replacing the application with another build.
 
+The [local Player and time-control pair](game-time-v1.md#local_playtest_v1)
+requires a remote-enabled development or QA native build. The host explicitly
+registers one simulation and supplies a fresh local key. A normal Player bridge
+never starts the second listener. Neither AI-player nor Shipping includes that
+listener, even if the launcher supplies ports and a key. Godot player, off and
+Web exports also disable the adapter entry point.
+
 Final packaging checks purpose/availability/ceiling, actual native build-info,
 managed compile constants and remote handler IL, and hashes of all packaged files.
 Unknown, mismatched, stale or extra files fail closed. Shipping and AI-player

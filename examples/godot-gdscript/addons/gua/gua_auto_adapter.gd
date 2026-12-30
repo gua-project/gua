@@ -331,6 +331,21 @@ func bind_game_time(tick: Callable, tick_us: int, scopes: int, controls: int,
 	return true
 
 
+## Development / QA only. Both sockets share this adapter and its fixed tick.
+## The game opts in explicitly. Ordinary Player and Debug launches are unchanged.
+func start_local_playtest(player_port: int, control_port: int, key: String, tick: Callable,
+		tick_us: int, scopes: int, controls: int, max_ticks := 100, max_lease_ms := 30000,
+		min_scale := 0.1, max_scale := 0.9, paused := false, scale := 1.0) -> bool:
+	if not tick.is_valid() or _game_time_bound or not _ensure_context() or not context.has_method("start_local_playtest"):
+		return false
+	if not context.start_local_playtest(player_port, control_port, key, tick_us, scopes, controls,
+			max_ticks, max_lease_ms, min_scale, max_scale, paused, scale):
+		return false
+	_game_tick = tick
+	_game_time_bound = true
+	return true
+
+
 func set_host_game_time(paused: bool, scale: float) -> bool:
 	return _game_time_bound and context.set_host_game_time(paused, scale)
 

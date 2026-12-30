@@ -4,7 +4,11 @@ extern "C" int gua_runtime_bind_game_time_v1(gua_runtime_t* runtime,
     if (!valid_runtime(runtime)) return GUA_GAME_TIME_INVALID;
     const std::lock_guard lock(runtime->context_mutex);
     if (policy && runtime->observation_profile != GUA_OBSERVATION_PROFILE_DEBUG) return GUA_GAME_TIME_DENIED;
-    return gua_bind_game_time_v1(runtime->context, policy, paused, scale);
+    const int result = gua_bind_game_time_v1(runtime->context, policy, paused, scale);
+#if GUA_RUNTIME_WITH_WS && !GUA_COMPILED_PLAYER_ONLY
+    if (result == GUA_GAME_TIME_OK && !policy) runtime->playtest_simulation = false;
+#endif
+    return result;
 }
 
 extern "C" int gua_runtime_set_host_game_time_v1(gua_runtime_t* runtime, int paused, double scale)
@@ -18,7 +22,11 @@ extern "C" int gua_runtime_consume_game_tick_v1(gua_runtime_t* runtime, gua_game
 {
     if (!valid_runtime(runtime)) return 0;
     const std::lock_guard lock(runtime->context_mutex);
-    if (runtime->observation_profile != GUA_OBSERVATION_PROFILE_DEBUG) return 0;
+    if (runtime->observation_profile != GUA_OBSERVATION_PROFILE_DEBUG
+#if GUA_RUNTIME_WITH_WS && !GUA_COMPILED_PLAYER_ONLY
+        && !runtime->playtest_simulation
+#endif
+    ) return 0;
     return gua_consume_game_tick_v1(runtime->context, tick);
 }
 

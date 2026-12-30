@@ -229,6 +229,14 @@ typedef struct gua_runtime_bridge_options_t {
 /* Zero-initialize before setting size and port. Strings are borrowed only during
  * this call. TLS requires both PEM paths. Stop before (re)starting Network. */
 int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options);
+/* Host-only opt-in for remote-enabled Development/QA. Start a Player inspector
+ * and a separately authenticated loopback game_time_v1 owner on one context.
+ * Requires an already Player-projected runtime and no active bridge. The key
+ * is 32 fresh random bytes encoded as 64 lowercase hex characters. Game input
+ * on either connection is still subject to Player authorization. Stop both
+ * listeners with gua_runtime_stop_inspector_bridge, unbind separately. */
+int gua_runtime_start_local_playtest_v1(gua_runtime_t* runtime, int player_port, int control_port,
+    const char* control_key, const gua_game_time_config_v1_t* policy, int paused, double scale);
 void gua_runtime_stop_inspector_bridge(gua_runtime_t* runtime);
 int gua_runtime_inspector_bridge_running(gua_runtime_t* runtime);
 const char* gua_runtime_inspector_bridge_url(gua_runtime_t* runtime);

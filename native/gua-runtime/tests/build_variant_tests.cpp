@@ -157,6 +157,32 @@ int main(int argc,char** argv) {
     assert(gua_runtime_get_observation_profile(r)==1);
     assert(!gua_runtime_set_observation_profile(r,0));
     if(!remote) assert(!gua_runtime_start_inspector_bridge(r,port));
+    gua_game_time_config_v1_t policy{sizeof(policy), GUA_GAME_TIME_LOGIC, 15, 20000, 10, 5000, .1, .9};
+    auto pair = [&](int control, const char* key) {
+        return gua_runtime_start_local_playtest_v1(r, port, control, key, &policy, 0, 1) != 0;
+    };
+    assert(!pair(port, options.network_key));
+    assert(!pair(port+1, "bad"));
+    policy.tick_us=0;
+    assert(!pair(port+1, options.network_key));
+    assert(!gua_runtime_inspector_bridge_running(r));
+    policy.tick_us=20000;
+    assert(pair(port+1, options.network_key)==network);
+    assert((gua_runtime_inspector_bridge_running(r)!=0)==network);
+    assert(gua_runtime_get_observation_profile(r)==GUA_OBSERVATION_PROFILE_PLAYER);
+    assert(!gua_runtime_create_observe_client(r,GUA_OBSERVATION_PROFILE_DEBUG));
+    gua_game_time_status_v1_t status{sizeof(status)};
+    assert(gua_runtime_game_time_command_v1(r,0,GUA_OBSERVATION_PROFILE_DEBUG,
+        GUA_GAME_TIME_READ,0,0,0,&status)==GUA_GAME_TIME_DENIED);
+    if(network) {
+        assert(!pair(port+2, options.network_key));
+        assert(gua_runtime_set_observation_profile(r,GUA_OBSERVATION_PROFILE_PLAYER));
+        assert(gua_runtime_set_host_game_time_v1(r,0,.5)==GUA_GAME_TIME_OK);
+        gua_runtime_stop_inspector_bridge(r);
+        assert(!pair(port+1, options.network_key)); // the simulation is still registered
+        assert(gua_runtime_bind_game_time_v1(r,nullptr,0,1)==GUA_GAME_TIME_OK);
+        assert(pair(port+1, options.network_key));
+    }
     gua_runtime_destroy(r); environment("");
     std::cout<<info<<"\nvariant acceptance passed\n";
 }
