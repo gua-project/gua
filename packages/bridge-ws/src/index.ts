@@ -16,9 +16,9 @@ import type {
 
 const defaultPort = 8765;
 const port = Number.parseInt(Bun.env.GUA_BRIDGE_PORT ?? Bun.argv[2] ?? `${defaultPort}`, 10);
-type GuaInspectorResult = GuaUiTree | GuaWorldObjectTree | GuaLogEntry[] | GuaScreenshot | GuaClockStatus | GuaContextStatus | GuaGameInputActions | GuaGameInputState | { requestId: number } | { completed: boolean; succeeded?: boolean; errorCode?: number } | null;
+type GuaInspectorResult = GuaUiTree | GuaWorldObjectTree | GuaLogEntry[] | GuaScreenshot | GuaClockStatus | GuaContextStatus | GuaGameInputActions | GuaGameInputState | { requestId: number } | { completed: false } | { completed: true; requestId: number; succeeded: boolean; errorCode: number } | null;
 
-export function handleMessage(message: string | Buffer, target: DemoRuntime = runtime): GuaInspectorResponse {
+export function handleMessage(message: string | Buffer, target: DemoRuntime = runtime, owner: object = target): GuaInspectorResponse {
   if (typeof message !== "string") {
     return { id: 0, ok: false, error: "Expected a JSON text message." };
   }
@@ -61,7 +61,7 @@ export function handleMessage(message: string | Buffer, target: DemoRuntime = ru
           ok(command.id, target.findGameInputActions(selector));
       }
       case "get_game_input_state": return ok(command.id, target.getGameInputState());
-      case "poll_game_input": return ok(command.id, { completed: true, succeeded: true, errorCode: 0 });
+      case "poll_game_input": return ok(command.id, target.pollGameInput(command.requestId, owner));
       case "poll_events":
         return ok(command.id, null);
       case "click_node":
@@ -90,7 +90,7 @@ export function handleMessage(message: string | Buffer, target: DemoRuntime = ru
       case "pointer_move": case "pointer_button_down": case "pointer_button_up": case "pointer_wheel":
       case "gamepad_button_down": case "gamepad_button_up": case "set_gamepad_axis": case "reset_gamepad":
       case "text_input": case "release_all_game_inputs":
-        return ok(command.id, target.performGameInput(command));
+        return ok(command.id, target.performGameInput(command, owner));
     }
   } catch (error) {
     return { id: command.id, ok: false, error: (error as Error).message };
@@ -144,6 +144,7 @@ export class DemoRuntime {
     { sequence: 2, level: "debug", message: "Serving Gua protocol snapshots over WebSocket." },
   ];
   private nextGameInputRequestId = 1;
+  private readonly inputResults = new WeakMap<object, Set<number>>();
   private heldGameInputs: GuaGameInputState["held"] = [];
 
   constructor(private readonly monotonicNow: () => number = () => performance.now()) {}
@@ -254,7 +255,11 @@ export class DemoRuntime {
     return { ...map, count: Math.min(matches.length, limit), truncated: matches.length > limit, actions: matches.slice(0, limit) };
   }
   getGameInputState(): GuaGameInputState { return { schemaVersion: 1, held: [...this.heldGameInputs] }; }
-  performGameInput(command: GameInputCommandInput): { requestId: number } {
+  pollGameInput(requestId: number, owner: object = this): GuaInspectorResult {
+    return this.inputResults.get(owner)?.delete(requestId)
+      ? { completed: true, requestId, succeeded: true, errorCode: 0 } : { completed: false };
+  }
+  performGameInput(command: GameInputCommandInput, owner: object = this): { requestId: number } {
     const requestId = this.nextGameInputRequestId++;
     if (command.type === "release_all_game_inputs") this.heldGameInputs = [];
     else if (command.type === "set_game_input_action" || command.type === "key_down" || command.type === "pointer_button_down" || command.type === "gamepad_button_down" || command.type === "set_gamepad_axis") {
@@ -262,6 +267,10 @@ export class DemoRuntime {
       this.heldGameInputs = [...this.heldGameInputs.filter((held) => held.target !== target), { kind: 1, target, deviceIndex: "gamepadIndex" in command ? command.gamepadIndex ?? 0 : 0, value: "value" in command ? command.value : true, remainingLeaseMs: "leaseMs" in command ? command.leaseMs ?? 5000 : 5000 }];
     }
     this.log("info", `game_input(${command.type})`);
+    const results = this.inputResults.get(owner) ?? new Set<number>();
+    if (results.size === 256) results.delete(results.values().next().value!);
+    results.add(requestId);
+    this.inputResults.set(owner, results);
     return { requestId };
   }
 
@@ -386,7 +395,7 @@ if (import.meta.main) {
         runtime.log("info", "Inspector connected.");
       },
       message(socket, message) {
-        const response = handleMessage(message);
+        const response = handleMessage(message, runtime, socket);
         socket.send(JSON.stringify(response));
       },
       close() {

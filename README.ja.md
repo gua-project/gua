@@ -287,6 +287,8 @@ AI の判断待ちにキャラクターを止めたい場合は、その更新�
 Godot・Unity・Stride で UI の観測を続けたまま、入力を適用して 10 tick 進め、
 座標を確認してから入力を解除したり、0.5 倍速で再開したりできます。
 ホストが対応範囲と操作を明示した Debug セッションで利用できます。
+[通常の MCP での操作例](packages/mcp/README.md#固定-tick-でゲームを進める)では、
+Playtest を使わずに、同じ `gui-mcp` セッションから Godot サンプルを操作します。
 
 ### Semantic Game ActionとRaw Input
 
@@ -602,6 +604,14 @@ clock_install
 clock_pause
 clock_run_for
 clock_resume
+get_game_time
+game_time_acquire
+game_time_pause
+game_time_resume
+game_time_step
+game_time_slow
+game_time_normal
+game_time_release
 start_recording
 stop_recording
 save_recording

@@ -5,9 +5,16 @@ import { runGuaMcpServer } from "./index.js";
 const command = Bun.argv[2] ?? "mcp";
 
 if (command === "mcp") {
-  await runGuaMcpServer().catch((error) => {
+  const shutdown = new AbortController();
+  const stop = () => shutdown.abort();
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  await runGuaMcpServer({ signal: shutdown.signal }).catch((error) => {
     process.stderr.write(`[gui-mcp] error: ${(error as Error).message}\n`);
     process.exitCode = 1;
+  }).finally(() => {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
   });
 } else if (command === "--help" || command === "-h" || command === "help") {
   process.stdout.write(`Usage:

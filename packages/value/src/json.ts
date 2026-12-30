@@ -48,3 +48,19 @@ export function exactInteger(text: string, path: string): number {
   if (digits.length === 16 && digits > "9007199254740991") throw new ValueError("range", path);
   return Number(m[1] + digits);
 }
+
+/** Reject duplicate fields and integers that would silently round in JSON.parse. */
+export function parseWireJson(text: string): unknown {
+  function decode(value: unknown): unknown {
+    if (value instanceof NumericToken) {
+      const n = Number(value.text);
+      if (!Number.isFinite(n)) throw new ValueError("non_finite", "$");
+      return Number.isInteger(n) ? exactInteger(value.text, "$") : n;
+    }
+    if (Array.isArray(value)) return value.map(decode);
+    if (value && typeof value === "object")
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item)]));
+    return value;
+  }
+  return decode(parseJson(text));
+}

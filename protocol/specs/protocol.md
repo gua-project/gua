@@ -688,6 +688,11 @@ MCP tools:
 - `wait_for_node`: polls `get_ui_tree` until a node id appears
 - `get_screenshot`: returns the latest screenshot payload
 - `get_logs`: returns ordered runtime logs
+- [Fixed simulation tools](../../packages/mcp/README.md#fixed-simulation-ticks) use
+  `get_game_time`, `game_time_acquire`, `game_time_pause`, `game_time_resume`,
+  `game_time_step`, `game_time_slow`, `game_time_normal` and `game_time_release`.
+  The MCP control handle is scoped to the acquiring server session. The bridge
+  receives the native control ID on the original game input connection.
 - `get_diagnostics`: returns the versioned best-effort diagnostics snapshot
 - `get_version`: returns `version.schema.json` for the components actually loaded. `godotPluginVersion` is retained for compatibility and is `null` outside Godot. Engine integrations publish their versions in the additive `adapterVersions` map (for example, `{"unity":"0.5.0"}`). Capability IDs are stable public identifiers; new IDs are additive.
 - `start_recording`, `stop_recording`, `save_recording`: manage a client-local recording session and persist a recording v1 document

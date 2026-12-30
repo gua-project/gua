@@ -3,7 +3,9 @@ import { isIP } from "node:net";
 import { readFileSync } from "node:fs";
 import { spatialTools, spatialBatchArguments, type GuaSpatialAdvertisement, type GuaSpatialBatch, type GuaSpatialBatchResult } from "gua-world-tools";
 import { isSpatialBatchResult } from "./spatial-result.js";
-import { matchesUiCompletion, ObserveWireRejectionError, decodeObserveWireResponse, observeTools, observeSubscriptionId, parseObserveTransport } from "gua-value-tools";
+import { matchesUiCompletion, ObserveWireRejectionError, decodeObserveWireResponse, observeTools, observeSubscriptionId, parseObserveTransport, parseWireJson } from "gua-value-tools";
+import { GameTimeError, gameTimeTools, isGameTimeTool } from "./game-time-contract.js";
+import { BridgeRejectionError, GameTimeFailure, GameTimeSession, type TimeWireCommand } from "./game-time.js";
 
 import {
   guaPhysicalKeyboardCodes,
@@ -139,7 +141,6 @@ export class GuaActionOutcomeError extends Error {
   }
 }
 
-class BridgeRejectionError extends Error {}
 interface GuaActionEvent {
   requestId: number;
   action: number;
@@ -161,6 +162,7 @@ interface GuaContextStatus {
 type BridgeResult = unknown;
 
 export interface GuaMcpServerOptions {
+  signal?: AbortSignal;
   bridgeUrl?: string;
   bridgeKey?: string;
   bridgeCaFile?: string;
@@ -171,6 +173,7 @@ const defaultBridgeUrl = "ws://127.0.0.1:8765";
 const clockPauseResponseTimeoutMs = 11_000;
 
 export const guaMcpTools = [
+  ...gameTimeTools.map(tool => tool.name),
   "get_spatial_info", "query_spatial_batch",
   "get_observe_snapshot", "subscribe_observations", "poll_observations", "unsubscribe_observations",
   "get_ui_tree",
@@ -228,6 +231,7 @@ export const guaMcpTools = [
 export type GuaMcpTool = (typeof guaMcpTools)[number];
 
 export const guaMcpToolDefinitions: readonly McpTool[] = [
+  ...gameTimeTools,
   ...spatialTools,
   ...observeTools,
   ...guaWebMcpToolDefinitions.map(toMcpToolDefinition),
@@ -404,19 +408,36 @@ export async function runGuaMcpServer(options: GuaMcpServerOptions = {}): Promis
   let pending = "";
   const decoder = new TextDecoder();
   const requestState: McpRequestState = { active: new Map(), tasks: new Set() };
+  const reader = Bun.stdin.stream().getReader();
+  const stop = () => {
+    for (const controller of requestState.active.values()) controller.abort();
+    void reader.cancel();
+  };
+  options.signal?.addEventListener("abort", stop, { once: true });
   try {
-    for await (const chunk of Bun.stdin.stream()) {
-      pending += decoder.decode(chunk, { stream: true });
+    while (!options.signal?.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
       pending = await drainPendingLines(pending, bridge, automation, requestState);
     }
 
     pending += decoder.decode();
     const finalLine = pending.trim();
-    if (finalLine.length > 0) {
+    if (finalLine.length > 0 && !options.signal?.aborted) {
       await handleLine(finalLine, bridge, automation, requestState);
     }
-    await Promise.allSettled([...requestState.tasks]);
   } finally {
+    options.signal?.removeEventListener("abort", stop);
+    reader.releaseLock();
+    try {
+      const status = await bridge.gameTime.shutdown();
+      if (status) writeLog("info", `Game time shutdown: cleanup=${status.cleanup}, restored=${status.restored}.`);
+    } catch (error) {
+      const evidence = error instanceof GameTimeFailure ? error.diagnostics : {};
+      writeLog("error", `Game time shutdown: input cleanup=${evidence.inputCleanup ?? "unconfirmed"}, time restoration=${evidence.timeRestoration ?? "unconfirmed"}.`);
+    }
+    await Promise.allSettled([...requestState.tasks]);
     bridge.close();
   }
 }
@@ -462,6 +483,16 @@ async function handleLine(line: string, bridge: GuaBridgeClient, automation: Gua
       error: jsonRpcError(-32600, "Invalid JSON-RPC request."),
     });
     return;
+  }
+
+  if (request.method === "tools/call" && isRecord(request.params) && typeof request.params.name === "string" &&
+      isGameTimeTool(request.params.name)) {
+    try { parseWireJson(line); }
+    catch {
+      if (request.id !== undefined) writeResponse({ jsonrpc: "2.0", id: request.id,
+        result: textResult({ code: "invalid_request", error: "Invalid or duplicate game time fields." }, true) });
+      return;
+    }
   }
 
   if (request.id === undefined) {
@@ -544,11 +575,16 @@ async function callTool(params: unknown, bridge: GuaBridgeClient, automation: Gu
   }
 
   try {
+    if (isGameTimeTool(name))
+      return textResult(await bridge.gameTime.call(name, params.arguments === undefined ? {} : params.arguments, signal));
     if (observeTools.some(tool => tool.name === name) && params.arguments !== undefined && !isRecord(params.arguments)) throw new Error("Invalid Observe arguments.");
-    const result = await executeTool(name, isRecord(params.arguments) ? params.arguments : {}, bridge, automation, signal);
+    const run = () => executeTool(name, isRecord(params.arguments) ? params.arguments : {}, bridge, automation, signal);
+    const result = await (name === "replay_recording" ? bridge.gameTime.ordinaryInput(run) : run());
     return textResult(result);
   } catch (error) {
     if (error instanceof GuaActionOutcomeError) return textResult(error.diagnostics(), true);
+    if (error instanceof GameTimeFailure) return textResult(error.diagnostics, true);
+    if (error instanceof GameTimeError) return textResult({ error: error.message, code: error.code, outcome: "not_sent", requestSent: false }, true);
     return textResult({ error: (error as Error).message }, true);
   }
 }
@@ -765,7 +801,7 @@ async function runTest(
   return { ok: true, steps: results };
 }
 
-type GameInputCommandInput =
+export type GameInputCommandInput =
   | { type: "press_game_input_action"; actionId: string; confirmed?: boolean }
   | { type: "set_game_input_action"; actionId: string; value: unknown; leaseMs?: number; confirmed?: boolean; sensitive?: boolean; secretKey?: string }
   | { type: "release_game_input_action"; actionId: string }
@@ -799,6 +835,24 @@ async function performGameInput(
   timeoutMs = 10000,
   signal?: AbortSignal,
 ): Promise<{ ok: true; requestId: number; completion: GameInputCompletion }> {
+  const ordinary = () => ordinaryGameInput(bridge, input, timeoutMs, signal);
+  const completion = bridge.gameTime ? await bridge.gameTime.input(input, timeoutMs, signal, ordinary) : await ordinary();
+  if (!completion.succeeded) throw new Error(`Gua game input ${input.type} failed with error ${completion.errorCode}.`);
+  const recordedArguments = { ...input } as Record<string, unknown>;
+  delete recordedArguments.type;
+  delete recordedArguments.secretKey;
+  automation?.recordGameInput({
+    operation: input.type,
+    requestId: completion.requestId,
+    arguments: compactResult({ ...recordedArguments, value: "sensitive" in input && input.sensitive ? undefined : "value" in input ? input.value : undefined,
+      text: "sensitive" in input && input.sensitive ? undefined : "text" in input ? input.text : undefined }),
+    sensitive: "sensitive" in input && input.sensitive === true,
+    secretKey: "secretKey" in input ? input.secretKey : undefined,
+  });
+  return { ok: true, requestId: completion.requestId, completion };
+}
+
+async function ordinaryGameInput(bridge: GuaBridgeClient, input: GameInputCommandInput, timeoutMs: number, signal?: AbortSignal) {
   if (input.type === "press_game_input_action" || input.type === "set_game_input_action") {
     const snapshot = await findGameInputActionSnapshot(bridge, input.actionId);
     if (!isRecord(snapshot) || !Array.isArray(snapshot.actions)) throw new Error("Gua returned an invalid game input action map.");
@@ -809,23 +863,14 @@ async function performGameInput(
   }
   throwIfAborted(signal);
   const receipt = await bridge.performGameInput(input);
+  if (!Number.isSafeInteger(receipt?.requestId) || receipt.requestId <= 0) throw new Error("Invalid game input receipt.");
   const completion = await bridge.waitForGameInput(receipt.requestId, timeoutMs);
-  if (!completion.succeeded) throw new Error(`Gua game input ${input.type} failed with error ${completion.errorCode}.`);
-  const recordedArguments = { ...input } as Record<string, unknown>;
-  delete recordedArguments.type;
-  delete recordedArguments.secretKey;
-  automation?.recordGameInput({
-    operation: input.type,
-    requestId: receipt.requestId,
-    arguments: compactResult({ ...recordedArguments, value: "sensitive" in input && input.sensitive ? undefined : "value" in input ? input.value : undefined,
-      text: "sensitive" in input && input.sensitive ? undefined : "text" in input ? input.text : undefined }),
-    sensitive: "sensitive" in input && input.sensitive === true,
-    secretKey: "secretKey" in input ? input.secretKey : undefined,
-  });
-  return { ok: true, requestId: receipt.requestId, completion };
+  if (completion.requestId !== receipt.requestId || completion.completed !== true || typeof completion.succeeded !== "boolean")
+    throw new Error("Invalid game input completion.");
+  return completion;
 }
 
-interface GameInputCompletion { completed: true; requestId: number; succeeded: boolean; errorCode: number }
+export interface GameInputCompletion { completed: true; requestId: number; succeeded: boolean; errorCode: number }
 
 interface SemanticActionInput {
   action: Exclude<RecordedAction, "game_input">;
@@ -1118,6 +1163,10 @@ function openBridgeSocket(url: string, ca?: string): WebSocket {
 }
 
 export class GuaBridgeClient {
+  readonly gameTime = new GameTimeSession({
+    connect: (ms, signal) => this.connectForRequest("get_version", ms, signal),
+    request: (command, ms, signal, socket, sent) => this.request(command, ms, signal, socket, sent, true),
+  });
   async spatialInfo(signal?: AbortSignal): Promise<GuaSpatialAdvertisement> {
     return this.request({ type: "get_spatial_info" }, this.requestTimeoutMs, signal);
   }
@@ -1193,7 +1242,7 @@ export class GuaBridgeClient {
     }
   }
 
-  async getUiTree(ownerSocket?: WebSocket): Promise<GuaUiTree> {
+  async getUiTree(ownerSocket = this.gameTime.ownerSocket): Promise<GuaUiTree> {
     return this.request<GuaUiTree>({ type: "get_ui_tree" }, this.requestTimeoutMs, undefined, ownerSocket);
   }
 
@@ -1291,7 +1340,9 @@ export class GuaBridgeClient {
   async findGameInputActions(selector: Omit<Extract<BridgeCommandInput, { type: "find_game_input_actions" }>, "type">): Promise<unknown> {
     return this.request({ type: "find_game_input_actions", ...selector });
   }
-  async getGameInputState(): Promise<unknown> { return this.request({ type: "get_game_input_state" }); }
+  async getGameInputState(): Promise<unknown> {
+    return this.request({ type: "get_game_input_state" }, this.requestTimeoutMs, undefined, this.gameTime.ownerSocket);
+  }
   async performGameInput(input: GameInputCommandInput): Promise<GuaActionReceipt> {
     return this.request<GuaActionReceipt>(input as BridgeCommandInput);
   }
@@ -1408,7 +1459,7 @@ export class GuaBridgeClient {
   }
 
   private async request<T>(command: BridgeCommandInput, timeoutMs = this.requestTimeoutMs,
-    signal?: AbortSignal, ownerSocket?: WebSocket, onSent?: (socket: WebSocket, id: number) => void): Promise<T> {
+    signal?: AbortSignal, ownerSocket?: WebSocket, onSent?: (socket: WebSocket, id: number) => void, strict = false): Promise<T> {
     throwIfAborted(signal);
     const deadline = Date.now() + timeoutMs;
     const socket = ownerSocket ?? await this.connectForRequest(command.type, timeoutMs, signal);
@@ -1440,6 +1491,7 @@ export class GuaBridgeClient {
       };
 
       this.pending.set(id, {
+        strict,
         observeOperation: ["get_observe_snapshot", "subscribe_observations", "poll_observations", "unsubscribe_observations"].includes(command.type) ? command.type : undefined,
         resolve: (value) => {
           signal?.removeEventListener("abort", aborted);
@@ -1601,7 +1653,7 @@ export class GuaBridgeClient {
       return;
     }
 
-    if (!("id" in response)) {
+    if (!isRecord(response) || !("id" in response)) {
       return;
     }
 
@@ -1613,7 +1665,16 @@ export class GuaBridgeClient {
     clearTimeout(pending.timeoutId);
     this.pending.delete(response.id);
 
-    if (pending.observeOperation) {
+    if (pending.strict) {
+      try {
+        const wire = parseWireJson(data);
+        if (isRecord(wire) && wire.id === response.id && Object.keys(wire).length === 3) {
+          if (wire.ok === true && Object.hasOwn(wire, "result")) return pending.resolve(wire.result);
+          if (wire.ok === false && typeof wire.error === "string") return pending.reject(new BridgeRejectionError(wire.error));
+        }
+      } catch { /* Never include the raw response in diagnostics. */ }
+      pending.reject(new GameTimeError("invalid_response", "Invalid game time transport response."));
+    } else if (pending.observeOperation) {
       try { pending.resolve(decodeObserveWireResponse(data, response.id, pending.observeOperation)); }
       catch (error) {
         pending.reject(error instanceof ObserveWireRejectionError ? error : new Error("Invalid Observe transport response."));
@@ -1636,6 +1697,7 @@ export class GuaBridgeClient {
 }
 
 type BridgeCommandInput =
+  | TimeWireCommand
   | { type: "get_spatial_info" }
   | { type: "query_spatial_batch"; batch: GuaSpatialBatch }
   | { type: "poll_spatial_batch" | "cancel_spatial_batch"; batchId: number }
@@ -1675,6 +1737,7 @@ function filter(value: boolean | undefined): number { return value === undefined
 type BridgeCommand = BridgeCommandInput & { id: number };
 
 interface PendingRequest {
+  strict: boolean;
   observeOperation?: string;
   resolve(value: unknown): void;
   reject(reason: Error): void;
