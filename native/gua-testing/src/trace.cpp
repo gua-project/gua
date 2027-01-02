@@ -538,6 +538,7 @@ Result gua_testing_trace::observations(const Json& command)
             blob(step, observation, true, &metadata);
             if (available && first) {
                 initial.source = text(publication, "sourceId");
+                initial.binding = std::move(projection.binding);
                 initial.epoch = numeric<uint64_t>(command.at("data").at("document").at("sessionEpoch"));
                 initial.sequence = projection.sequence;
                 intervals.emplace(interval_id, std::move(initial));

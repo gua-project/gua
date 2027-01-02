@@ -1,4 +1,5 @@
 #include <gua/testing_client.hpp>
+#include "../src/observe_reply.hpp"
 #include <cassert>
 #include <future>
 #include <thread>
@@ -14,8 +15,55 @@ static void publish(gua_context_t* context, bool visible, bool ambiguous = false
     gua_end_frame(context);
 }
 
+static void check_network_observations()
+{
+    using namespace gua::test_detail;
+    const auto version = parse(R"({"type":"get_version"})");
+    const auto get = parse(R"({"type":"get_observe_snapshot"})");
+    const auto subscribe = parse(R"({"type":"subscribe_observations"})");
+    const auto poll = parse(R"({"type":"poll_observations","subscriptionId":7})");
+    const auto advertisement = parse(R"({"capabilities":["observe_v1","network_playtest_v1"]})");
+    auto snapshot = parse(R"({"document":{"kind":"snapshot","profile":"player","schemaVersion":1,"sourceId":"game",
+        "sessionEpoch":7,"sequence":1,"revision":1,"uiFrame":1,"uiRevision":1,"worldFrame":0,"worldRevision":0,
+        "entries":[]},"catalogs":[],"networkPlaytest":{"role":"player","deviceId":"abcd0123-1234-5678-9012-1234567890ab",
+        "instanceId":"cccccccccccccccccccccccccccccccc"}})");
+    auto rejects = [](observe_reply::Subscriptions state, const Json& command, const Json& reply, bool auth = true) {
+        try { state.verify(command, reply, auth); }
+        catch (const Failure&) { return; }
+        assert(false && "inconsistent Network Playtest binding accepted");
+    };
+    rejects({}, version, advertisement, false);
+    rejects({}, get, snapshot);
+    observe_reply::Subscriptions player;
+    player.verify(version, advertisement, true);
+    for (const auto& key : {"deviceId", "instanceId", "role", "unexpected"}) {
+        auto malformed = snapshot;
+        malformed.fields["networkPlaytest"].fields[key] = str("control");
+        rejects(player, get, malformed);
+    }
+    auto legacy = snapshot;
+    legacy.fields.erase("networkPlaytest");
+    rejects(player, get, legacy);
+    legacy.fields["document"].fields["profile"] = str("debug");
+    observe_reply::Subscriptions{}.verify(get, legacy, false);
+    legacy.fields["networkPlaytest"] = snapshot.at("networkPlaytest");
+    rejects(player, get, legacy);
+    player.verify(get, snapshot, true);
+    player.verify(subscribe, obj({{"subscriptionId", num(7)}, {"snapshot", snapshot}}), true);
+    auto& doc = snapshot.fields["document"].fields;
+    doc.erase("entries");
+    doc["events"] = arr();
+    doc["kind"] = str("changes");
+    doc["status"] = str("ok");
+    player.verify(poll, snapshot, true);
+    rejects(player, version, parse(R"({"capabilities":["observe_v1"]})"));
+    snapshot.fields["networkPlaytest"].fields["instanceId"] = str(std::string(32, 'd'));
+    rejects(player, poll, snapshot);
+}
+
 int main()
 {
+    check_network_observations();
     std::unique_ptr<gua_context_t, decltype(&gua_destroy_context)> ctx(gua_create_context(), gua_destroy_context);
     auto* context = ctx.get();
     auto client = Client::local(context);

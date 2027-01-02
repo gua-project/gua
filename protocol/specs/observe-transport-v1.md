@@ -31,6 +31,8 @@ OPEN-03のSnapshot+cursorはnativeの原子的subscribeを使用する。切断�
 `document` と `catalogs` に加えて `networkPlaytest` を必ず一つ含める。
 本文と変更イベントの `profile` は両側とも `player`。この外枠を Planner に公開しない。
 通常の MCP は観測側の外枠を検証してから本文とカタログだけを返す。WebMCP のページ内ポートではこの外枠を拒否する。
+独自の WebMCP アダプターにも同じ制限が適用される。
+[Testing ABI](testing-abi-v1.md) と MCP は同じ接続上の端末・起動・役割の変更を拒否する。
 
 | フィールド | 意味 |
 | --- | --- |

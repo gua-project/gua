@@ -4,7 +4,7 @@
 
 namespace gua::test_detail::trace_observe {
 struct Interval {
-    std::string source = "unconfirmed", broken;
+    std::string source = "unconfirmed", broken, binding;
     uint64_t epoch = 0, sequence = 0;
 };
 
@@ -27,14 +27,14 @@ inline Json host(const Json& normalized)
 
 struct Projection {
     Json publication = {}, rows = arr();
-    std::string availability = "failed";
+    std::string availability = "failed", binding;
     uint64_t sequence = 0;
 
     void prepare(const Json& data, const Redaction& redaction, const std::string& profile,
                  const Interval& interval, bool start, bool poll)
     {
         // Validate the complete reply before writing even its first change.
-        observe_reply::envelope(data, poll);
+        binding = observe_reply::envelope(data, poll);
         const auto& document = data.at("document");
         require(text(document, "profile") == profile);
         require(dump(redaction.apply(data)) == dump(data));
@@ -51,7 +51,7 @@ struct Projection {
         publication = std::move(metadata);
         sequence = numeric<uint64_t>(document.at("sequence"));
         if (start) { availability = "available"; return; }
-        if (text(document, "sourceId") != interval.source ||
+        if (binding != interval.binding || text(document, "sourceId") != interval.source ||
             numeric<uint64_t>(document.at("sessionEpoch")) != interval.epoch ||
             (poll && text(document, "status") == "stale_session")) {
             availability = "stale";

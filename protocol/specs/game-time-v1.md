@@ -104,7 +104,7 @@ MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しな�
    制御側は Debug 観測、リセット、仮想時計の操作を提供しない。
    Player の画面取得は既定で無効。開発者が公開を許可したゲーム画面に限り、待受開始前に
    `gua_runtime_set_player_screenshot_enabled(runtime, 1)` を呼ぶ。
-   Godot では `ui.attach` の後に `ui.context.set_player_screenshot_enabled(true)` の成功を確認する。
+   Godot では `ui.attach` の後に `ui.set_player_screenshot_enabled(true)` の成功を確認する。
    画面に秘密や非公開の計測値を描かない。外部への映像送信は別途実行者の許可を必要とする。
 5. 毎回の起動で同一ペア専用の公開 ID を生成する。再接続で制御権を移譲しない。
    応答喪失後のクライアントは操作を再送せず、元の端末・両ビルド・起動 ID・ソース・世代と

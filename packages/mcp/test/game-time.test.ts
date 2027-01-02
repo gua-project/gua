@@ -126,7 +126,7 @@ test("missing capability is diagnostic only, even if a read succeeds", async () 
   } finally { f.stop(); }
 });
 
-test("MCP only returns Player data from a network Playtest observation", async () => {
+test.each(["deviceId", "instanceId"] as const)("MCP only returns Player data until the connection changes %s", async field => {
   const f = fixture();
   try {
     f.state.capabilities = ["observe_v1", "network_playtest_v1"];
@@ -146,6 +146,10 @@ test("MCP only returns Player data from a network Playtest observation", async (
     const opened = await f.call("subscribe_observations");
     expect(opened.snapshot).toEqual(snapshot);
     expect(await f.call("poll_observations", { subscriptionId: opened.subscriptionId })).toEqual(changes);
+    networkPlaytest[field] = field === "deviceId" ? "bbbb0123-1234-5678-9012-1234567890ab" : "b".repeat(32);
+    const failure = await f.call("poll_observations", { subscriptionId: opened.subscriptionId }, true);
+    expect(JSON.stringify(failure)).not.toContain(networkPlaytest[field]);
+    await until(() => f.closed() === 1);
   } finally { f.stop(); }
 });
 

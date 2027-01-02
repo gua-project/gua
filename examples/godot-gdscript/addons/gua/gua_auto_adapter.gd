@@ -346,6 +346,12 @@ func start_local_playtest(player_port: int, control_port: int, key: String, tick
 	return true
 
 
+## Opt in only if the entire rendered viewport is public Player data.
+## Desktop exports may defer creation of the native context until here.
+func set_player_screenshot_enabled(enabled: bool) -> bool:
+	return _ensure_context() and context.has_method("set_player_screenshot_enabled") and context.set_player_screenshot_enabled(enabled)
+
+
 func start_network_playtest(bind_ipv4: PackedByteArray, player_port: int, player_key: String,
 		control_port: int, control_key: String, device_id: String, tick: Callable, tick_us: int,
 		scopes: int, controls: int, max_ticks := 100, max_lease_ms := 30000, min_scale := 0.1,

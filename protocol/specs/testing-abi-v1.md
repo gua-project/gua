@@ -107,6 +107,13 @@ The client drives a single WebSocket upgrade, sends the key as its first text
 message and requires the sole field `type: authenticated` in a text response
 of at most 256 bytes. Never follow redirects, reconnect or downgrade.
 
+On a [Network Playtest](game-time-v1.md#network_playtest_v1) stream, read
+`get_version` before Observe. The Testing client requires `network_playtest_v1`
+and `observe_v1`, checks the role against the time capability, and pins the
+device and instance across snapshots, subscriptions and polls. Ordinary
+connections reject the extra binding. A Trace interval checks continuity of
+that binding in memory and omits it from the recorded observation.
+
 `gua_testing_stream_take_v1` blocks until a positive byte count to write
 (copied into the caller buffer), a negative count indicating the maximum
 bytes to read, or zero for closed. Complete each nonzero transfer once with

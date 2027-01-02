@@ -73,8 +73,41 @@ static void check_capture(const std::string& mode)
     assert(blobs == 3);
 }
 
+static void check_network_interval()
+{
+    Trace trace(root, R"({"profile":"player","savePolicy":"always"})");
+    const auto step = trace.begin("mark", "network").text();
+    auto data = parse(R"({"document":{"kind":"snapshot","profile":"player","schemaVersion":1,"sourceId":"game",
+        "sessionEpoch":7,"sequence":1,"revision":1,"uiFrame":1,"uiRevision":1,"worldFrame":0,"worldRevision":0,
+        "entries":[]},"catalogs":[],"networkPlaytest":{"role":"player","deviceId":"abcd0123-1234-5678-9012-1234567890ab",
+        "instanceId":"cccccccccccccccccccccccccccccccc"}})");
+    auto command = obj({{"op", str("observeInterval")}, {"kind", str("start")}, {"stepId", str(step)},
+                        {"reason", str("before")}, {"data", data}});
+    auto opened = parse(trace.write(dump(command)).json().c_str());
+    assert(text(opened, "availability") == "available");
+    command.fields["intervalId"] = opened.at("intervalId");
+    command.fields["kind"] = str("poll");
+    auto& doc = command.fields["data"].fields["document"].fields;
+    doc.erase("entries");
+    doc["events"] = arr();
+    doc["kind"] = str("changes");
+    doc["status"] = str("ok");
+    assert(text(parse(trace.write(dump(command)).json().c_str()), "availability") == "available");
+    command.fields["data"].fields["networkPlaytest"].fields["instanceId"] = str(std::string(32, 'd'));
+    assert(text(parse(trace.write(dump(command)).json().c_str()), "availability") == "stale");
+    trace.end(step, "failed").require_success();
+    trace.complete("failed").require_success();
+    for (const auto& file : fs::recursive_directory_iterator(root / trace.id())) {
+        if (!file.is_regular_file()) continue;
+        const auto content = read(file.path());
+        assert(content.find("networkPlaytest") == content.npos && content.find("abcd0123") == content.npos &&
+            content.find(std::string(32, 'c')) == content.npos);
+    }
+}
+
 int main()
 {
+    check_network_interval();
     assert(trace_hash("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     assert(trace_hash(std::string(1000000, 'a')) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
     for (std::string mode : {"recent", "streaming"}) {

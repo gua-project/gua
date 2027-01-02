@@ -1,6 +1,8 @@
 #pragma once
 #include "internal.hpp"
+#include "../../gua-core/src/playtest_identity.hpp"
 #include "gua/value.h"
+#include <algorithm>
 
 namespace gua::test_detail::observe_reply {
 // A malformed successful reply has the same cursor uncertainty as a lost
@@ -53,11 +55,20 @@ inline void metadata(const Json& doc)
         numeric<uint64_t>(doc.at(key));
 }
 
-inline void envelope(const Json& result, bool changes)
+// The optional public binding belongs to the transport, never the document.
+// Return its canonical representation for continuity checks only.
+inline std::string envelope(const Json& result, bool changes)
 {
-    allow(result, {"document", "catalogs"});
+    allow(result, {"document", "catalogs", "networkPlaytest"});
     const auto& doc = field(result, "document", Json::object);
     metadata(doc);
+    const auto* pair = find(result, "networkPlaytest");
+    if (pair) {
+        allow(*pair, {"deviceId", "instanceId", "role"});
+        const auto role = text(*pair, "role");
+        require(text(doc, "profile") == "player" && (role == "player" || role == "control") &&
+            playtest::valid_device(text(*pair, "deviceId")) && playtest::valid_instance(text(*pair, "instanceId")));
+    }
     require(text(doc, "kind") == (changes ? "changes" : "snapshot"));
     const auto& rows = field(doc, changes ? "events" : "entries", Json::array).items;
     const auto& catalogs = field(result, "catalogs", Json::array).items;
@@ -110,6 +121,7 @@ inline void envelope(const Json& result, bool changes)
             sample(row, catalog, "value", "status", "error");
         }
     }
+    return pair ? dump(*pair) : std::string{};
 }
 
 // Call after envelope(). A successful empty poll must leave the cursor
@@ -144,25 +156,49 @@ class Subscriptions {
         }
     };
     std::map<uint64_t, Cursor> cursors;
+    std::optional<std::string> role, binding;
+
+    void observe(const Json& result, bool changes)
+    {
+        const auto current = envelope(result, changes);
+        if (!role) role = "";
+        if (role->empty()) require(current.empty());
+        else require(!current.empty() && text(result.at("networkPlaytest"), "role") == *role);
+        if (!binding) binding = current;
+        require(*binding == current);
+    }
 
 public:
-    void verify(const Json& command, const Json& result)
+    void verify(const Json& command, const Json& result, bool authenticated)
     {
         const auto type = text(command, "type");
-        if (type == "subscribe_observations") {
+        if (type == "get_version") {
+            const auto* capabilities = find(result, "capabilities");
+            const auto has = [&](const char* feature) {
+                return capabilities && capabilities->type == Json::array &&
+                    std::any_of(capabilities->items.begin(), capabilities->items.end(), [&](const Json& value) {
+                        return value.type == Json::string && value.text == feature;
+                    });
+            };
+            const bool paired = has("network_playtest_v1");
+            require(!paired || (authenticated && has("observe_v1")));
+            const std::string expected = paired ? (has("game_time_v1") ? "control" : "player") : "";
+            require(!role || *role == expected);
+            role = expected;
+        } else if (type == "subscribe_observations") {
             allow(result, {"subscriptionId", "snapshot"});
             const auto id = numeric<uint64_t>(result.at("subscriptionId"));
             require(id > 0 && id <= 9007199254740991ULL && cursors.size() < 64);
-            envelope(result.at("snapshot"), false);
+            observe(result.at("snapshot"), false);
             const auto& doc = result.at("snapshot").at("document");
             require(cursors.emplace(id, Cursor{text(doc, "sourceId"), text(doc, "profile"),
                 numeric<uint64_t>(doc.at("sessionEpoch")), numeric<uint64_t>(doc.at("sequence"))}).second);
         } else if (type == "get_observe_snapshot") {
-            envelope(result, false);
+            observe(result, false);
         } else if (type == "poll_observations") {
             auto it = cursors.find(numeric<uint64_t>(command.at("subscriptionId")));
             require(it != cursors.end());
-            envelope(result, true);
+            observe(result, true);
             it->second.advance(result.at("document"));
         } else if (type == "unsubscribe_observations") {
             require(result.type == Json::null);

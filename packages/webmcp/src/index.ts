@@ -6,6 +6,7 @@ export const guaSpatialBrowserSupport = Object.freeze({ status: "Unsupported" as
   reason: "No browser port exposes a host-authorized Spatial provider.",
   tools: [] as readonly string[] });
 import { observeTools, observeSubscriptionId, type ObserveTransport, type ObserveSubscription } from "gua-value-tools";
+import { inPageObservation } from "./observe.js";
 export * from "./ports.js";
 export type {
   GuaWorldObject,
@@ -337,7 +338,23 @@ async function executeTool(
       if (name === "poll_observations") result = bridge.pollObservations?.(id, callOptions);
       if (name === "unsubscribe_observations") result = bridge.unsubscribeObservations?.(id, callOptions).then(() => null);
       if (!result) throw new GuaWebError("engine_unsupported", "The engine bridge does not support observations.");
-      try { return await withTimeout(result, defaultTimeoutMs, signal, "Timed out reading observations."); }
+      try {
+        // Custom bridges bypass the built-in port validators. Check their
+        // output at the tool boundary before publishing anything to the page.
+        const value = await withTimeout(result, defaultTimeoutMs, signal, "Timed out reading observations.");
+        if (name === "unsubscribe_observations") return null;
+        if (name === "get_observe_snapshot") return inPageObservation(value, "snapshot");
+        const opening = name === "subscribe_observations";
+        const subscriptionId = opening ? observeSubscriptionId((value as ObserveSubscription)?.subscriptionId) : id;
+        try {
+          return opening
+            ? { subscriptionId, snapshot: inPageObservation((value as ObserveSubscription).snapshot, "snapshot") }
+            : inPageObservation(value, "changes");
+        } catch (error) {
+          void Promise.resolve().then(() => bridge.unsubscribeObservations?.(subscriptionId)).catch(() => undefined);
+          throw error;
+        }
+      }
       finally { signal?.removeEventListener("abort", relay); controller.abort(); }
     }
     if (name === "get_ui_tree_v3") {

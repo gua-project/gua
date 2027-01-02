@@ -16,6 +16,29 @@ test("a native network identity cannot be published by an in-page port", async (
   await expect(bridge.subscribeObservations!()).rejects.toThrow("in-page");
   expect(released).toBe(1);
 });
+test("tool registration also rejects network identities from custom bridges and releases cursors", async () => {
+  const networkPlaytest = { role: "player", deviceId: "abcd0123-1234-5678-9012-1234567890ab", instanceId: "c".repeat(32) };
+  const { entries, ...metadata } = snapshot.document;
+  const extra = { ...snapshot, networkPlaytest };
+  const changes = { document: { ...metadata, kind: "changes", status: "ok", events: [] }, catalogs: [], networkPlaytest };
+  const released: number[] = [];
+  const bridge = createGuaInPageBridge({ capabilities: ["observe_v1"], invoke: async () => null });
+  bridge.getObserveSnapshot = async () => extra as any;
+  bridge.subscribeObservations = async () => ({ subscriptionId: 7, snapshot: extra as any });
+  bridge.pollObservations = async () => changes as any;
+  bridge.unsubscribeObservations = async id => { released.push(id); };
+  const tools = new Map<string, any>();
+  const document = { modelContext: { registerTool: (tool: any) => tools.set(tool.name, tool) } } as unknown as Document;
+  const registration = await registerGuaWebMcp(bridge, { document });
+  try {
+    for (const name of ["get_observe_snapshot", "subscribe_observations", "poll_observations"]) {
+      const result = await tools.get(name).execute(name === "poll_observations" ? { subscriptionId: 8 } : {});
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain(networkPlaytest.instanceId);
+    }
+    expect(released).toEqual([7, 8]);
+  } finally { registration.unregister(); }
+});
 for (const mode of ["timeout","cancel"] as const) {
   test(`same-page poll ${mode} invalidates the consumed cursor immediately`, async () => {
     const {entries,...metadata}=snapshot.document;

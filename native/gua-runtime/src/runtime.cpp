@@ -3,6 +3,7 @@
 #include "gua/semantic_lint.h"
 #include "../../gua-core/src/value_json.hpp"
 #include "../../gua-core/src/playtest_input.hpp"
+#include "../../gua-core/src/playtest_identity.hpp"
 #include <optional>
 
 #if GUA_RUNTIME_WITH_WS
@@ -1995,7 +1996,7 @@ try {
     std::string identity;
 #if !GUA_COMPILED_PLAYER_ONLY
     if (network_pair) {
-        if (!valid_playtest_device(playtest->device) || std::string_view(options->network_key) == playtest->key) return 0;
+        if (!gua::playtest::valid_device(playtest->device) || std::string_view(options->network_key) == playtest->key) return 0;
         identity = playtest_identity(playtest->device);
         if (identity.empty()) return 0;
     }

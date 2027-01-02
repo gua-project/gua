@@ -5,7 +5,8 @@ import {
   type GuaGameInputActionSearchResult, type GuaGameInputActionSelector,
   type GuaGameInputState, type GuaScreenshot, type GuaUiTree, type GuaUiTreeV3, type GuaWebActionCompletion, type GuaWebActionRequest,
 } from "./index.js";
-import { matchesUiCompletion, parseObserveTransport, observeSubscriptionId, type ObserveSubscription } from "gua-value-tools";
+import { matchesUiCompletion, observeSubscriptionId, type ObserveSubscription } from "gua-value-tools";
+import { inPageObservation } from "./observe.js";
 import { parseInputActionMetadataJson, validInputActionMetadata } from "./input-metadata.js";
 import {
   parseWorldObjectTree,
@@ -54,12 +55,6 @@ interface GuaWorldWireSelector {
   relativeToObjectId?: string;
   maxDistance?: number;
   limit?: number;
-}
-
-function inPageObservation(input: unknown, kind: "snapshot" | "changes") {
-  const observation = parseObserveTransport(input, kind);
-  if (observation.networkPlaytest) throw new GuaWebError("invalid_request", "Expected an in-page observation.");
-  return observation;
 }
 
 export function createGuaInPageBridge(port: GuaInPagePort, options: GuaInPageBridgeOptions = {}): GuaBrowserBridge {

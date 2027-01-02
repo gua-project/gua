@@ -2,17 +2,6 @@
 // The two listeners share one context. Local controllers have Debug Observe.
 // Network controllers only see Player data. Both use the Player input map.
 namespace {
-bool valid_playtest_device(std::string_view id)
-{
-    if (id.size() != 36 || id == "00000000-0000-0000-0000-000000000000") return false;
-    for (size_t i = 0; i < id.size(); ++i) {
-        if (i == 8 || i == 13 || i == 18 || i == 23) {
-            if (id[i] != '-') return false;
-        } else if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) return false;
-    }
-    return true;
-}
-
 // A public nonce belongs to this listener pair, even if the runtime is
 // stopped and started again on the same context, ports, device and keys.
 std::string playtest_identity(std::string_view device)
@@ -24,7 +13,7 @@ std::string playtest_identity(std::string_view device)
         for (int shift = 28; shift >= 0; shift -= 4)
             instance += "0123456789abcdef"[(word >> shift) & 15];
     }
-    if (instance.find_first_not_of('0') == std::string::npos) return {};
+    if (!gua::playtest::valid_instance(instance)) return {};
     return ",\"networkPlaytest\":{\"deviceId\":\"" + std::string(device) +
         "\",\"instanceId\":\"" + instance + "\",\"role\":";
 }

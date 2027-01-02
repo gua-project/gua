@@ -8,8 +8,12 @@ func _ready() -> void:
 		_check(not DirAccess.dir_exists_absolute("res://addons/gua/editor"))
 	var adapter := GuaAutoAdapter.new()
 	adapter.attach(self)
+	if GuaGamePolicy.REMOTE_MODE == "testing":
+		_check(adapter.set_player_screenshot_enabled(true), "Cannot opt in before the listener starts")
 	var started: bool = adapter.start_inspector_bridge(19469)
 	_check(started == (GuaGamePolicy.REMOTE_MODE != "off"))
+	if GuaGamePolicy.REMOTE_MODE == "testing":
+		_check(not adapter.set_player_screenshot_enabled(false), "Changed publication on a running listener")
 	var context: Object = adapter.context
 	_check(context != null)
 	context.begin_frame("game-owned-policy")

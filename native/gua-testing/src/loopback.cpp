@@ -340,7 +340,7 @@ public:
                         if (numeric<int>(result.at("schemaVersion")) != 3) invalid_reply();
                         field(result, "nodes", Json::array);
                     }
-                    subscriptions.verify(command, result);
+                    subscriptions.verify(command, result, authenticated);
                 } catch (const Failure&) { invalid_reply(); }
                 return reply.at("result");
             }
