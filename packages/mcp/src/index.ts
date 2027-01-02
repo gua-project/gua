@@ -1163,8 +1163,10 @@ function openBridgeSocket(url: string, ca?: string): WebSocket {
 }
 
 // Pairing is verified by the Playtest Runner. Ordinary tools expose only Observe data.
-function observeToolResult(result: unknown) {
-  const { document, catalogs } = parseObserveTransport(result);
+function observeToolResult(result: unknown, paired: boolean) {
+  const { document, catalogs, networkPlaytest } = parseObserveTransport(result);
+  if (paired ? networkPlaytest?.role !== "player" : networkPlaytest !== undefined)
+    throw new Error("Invalid Observe transport response.");
   return { document, catalogs };
 }
 
@@ -1215,22 +1217,29 @@ export class GuaBridgeClient {
     const socket = owner?.socket ?? await this.connectForRequest("get_version", this.requestTimeoutMs, signal);
     const version = await this.request<{ capabilities: string[] }>({ type: "get_version" }, this.requestTimeoutMs, signal, socket);
     if (!version.capabilities.includes("observe_v1")) throw new Error("observe_v1 is unsupported.");
+    const paired = version.capabilities.includes("network_playtest_v1");
+    if (paired && version.capabilities.includes("game_time_v1") || owner && owner.paired !== paired) {
+      socket.close();
+      throw new Error("Use the Player observation listener for Network Playtest.");
+    }
     const result = await this.request<any>(owner === undefined ? { type: type as "get_observe_snapshot" | "subscribe_observations" } : { type: type as "poll_observations" | "unsubscribe_observations", subscriptionId: owner.remoteId }, this.requestTimeoutMs, signal, socket);
     if (type === "unsubscribe_observations") { this.observeSubscriptions.delete(subscriptionId!); return null; }
-    if (type === "subscribe_observations") {
-      const remoteId = observeSubscriptionId(result.subscriptionId), snapshot = observeToolResult(result.snapshot);
-      if (socket !== this.socket || socket.readyState !== WebSocket.OPEN) throw new Error("Observe subscription belongs to an inactive connection.");
-      const handle = observeSubscriptionId(this.nextObserveHandle++);
-      this.observeSubscriptions.set(handle, { socket, remoteId });
-      return { subscriptionId: handle, snapshot };
-    }
-    return observeToolResult(result);
+    try {
+      if (type === "subscribe_observations") {
+        const remoteId = observeSubscriptionId(result.subscriptionId), snapshot = observeToolResult(result.snapshot, paired);
+        if (socket !== this.socket || socket.readyState !== WebSocket.OPEN) throw new Error("Observe subscription belongs to an inactive connection.");
+        const handle = observeSubscriptionId(this.nextObserveHandle++);
+        this.observeSubscriptions.set(handle, { socket, remoteId, paired });
+        return { subscriptionId: handle, snapshot };
+      }
+      return observeToolResult(result, paired);
+    } catch (error) { socket.close(); throw error; }
   }
   private socket: WebSocket | null = null;
   private connectionAttempt: ConnectionAttempt | null = null;
   private nextId = 1;
   private nextObserveHandle = 1;
-  private readonly observeSubscriptions = new Map<number, { socket: WebSocket; remoteId: number }>();
+  private readonly observeSubscriptions = new Map<number, { socket: WebSocket; remoteId: number; paired: boolean }>();
   private readonly pending = new Map<number, PendingRequest>();
 
   constructor(

@@ -134,6 +134,8 @@ export function parseObserveTransport(input: string | unknown, expectedKind?: "s
     });
     const result = normalize(raw) as ObserveTransport;
     validateDocument(object(result.document));
+    if (result.networkPlaytest && result.document.kind === "changes" &&
+        result.document.events.some(event => event.profile !== "player")) return invalid();
     for (const entry of [result.document, ...entries.map(e => normalize(e) as Record<string, unknown>)]) {
       for (const key of ["schemaVersion", "sessionEpoch", "sequence", "revision", "uiFrame", "uiRevision", "worldFrame", "worldRevision", "ownerId", "registrationId"])
         if (key in entry && !Number.isSafeInteger((entry as unknown as Record<string, unknown>)[key])) return invalid();

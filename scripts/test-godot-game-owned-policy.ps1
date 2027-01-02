@@ -50,6 +50,12 @@ script=ExtResource("1")
         $importLog=Join-Path $fixture 'import.log'
         & $GodotExecutable --headless --editor --path $fixture --import *> $importLog
         if ($LASTEXITCODE -or (Get-Content -LiteralPath $importLog -Raw) -match 'SCRIPT ERROR|Parse Error') { Get-Content -LiteralPath $importLog; throw 'Godot SDK import failed.' }
+        $adapter=Get-Content -LiteralPath (Join-Path $fixture 'addons/gua/gua_auto_adapter.gd') -Raw
+        foreach ($start in 'start_local_playtest','start_network_playtest') {
+            if ($adapter.Contains("context.$start(") -ne ($mode -eq 'testing')) {
+                throw "Unexpected native $start call policy in $mode."
+            }
+        }
         $positive=Join-Path $fixture 'positive.log'
         $observed=Invoke-ObservedGodot $GodotExecutable @('--headless','--path',$fixture,'--quit-after','600') $positive
         if ($observed.childExitCode -ne 0 -or @($observed.guaNativeLoads).Count -ne 1 -or (Get-Content -LiteralPath $positive -Raw) -notmatch "GAME_OWNED_GODOT_SUCCESS: $mode") { Get-Content -LiteralPath $positive; throw 'Godot game positive failed.' }

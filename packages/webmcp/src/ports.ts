@@ -56,6 +56,12 @@ interface GuaWorldWireSelector {
   limit?: number;
 }
 
+function inPageObservation(input: unknown, kind: "snapshot" | "changes") {
+  const observation = parseObserveTransport(input, kind);
+  if (observation.networkPlaytest) throw new GuaWebError("invalid_request", "Expected an in-page observation.");
+  return observation;
+}
+
 export function createGuaInPageBridge(port: GuaInPagePort, options: GuaInPageBridgeOptions = {}): GuaBrowserBridge {
   const bridge: GuaBrowserBridge = {
     getUiTree: async () => parseTree(await invoke(port, { type: "get_ui_tree" }), 2),
@@ -75,7 +81,7 @@ export function createGuaInPageBridge(port: GuaInPagePort, options: GuaInPageBri
     const subscriptions = new Map<number, { port: GuaInPagePort; remoteId: number }>(); let generation = 0, nextHandle = 1;
     const currentPort = () => portResolvers.get(port)?.() ?? port;
     const isCurrentPort = (owner: GuaInPagePort) => { try { return owner === currentPort(); } catch { return false; } };
-    bridge.getObserveSnapshot = async options => parseObserveTransport(await invoke(port, { type: "get_observe_snapshot" }, options), "snapshot");
+    bridge.getObserveSnapshot = async options => inPageObservation(await invoke(port, { type: "get_observe_snapshot" }, options), "snapshot");
     bridge.subscribeObservations = async options => {
       const started = generation;
       const ownerPort = currentPort();
@@ -85,7 +91,7 @@ export function createGuaInPageBridge(port: GuaInPagePort, options: GuaInPageBri
         await invoke(ownerPort, { type: "unsubscribe_observations", subscriptionId: remoteId });
         throw new GuaWebError("aborted", "Observation registration ended.");
       }
-      try { const snapshot = parseObserveTransport(result.snapshot, "snapshot"), subscriptionId = observeSubscriptionId(nextHandle++);
+      try { const snapshot = inPageObservation(result.snapshot, "snapshot"), subscriptionId = observeSubscriptionId(nextHandle++);
         subscriptions.set(subscriptionId, {port: ownerPort, remoteId}); return { subscriptionId, snapshot }; }
       catch (error) { await invoke(ownerPort, { type: "unsubscribe_observations", subscriptionId: remoteId }); throw error; }
     };
@@ -103,7 +109,7 @@ export function createGuaInPageBridge(port: GuaInPagePort, options: GuaInPageBri
         if (options?.signal?.aborted) { invalidate(); throw new GuaWebError("aborted", "Observation poll ended."); }
         const result = await invoke(owner.port, { type: "poll_observations", subscriptionId: owner.remoteId }, options);
         if (invalidated) throw new GuaWebError("aborted", "Observation poll ended.");
-        return parseObserveTransport(result, "changes");
+        return inPageObservation(result, "changes");
       } catch (error) { invalidate(); throw error; }
       finally { options?.signal?.removeEventListener("abort", invalidate); }
     };

@@ -4,6 +4,7 @@
 #include "gua/semantic_lint.h"
 #include "input_targets.hpp"
 #include "input_value_schema.hpp"
+#include "playtest_input.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -164,6 +165,7 @@ struct ActionRequest {
     // Player authorizes an implicit key against one focused binding. Keep the
     // wire node_id empty for correlation, including failed completions.
     std::string focused_id;
+    uint64_t playtest_control = 0;
 };
 
 struct LogEntry {
@@ -3307,7 +3309,8 @@ extern "C" int gua_poll_event(gua_context_t* ctx, gua_event_t* out_event)
 }
 
 static int enqueue_action(gua_context_t* ctx, const gua_action_request_descriptor_t* descriptor,
-    int observation_profile, uint64_t* out_request_id, uint64_t owner_id = 0, uint64_t epoch = 0, uint64_t revision = 0)
+    int observation_profile, uint64_t* out_request_id, uint64_t owner_id = 0, uint64_t epoch = 0,
+    uint64_t revision = 0, uint64_t control = 0)
 {
     if (ctx == nullptr || descriptor == nullptr || descriptor->struct_size < sizeof(gua_action_request_descriptor_t) ||
         descriptor->action < GUA_ACTION_CLICK || descriptor->action > GUA_ACTION_COLLAPSE ||
@@ -3325,6 +3328,11 @@ static int enqueue_action(gua_context_t* ctx, const gua_action_request_descripto
     }
 
     const std::lock_guard lock(ctx->mutex);
+    if (control) {
+        expire_game_time(*ctx);
+        if (ctx->game_time.owner != owner_id || ctx->game_time.status.control_id != control ||
+            game_time_pending(ctx->game_time)) return GUA_ACTION_ERROR_STALE_GUARD;
+    }
     if (owner_id != 0) {
         if (!ctx->game_input_owners.contains(owner_id)) return GUA_ACTION_ERROR_INVALID_ARGUMENT;
         if (epoch == 0 || epoch != ctx->session_epoch || revision !=
@@ -3371,7 +3379,7 @@ static int enqueue_action(gua_context_t* ctx, const gua_action_request_descripto
     ctx->action_requests.push_back(ActionRequest {
         request_id, descriptor->action, node_id, value, descriptor->delta_x, descriptor->delta_y,
         descriptor->bool_value, key, descriptor->modifiers, descriptor->sensitive != 0, descriptor->scroll_unit,
-        observation_profile, request_policy, request_role, ctx->session_epoch, owner_id, revision, lifetime, 0, std::move(focused_id)
+        observation_profile, request_policy, request_role, ctx->session_epoch, owner_id, revision, lifetime, 0, std::move(focused_id), control
     });
     if (owner_id != 0) ctx->owned_action_requests.emplace(request_id, owner_id);
     trace_phase(*ctx, "ui", 0, request_id, ctx->session_epoch, "enqueue",
@@ -3398,6 +3406,13 @@ extern "C" int gua_enqueue_action_guarded_v1(gua_context_t* ctx, const gua_actio
 {
     if (owner_id == 0) return GUA_ACTION_ERROR_INVALID_ARGUMENT;
     return enqueue_action(ctx, descriptor, profile, out_request_id, owner_id, epoch, revision);
+}
+
+int gua::playtest::enqueue_player_ui(gua_context_t* ctx, const gua_action_request_descriptor_t* descriptor,
+    uint64_t owner, uint64_t control, uint64_t epoch, uint64_t revision, uint64_t* request)
+{
+    if (!owner || !control) return GUA_ACTION_ERROR_STALE_GUARD;
+    return enqueue_action(ctx, descriptor, GUA_OBSERVATION_PROFILE_PLAYER, request, owner, epoch, revision, control);
 }
 
 extern "C" int gua_cancel_action_request(gua_context_t* ctx, uint64_t request_id)
@@ -3455,17 +3470,19 @@ static int consume_ui_request(gua_context_t* ctx, int action, const char* node_i
     if (ctx == nullptr || out_request == nullptr || out_request->struct_size < sizeof(gua_action_request_t)) return 0;
     const std::string target = node_id != nullptr ? node_id : "";
     const std::lock_guard lock(ctx->mutex);
-    expire_game_time(*ctx);
     const auto request = next ? ctx->action_requests.begin() :
         std::find_if(ctx->action_requests.begin(), ctx->action_requests.end(), [&](const ActionRequest& candidate) {
         return candidate.action == action && candidate.node_id == target;
     });
     if (request == ctx->action_requests.end()) return 0;
     const ActionRequest value = *request;
+    if (value.playtest_control) expire_game_time(*ctx);
     const bool narrowed = current_profile == GUA_OBSERVATION_PROFILE_PLAYER &&
         value.observation_profile == GUA_OBSERVATION_PROFILE_DEBUG;
     if (next || narrowed || value.owner_id != 0 || !value.node_id.empty() || value.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER) {
         const bool stale = value.owner_id != 0 && (!ctx->game_input_owners.contains(value.owner_id) ||
+            (value.playtest_control && (ctx->game_time.owner != value.owner_id ||
+                ctx->game_time.status.control_id != value.playtest_control)) ||
             value.trace_epoch != ctx->session_epoch ||
             value.guard_revision != (value.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER ? ctx->player_revision : ctx->revision) ||
             (current_profile != value.observation_profile));
@@ -4337,7 +4354,8 @@ static bool compiled_player_input_allowed(const gua_context_t& ctx,int kind)
 
 static int enqueue_game_input(gua_context_t* ctx,
     const gua_game_input_request_descriptor_v2_t* descriptor, int observation_profile, uint64_t* out_request_id,
-    bool guarded, uint64_t expected_session_epoch, uint64_t expected_action_revision, bool validate_only = false)
+    bool guarded, uint64_t expected_session_epoch, uint64_t expected_action_revision, bool validate_only = false,
+    uint64_t control = 0)
 {
     if (ctx == nullptr || descriptor == nullptr || descriptor->struct_size < sizeof(*descriptor) ||
         !gua_build_profile_allowed(observation_profile) ||
@@ -4404,7 +4422,8 @@ static int enqueue_game_input(gua_context_t* ctx,
         if (descriptor->operation != GUA_GAME_INPUT_RELEASE_ALL) return GUA_GAME_INPUT_ERROR_INVALID_VALUE;
     }
     if (validate_only) return GUA_GAME_INPUT_OK;
-    if (!game_time_allows_input(*ctx, descriptor->owner_id, descriptor->kind))
+    if (!game_time_allows_input(*ctx, descriptor->owner_id, descriptor->kind) ||
+        (control && (ctx->game_time.owner != descriptor->owner_id || ctx->game_time.status.control_id != control)))
         return GUA_GAME_INPUT_ERROR_LEASE;
     const unsigned int lease = descriptor->lease_ms == 0 ? 5000U : descriptor->lease_ms;
     const auto request_id = ctx->next_game_input_request_id++;
@@ -4419,6 +4438,13 @@ static int enqueue_game_input(gua_context_t* ctx,
     ctx->game_input_requests.push_back(std::move(request));
     if (out_request_id != nullptr) *out_request_id = request_id;
     return GUA_GAME_INPUT_OK;
+}
+
+int gua::playtest::enqueue_player_input(gua_context_t* ctx, const gua_game_input_request_descriptor_v2_t* descriptor,
+    uint64_t control, uint64_t epoch, uint64_t revision, uint64_t* request)
+{
+    if (!control) return GUA_GAME_INPUT_ERROR_LEASE;
+    return enqueue_game_input(ctx, descriptor, GUA_OBSERVATION_PROFILE_PLAYER, request, true, epoch, revision, false, control);
 }
 
 extern "C" int gua_enqueue_game_input_for_profile_v2(gua_context_t* ctx,

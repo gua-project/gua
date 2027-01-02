@@ -29,7 +29,8 @@ OPEN-03のSnapshot+cursorはnativeの原子的subscribeを使用する。切断�
 [Network Playtest](game-time-v1.md#network_playtest_v1) を明示的に起動した場合のみ、
 `get_observe_snapshot`、subscribe 応答内の `snapshot`、poll 応答の各外枠に
 `document` と `catalogs` に加えて `networkPlaytest` を必ず一つ含める。
-本文の `profile` は両側とも `player`。この外枠を Planner に公開しない。
+本文と変更イベントの `profile` は両側とも `player`。この外枠を Planner に公開しない。
+通常の MCP は観測側の外枠を検証してから本文とカタログだけを返す。WebMCP のページ内ポートではこの外枠を拒否する。
 
 | フィールド | 意味 |
 | --- | --- |

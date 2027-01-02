@@ -4,7 +4,10 @@
   "title": "Observe transport v1",
   "type": "object",
   "if": {"required": ["networkPlaytest"]},
-  "then": {"properties": {"document": {"properties": {"profile": {"const": "player"}}}}},
+  "then": {"properties": {"document": {"properties": {
+    "profile": {"const": "player"},
+    "events": {"items": {"properties": {"profile": {"const": "player"}}}}
+  }}}},
   "properties": {
     "document": {"$ref": "observe-v1.schema.json"},
     "networkPlaytest": {

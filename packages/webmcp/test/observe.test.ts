@@ -1,6 +1,21 @@
 import { expect, test } from "bun:test";
 import { createGodotWebBridge, createUnityWebGlBridge, createGuaInPageBridge, registerGuaWebMcp, type GuaInPagePort } from "../src/index";
 const snapshot = { document: {schemaVersion: 1, sourceId: "page", sessionEpoch: 1, profile: "player", sequence: 0, revision: 0, uiFrame: 0, uiRevision: 0, worldFrame: 0, worldRevision: 0, kind: "snapshot", entries: []}, catalogs: [] };
+test("a native network identity cannot be published by an in-page port", async () => {
+  const extra = { ...snapshot, networkPlaytest: { role: "player",
+    deviceId: "abcd0123-1234-5678-9012-1234567890ab", instanceId: "c".repeat(32) } };
+  let released = 0;
+  const port: GuaInPagePort = { capabilities: ["observe_v1"], invoke: async command => {
+    if (command.type === "get_observe_snapshot") return extra;
+    if (command.type === "subscribe_observations") return { subscriptionId: 7, snapshot: extra };
+    if (command.type === "unsubscribe_observations") released++;
+    return null;
+  }};
+  const bridge = createGuaInPageBridge(port);
+  await expect(bridge.getObserveSnapshot!()).rejects.toThrow("in-page");
+  await expect(bridge.subscribeObservations!()).rejects.toThrow("in-page");
+  expect(released).toBe(1);
+});
 for (const mode of ["timeout","cancel"] as const) {
   test(`same-page poll ${mode} invalidates the consumed cursor immediately`, async () => {
     const {entries,...metadata}=snapshot.document;

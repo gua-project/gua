@@ -149,6 +149,33 @@ test("MCP only returns Player data from a network Playtest observation", async (
   } finally { f.stop(); }
 });
 
+test.each(["get_observe_snapshot", "subscribe_observations", "poll_observations"])(
+  "network Playtest %s refuses missing identity and a Debug response", async operation => {
+  const f = fixture();
+  try {
+    f.state.capabilities = ["observe_v1", "network_playtest_v1"];
+    const metadata = { schemaVersion: 1, sourceId: "fixture", sessionEpoch: 7, profile: "debug",
+      sequence: 1, revision: 1, uiFrame: 1, uiRevision: 1, worldFrame: 0, worldRevision: 0 };
+    const snapshot = { document: { ...metadata, kind: "snapshot", entries: [] }, catalogs: [] };
+    f.state.hook = (r, _, reply) => {
+      if (r.type === operation) {
+        reply(operation === "subscribe_observations" ? { subscriptionId: 9, snapshot } :
+          operation === "poll_observations" ? { document: { ...metadata, kind: "changes", status: "ok", events: [] }, catalogs: [] } : snapshot);
+        return true;
+      }
+      if (r.type === "subscribe_observations") {
+        reply({ subscriptionId: 9, snapshot: { ...snapshot, document: { ...snapshot.document, profile: "player" },
+          networkPlaytest: { role: "player", deviceId: "abcd0123-1234-5678-9012-1234567890ab", instanceId: "c".repeat(32) } } });
+        return true;
+      }
+    };
+    const args = operation === "poll_observations" ? { subscriptionId: (await f.call("subscribe_observations")).subscriptionId } : {};
+    const failure = await f.call(operation, args, true);
+    expect(JSON.stringify(failure)).not.toContain("debug");
+    await until(() => f.closed() === 1);
+  } finally { f.stop(); }
+});
+
 test("an advertised capability cannot override Player or a mismatched observation epoch", async () => {
   const f = fixture();
   try {

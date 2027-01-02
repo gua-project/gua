@@ -36,12 +36,20 @@ test("only a complete network Playtest identity on a Player envelope passes both
   const player = { ...metadata, profile: "player", kind: "snapshot", entries: [] };
   const pair = { deviceId: "abcd0123-1234-5678-9012-1234567890ab", instanceId: "a".repeat(32), role: "control" };
   const valid = { document: player, catalogs: [], networkPlaytest: pair };
+  const change = { ...metadata, ...entry, kind: "added", boundary: "frame", afterStatus: "available",
+    after: { type: "bool", value: true } };
+  const { status, ...event } = change;
+  const events = (profile: string) => ({ document: { ...metadata, profile: "player", kind: "changes", status: "ok",
+    events: [{ ...event, profile }] }, catalogs: [{}], networkPlaytest: pair });
+  expect(validate(events("player"))).toBeTrue();
+  expect(parseObserveTransport(JSON.stringify(events("player")))).toEqual(events("player"));
   for (const role of ["player", "control"]) {
     const env = { ...valid, networkPlaytest: { ...pair, role } };
     expect(validate(env)).toBeTrue();
     expect(parseObserveTransport(JSON.stringify(env))).toEqual(env);
   }
   for (const invalid of [
+    events("debug"),
     { ...valid, document: { ...player, profile: "debug" } },
     ...[null, { role: "player" }, { ...pair, role: "debug" }, { ...pair, key: "extra" },
       { ...pair, deviceId: pair.deviceId.toUpperCase() }, { ...pair, deviceId: "00000000-0000-0000-0000-000000000000" },

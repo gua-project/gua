@@ -63,6 +63,7 @@ public:
     String get_build_info_json() const;
     int get_observation_profile() const;
     void set_screenshot(const String& data_uri, int width, int height);
+    bool set_player_screenshot_enabled(bool enabled);
     String get_screenshot_json() const;
     Dictionary consume_screenshot_request();
     bool complete_screenshot_request(const Dictionary& result);

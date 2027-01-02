@@ -215,6 +215,11 @@ void GuaContext::end_frame()
     gua_runtime_end_frame(runtime_);
 }
 
+bool GuaContext::set_player_screenshot_enabled(bool enabled)
+{
+    return gua_runtime_set_player_screenshot_enabled(runtime_, enabled ? 1 : 0) != 0;
+}
+
 void GuaContext::set_screenshot(const String& data_uri, int width, int height)
 {
     const CharString data_uri_utf8 = data_uri.utf8();
@@ -1268,6 +1273,7 @@ void GuaContext::_bind_methods()
     ClassDB::bind_method(D_METHOD("disable_spatial"), &GuaContext::disable_spatial);
     ClassDB::bind_method(D_METHOD("get_observation_profile"), &GuaContext::get_observation_profile);
     ClassDB::bind_method(D_METHOD("set_screenshot", "data_uri", "width", "height"), &GuaContext::set_screenshot);
+    ClassDB::bind_method(D_METHOD("set_player_screenshot_enabled", "enabled"), &GuaContext::set_player_screenshot_enabled);
     ClassDB::bind_method(D_METHOD("get_screenshot_json"), &GuaContext::get_screenshot_json);
     ClassDB::bind_method(D_METHOD("consume_screenshot_request"), &GuaContext::consume_screenshot_request);
     ClassDB::bind_method(D_METHOD("complete_screenshot_request", "result"), &GuaContext::complete_screenshot_request);

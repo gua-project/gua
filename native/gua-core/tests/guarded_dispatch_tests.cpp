@@ -1,4 +1,5 @@
 #include "gua/gua.hpp"
+#include "../src/playtest_input.hpp"
 #include <cassert>
 
 static void frame(gua_context_t* ctx, const char* label) {
@@ -39,7 +40,44 @@ static void fifo_host_support() {
     gua_destroy_context(ctx);
 }
 
+static void playtest_grant_is_checked_inside_core() {
+    auto* ctx = gua_create_context();
+    frame(ctx, "Buy");
+    const auto owner = gua_create_game_input_owner(ctx);
+    gua_game_time_config_v1_t config {sizeof(config), GUA_GAME_TIME_LOGIC, 15, 20000, 100, 5000, .25, .75};
+    const auto bound = gua_bind_game_time_v1(ctx, &config, 1, 1);
+    if (bound == GUA_GAME_TIME_DENIED) { gua_destroy_context(ctx); return; } // restricted build
+    assert(bound == GUA_GAME_TIME_OK);
+    gua_game_time_status_v1_t status {sizeof(status)};
+    auto acquire = [&] {
+        assert(gua_game_time_command_v1(ctx, owner, GUA_OBSERVATION_PROFILE_DEBUG,
+            GUA_GAME_TIME_ACQUIRE, 1, 5000, 0, &status) == GUA_GAME_TIME_OK);
+        return status.control_id;
+    };
+    gua_action_request_descriptor_t click {sizeof(click), GUA_ACTION_CLICK, "buy"};
+    gua_game_input_request_descriptor_v2_t key {sizeof(key), owner, GUA_GAME_INPUT_KEYBOARD, GUA_GAME_INPUT_PRESS, "KeyA", "null"};
+    const auto previous = acquire();
+    uint64_t queued = 0, ignored = 0;
+    assert(gua::playtest::enqueue_player_ui(ctx, &click, owner, previous, 1, 1, &queued) == GUA_ACTION_ACCEPTED);
+    // A host can take over directly between the Runtime's check and the enqueue.
+    assert(gua_set_host_game_time_v1(ctx, 0, 1) == GUA_GAME_TIME_OK);
+    assert(gua::playtest::enqueue_player_ui(ctx, &click, owner, previous, 1, 1, &ignored) == GUA_ACTION_ERROR_STALE_GUARD);
+    const auto current = acquire();
+    assert(current != previous);
+    assert(gua::playtest::enqueue_player_ui(ctx, &click, owner, previous, 1, 1, &ignored) == GUA_ACTION_ERROR_STALE_GUARD);
+    assert(gua::playtest::enqueue_player_input(ctx, &key, previous, 1, 0, &ignored) == GUA_GAME_INPUT_ERROR_LEASE);
+    assert(ignored == 0);
+    gua_action_request_t request {sizeof(request)};
+    assert(!gua_consume_next_action_request_for_profile(ctx, GUA_OBSERVATION_PROFILE_PLAYER, &request));
+    gua_event_v3_t event {sizeof(event), {sizeof(gua_event_v2_t)}};
+    assert(gua_poll_owned_action_event_v1(ctx, owner, queued, &event));
+    assert(event.base.error_code == GUA_ACTION_ERROR_STALE_GUARD);
+    assert(gua::playtest::enqueue_player_input(ctx, &key, current, 1, 0, &ignored) == GUA_GAME_INPUT_OK);
+    gua_destroy_context(ctx);
+}
+
 int main() {
+    playtest_grant_is_checked_inside_core();
     fifo_host_support();
     auto* ctx = gua_create_context();
     frame(ctx, "Buy");

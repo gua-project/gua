@@ -2,6 +2,7 @@
 #include "gua/build_config.h"
 #include "gua/semantic_lint.h"
 #include "../../gua-core/src/value_json.hpp"
+#include "../../gua-core/src/playtest_input.hpp"
 #include <optional>
 
 #if GUA_RUNTIME_WITH_WS
@@ -1806,12 +1807,12 @@ static std::string game_input_state_locked(gua_runtime_t* runtime, uint64_t owne
 }
 
 #if !GUA_COMPILED_PLAYER_ONLY
-static bool owns_playtest_time_locked(gua_runtime_t* runtime, uint64_t owner_id)
+static uint64_t playtest_control_locked(gua_runtime_t* runtime, uint64_t owner_id)
 {
     gua_game_time_status_v1_t state{sizeof(state)};
     return owner_id != 0 && runtime->playtest_simulation &&
         gua_game_time_command_v1(runtime->context, owner_id, GUA_OBSERVATION_PROFILE_DEBUG,
-            GUA_GAME_TIME_READ, 0, 0, 0, &state) == GUA_GAME_TIME_OK && state.owned;
+            GUA_GAME_TIME_READ, 0, 0, 0, &state) == GUA_GAME_TIME_OK && state.owned ? state.control_id : 0;
 }
 
 static bool holds_playtest_button_locked(gua_runtime_t* runtime, uint64_t owner_id, const std::string& target)
@@ -1863,14 +1864,16 @@ static auto game_input_handler(gua_runtime_t* runtime, bool controlled)
         }
         const std::lock_guard lock(runtime->context_mutex);
         // The control socket may dispatch only for the current time owner.
-        // Test and enqueue under the same lock, including across host revocation.
+        // Core rechecks this grant at enqueue, including across host revocation.
+        uint64_t control = 0;
 #if !GUA_COMPILED_PLAYER_ONLY
         if (controlled && kind != GUA_GAME_INPUT_CLEANUP) {
             if (!command.guarded || command.expected_profile != GUA_OBSERVATION_PROFILE_PLAYER ||
                 command.confirmed || (kind != GUA_GAME_INPUT_SEMANTIC &&
                     !(kind == GUA_GAME_INPUT_KEYBOARD && operation == GUA_GAME_INPUT_PRESS)))
                 return GUA_GAME_INPUT_ERROR_UNSUPPORTED;
-            if (!owns_playtest_time_locked(runtime, owner_id)) return GUA_GAME_INPUT_ERROR_LEASE;
+            control = playtest_control_locked(runtime, owner_id);
+            if (!control) return GUA_GAME_INPUT_ERROR_LEASE;
         }
 #else
         if (controlled) return GUA_GAME_INPUT_ERROR_UNSUPPORTED;
@@ -1904,7 +1907,9 @@ static auto game_input_handler(gua_runtime_t* runtime, bool controlled)
             }
         }
 #endif
-        const int result = command.guarded ? gua_enqueue_game_input_guarded_v2(runtime->context, &descriptor,
+        const int result = control ? gua::playtest::enqueue_player_input(runtime->context, &descriptor,
+            control, command.expected_epoch, command.expected_revision, &request_id) :
+            command.guarded ? gua_enqueue_game_input_guarded_v2(runtime->context, &descriptor,
             runtime->observation_profile, command.expected_epoch, command.expected_revision, &request_id) :
             gua_enqueue_game_input_for_profile_v2(runtime->context, &descriptor, runtime->observation_profile, &request_id);
         if (result == GUA_GAME_INPUT_OK)
@@ -2291,8 +2296,7 @@ try {
             std::uint64_t request_id = 0;
             const std::lock_guard lock(runtime->context_mutex);
 #if !GUA_COMPILED_PLAYER_ONLY
-            if (network_pair && (!command.guarded || !owns_playtest_time_locked(runtime, command.owner_id)))
-                return GUA_ACTION_ERROR_STALE_GUARD;
+            if (network_pair && !command.guarded) return GUA_ACTION_ERROR_STALE_GUARD;
 #endif
             // Do not convert an incomplete wire command into a tree-item
             // selection. A legacy self-selection is valid only for v2 rows.
@@ -2301,7 +2305,12 @@ try {
             if (action >= GUA_ACTION_EXPAND && !(runtime->ui_features & GUA_UI_FEATURE_TREE_ITEMS)) return GUA_ACTION_ERROR_UNSUPPORTED;
             if (command.guarded && command.expected_profile != runtime->observation_profile)
                 return GUA_ACTION_ERROR_STALE_GUARD;
-            const int result = command.guarded ? gua_enqueue_action_guarded_v1(runtime->context, &descriptor,
+            const int result =
+#if !GUA_COMPILED_PLAYER_ONLY
+                network_pair ? gua::playtest::enqueue_player_ui(runtime->context, &descriptor, command.owner_id,
+                    playtest_control_locked(runtime, command.owner_id), command.expected_epoch, command.expected_revision, &request_id) :
+#endif
+                command.guarded ? gua_enqueue_action_guarded_v1(runtime->context, &descriptor,
                 command.owner_id, runtime->observation_profile, command.expected_epoch, command.expected_revision, &request_id) :
                 gua_enqueue_action_for_profile(runtime->context, &descriptor, runtime->observation_profile, &request_id);
             return result == GUA_ACTION_ACCEPTED ? static_cast<long long>(request_id) : static_cast<long long>(result);
