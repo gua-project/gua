@@ -77,6 +77,10 @@ never starts the second listener. Neither AI-player nor Shipping includes that
 listener, even if the launcher supplies ports and a key. Godot player, off and
 Web exports also disable the adapter entry point.
 
+The [Network pair](game-time-v1.md#network_playtest_v1) has the same build
+and export restrictions. It requires explicit startup with two separate
+authentication keys. Enabling Network alone does not enable time control.
+
 Final packaging checks purpose/availability/ceiling, actual native build-info,
 managed compile constants and remote handler IL, and hashes of all packaged files.
 Unknown, mismatched, stale or extra files fail closed. Shipping and AI-player

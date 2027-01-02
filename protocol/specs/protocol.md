@@ -401,7 +401,8 @@ Segment. The [status schema](../schema/game-time-v1.schema.json) applies to
 all eight commands. Only Debug connections with an explicitly bound simulation
 expose the capability. A development or QA game may explicitly pair a Player
 listener with a separately authenticated local controller as described under
-[`local_playtest_v1`](game-time-v1.md#local_playtest_v1). The Player listener
+[`local_playtest_v1`](game-time-v1.md#local_playtest_v1). For an authenticated Network pair, see
+[`network_playtest_v1`](game-time-v1.md#network_playtest_v1). The Player listener
 never exposes game time. Game input still requires separate authorization.
 The virtual clock below is independent.
 
@@ -617,6 +618,15 @@ Set `access_mode = GUA_BRIDGE_NETWORK`, the four local IPv4 octets in
 `bind_ipv4`, and `network_key` to opt in. For TLS, also set both PEM paths.
 The function returns zero on invalid settings or a failed start. Stop the
 current listener before starting Network or changing its settings.
+
+To pair Network listeners, call `gua_runtime_start_network_playtest_v1` with
+distinct ports and independent keys. Both listeners share the bind address
+and TLS settings. After authentication each advertises the same single
+`network_playtest_v1.<device>.<build>.<instance>` capability in place of
+`local_playtest_v1`. Device is a nonzero UUID and instance is a fresh UUID v4
+per start, both lowercase hexadecimal without hyphens. Build matches
+`[A-Za-z0-9_-]{1,80}`. Check the expected device and game build, the entire
+capability, sourceId and sessionEpoch across listeners before acquiring time.
 
 Plaintext `ws://` exposes the key and game data to interception and allows
 traffic tampering. Use it only on a trusted, isolated development network.

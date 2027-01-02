@@ -17,7 +17,10 @@
     },
     "abiVersion": { "type": "integer", "minimum": 1 },
     "buildId": { "type": "string", "minLength": 1 },
-    "capabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9_]+$" } }
+    "capabilities": { "type": "array", "uniqueItems": true, "items": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9_]+|network_playtest_v1\\.[0-9a-f]{32}\\.[A-Za-z0-9_-]{1,80}\\.[0-9a-f]{32})$"
+    } }
   },
   "additionalProperties": false
 }

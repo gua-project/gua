@@ -67,6 +67,37 @@ MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しな�
    継続するため、再登録前に `gua_runtime_bind_game_time_v1(runtime, nullptr, 0, 1)`
    または `unbind_game_time()` で明示的に解除する。
 
+## network_playtest_v1
+
+開発・QA ビルドで LAN 経由のペアを起動する場合も、観測プロファイルを Player にする。
+通常の Network 起動では制御ポートは開かない。ローカル用の自動起動設定と併用しない。
+
+1. C API では `gua_runtime_start_network_playtest_v1(runtime, player, control_port,
+   control_key, device_id, game_build_id, policy, paused, scale)` を呼ぶ。
+   `player` は `GUA_BRIDGE_NETWORK` のブリッジ設定へのポインター。
+   Godot では次のように、ゲームが管理する設定と固定 tick の処理を渡す。
+
+   ```gdscript
+   var started = ui.start_network_playtest(
+       bind_ipv4, player_port, control_port, player_key, control_key,
+       device_id, game_build_id, simulate_tick, 20000, scopes, controls)
+   ```
+
+2. 両ポートは同じ IPv4 アドレスで待ち受ける。異なるポート番号と、それぞれ独立した
+   64 桁の小文字 16 進鍵を渡す。鍵はログや公開 ID に含めない。TLS を使う場合は
+   証明書チェーンと秘密鍵の PEM パスを両方指定する。両ポートに同じ TLS 設定が適用される。
+   平文接続は信頼できる隔離ネットワークに限る。
+3. 両方の認証後に各 `get_version.capabilities` の
+   `network_playtest_v1.<device>.<build>.<instance>` を照合する。
+   device は全ゼロを除く小文字 16 進 32 桁の端末 UUID、build は
+   `[A-Za-z0-9_-]{1,80}` のゲームビルド ID、instance はペアの起動ごとに生成する
+   ハイフンなしの小文字 UUID v4。これらは公開情報であり認証には使えない。
+   Gua Playtest のビルド照合には、ゲーム側で Player から見えるノードにも
+   `playtest-build.<build>` を ID として設定する。
+4. 両接続の `sourceId` と `sessionEpoch` も照合する。制御側だけが `game_time_v1`
+   を広告する。入力の所有者、切断時の復元、両ポートの停止と固定 tick の登録解除は
+   上記のローカル用ペアと同じ手順を使う。
+
 ## ホストの実装
 
 ```cs
