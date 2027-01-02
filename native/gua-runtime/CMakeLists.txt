@@ -133,7 +133,16 @@ if(BUILD_TESTING)
             add_test(NAME gua-runtime-local-playtest
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/local_playtest.py"
                         "$<TARGET_FILE:gua-runtime>")
-            set_tests_properties(gua-runtime-local-playtest PROPERTIES TIMEOUT 20)
+            add_test(NAME gua-runtime-network-playtest
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/local_playtest.py"
+                        "$<TARGET_FILE:gua-runtime>" network)
+            set_tests_properties(gua-runtime-local-playtest gua-runtime-network-playtest PROPERTIES TIMEOUT 20)
+            if(GUA_ENABLE_BRIDGE_TLS AND GUA_TEST_OPENSSL)
+                add_test(NAME gua-runtime-network-playtest-tls
+                    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/local_playtest.py"
+                            "$<TARGET_FILE:gua-runtime>" tls "${GUA_TEST_OPENSSL}")
+                set_tests_properties(gua-runtime-network-playtest-tls PROPERTIES TIMEOUT 30)
+            endif()
         endif()
     endif()
     add_executable(gua-build-variant-tests tests/build_variant_tests.cpp)

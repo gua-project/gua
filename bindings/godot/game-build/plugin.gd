@@ -193,9 +193,9 @@ func _guard_adapter(source: String, mode: String, web_target: bool = false) -> S
 		source = web.sub(source, "", true)
 	if mode != "testing" or web_target:
 		var playtest := RegEx.new()
-		playtest.compile('(?ms)^(func start_local_playtest\\(.*?\\) -> bool:\\n).*?^\\treturn true\\n')
-		source = playtest.sub(source, "@warning_ignore(\"unused_parameter\")\n$1\treturn false\n")
-		if source.contains("context.start_local_playtest("):
+		playtest.compile('(?ms)^(func start_(?:local|network)_playtest\\(.*?\\) -> bool:\\n).*?^\\treturn true\\n')
+		source = playtest.sub(source, "@warning_ignore(\"unused_parameter\")\n$1\treturn false\n", true)
+		if source.contains("context.start_local_playtest(") or source.contains("context.start_network_playtest("):
 			return ""
 	if mode == "off":
 		source = source.replace("return context.start_inspector_bridge(port)", "return false # Remote start is absent from this game build.")

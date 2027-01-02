@@ -3,6 +3,7 @@
 #include "gua/semantic_lint.h"
 #include "../../gua-core/src/value_json.hpp"
 #include <optional>
+#include <random>
 
 #if GUA_RUNTIME_WITH_WS
 #include "gua/ws_bridge.hpp"
@@ -1935,15 +1936,17 @@ static bool legacy_self_select_locked(gua_runtime_t* runtime, const std::string&
 #endif
 
 namespace {
-struct LocalPlaytest {
+struct PlaytestPair {
     int port;
     const char* key;
     const gua_game_time_config_v1_t* policy;
     int paused;
     double scale;
+    const char* device = nullptr;
+    const char* build = nullptr;
 };
 
-int start_bridge(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options, const LocalPlaytest* playtest)
+int start_bridge(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* options, const PlaytestPair* playtest)
 try {
 #if !GUA_RUNTIME_WITH_WS || GUA_COMPILED_PLAYER_ONLY
     if (playtest) return 0;
@@ -1973,9 +1976,23 @@ try {
     if (runtime->bridge != nullptr && runtime->bridge->running()) {
         return !playtest && !network && !runtime->bridge_network && runtime->bridge->port() == static_cast<unsigned short>(port);
     }
-    if (playtest && (network || !playtest->policy || !playtest->key || playtest->port < 1 ||
+    if (playtest && (!playtest->policy || !playtest->key || playtest->port < 1 ||
         playtest->port > 65535 || playtest->port == port ||
         runtime->observation_profile != GUA_OBSERVATION_PROFILE_PLAYER)) return 0;
+    std::string capability;
+#if !GUA_COMPILED_PLAYER_ONLY
+    if (playtest) {
+        if (network) {
+            if (!playtest->device || !playtest->build) return 0;
+            capability = network_playtest_capability(playtest->device, playtest->build,
+                options->network_key, playtest->key);
+            if (capability.empty()) return 0;
+        } else {
+            if (playtest->device || playtest->build) return 0;
+            capability = "local_playtest_v1";
+        }
+    }
+#endif
     runtime->bridge_stopping.store(false);
 
     gua::ws::BridgeHandlers handlers {
@@ -2082,13 +2099,13 @@ try {
         .get_version_json = [runtime] {
             return copy_version_json(runtime);
         },
-        .get_connection_version_json = [runtime, paired = playtest != nullptr](unsigned long long client) {
+        .get_connection_version_json = [runtime, capability](unsigned long long client) {
             const std::lock_guard lock(runtime->context_mutex);
             auto version = decorate_version_json(runtime,core_version_json(),client);
             constexpr std::string_view marker = "\"capabilities\":[";
             const auto at = version.find(marker);
-            if (paired && at != std::string::npos)
-                version.insert(at + marker.size(), "\"local_playtest_v1\",");
+            if (!capability.empty() && at != std::string::npos)
+                version.insert(at + marker.size(), "\"" + capability + "\",");
             return version;
         },
 #if !GUA_COMPILED_PLAYER_ONLY
@@ -2435,7 +2452,8 @@ try {
 
 #if !GUA_COMPILED_PLAYER_ONLY
     std::unique_ptr<gua::ws::BridgeServer> control;
-    if (playtest) control = make_playtest_control(runtime, handlers, playtest->port, playtest->key);
+    if (playtest) control = make_playtest_control(runtime, handlers, playtest->port, playtest->key,
+        capability, network ? address : loopback, *options);
 #endif
     const gua::ws::BridgeOptions listener{static_cast<unsigned short>(port)};
     gua::ws::BridgeAccessOptions access;
@@ -2503,8 +2521,18 @@ extern "C" int gua_runtime_start_local_playtest_v1(gua_runtime_t* runtime, int p
     gua_runtime_bridge_options_t options{};
     options.size = sizeof(options);
     options.port = player_port;
-    const LocalPlaytest playtest{control_port, control_key, policy, paused, scale};
+    const PlaytestPair playtest{control_port, control_key, policy, paused, scale};
     return start_bridge(runtime, &options, &playtest);
+}
+
+extern "C" int gua_runtime_start_network_playtest_v1(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* player,
+    int control_port, const char* control_key, const char* device_id, const char* game_build_id,
+    const gua_game_time_config_v1_t* policy, int paused, double scale)
+{
+    if (!player || player->size < sizeof(*player) || player->access_mode != GUA_BRIDGE_NETWORK ||
+        !device_id || !game_build_id) return 0;
+    const PlaytestPair pair{control_port, control_key, policy, paused, scale, device_id, game_build_id};
+    return start_bridge(runtime, player, &pair);
 }
 
 extern "C" void gua_runtime_stop_inspector_bridge(gua_runtime_t* runtime)

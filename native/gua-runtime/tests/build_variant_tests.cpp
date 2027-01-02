@@ -161,6 +161,19 @@ int main(int argc,char** argv) {
     auto pair = [&](int control, const char* key) {
         return gua_runtime_start_local_playtest_v1(r, port, control, key, &policy, 0, 1) != 0;
     };
+    auto lan = [&] {
+        return gua_runtime_start_network_playtest_v1(r, &options, port+1,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "0123456789abcdef0123456789abcdef", "qa42", &policy, 0, 1) != 0;
+    };
+    assert(lan() == network);
+    assert((gua_runtime_inspector_bridge_running(r) != 0) == network);
+    if (network) {
+        assert(!lan());
+        assert(!pair(port+1, options.network_key));
+        gua_runtime_stop_inspector_bridge(r);
+        assert(gua_runtime_bind_game_time_v1(r,nullptr,0,1)==GUA_GAME_TIME_OK);
+    }
     assert(!pair(port, options.network_key));
     assert(!pair(port+1, "bad"));
     policy.tick_us=0;
