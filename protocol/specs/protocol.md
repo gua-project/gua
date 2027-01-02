@@ -398,11 +398,22 @@ Commands are external automation requests.
 [Game time v1](game-time-v1.md) defines the opt-in fixed tick, owner lease,
 pause/resume, stepping, rate limits, recovery and the boundary with Timed
 Segment. The [status schema](../schema/game-time-v1.schema.json) applies to
-all eight commands. Only Debug connections with an explicitly bound simulation
-expose the capability. A development or QA game may explicitly pair a Player
+all eight commands. Ordinary bridges require a Debug connection and an explicitly
+bound simulation. A development or QA game may explicitly pair a Player
 listener with a separately authenticated local controller as described under
 [`local_playtest_v1`](game-time-v1.md#local_playtest_v1). The Player listener
 never exposes game time. Game input still requires separate authorization.
+For [`network_playtest_v1`](game-time-v1.md#network_playtest_v1) the game
+authenticates both listeners independently and projects both views as Player.
+Use the same host and TLS policy on different ports with distinct keys. Only
+the controller can own the time lease and send guarded Player inputs and UI.
+Both `get_version` replies must advertise the pair and the same runtime build.
+Each Observe transport must also contain
+`networkPlaytest: {deviceId, instanceId, role}` next to `document` and `catalogs`.
+Match the configured device, the game build marker, the per-start instance,
+`sourceId` and `sessionEpoch` before acquiring control. Require opposite
+`player` and `control` roles. An uncertain write ends the operation. Recovery
+reads must match the original binding and control ID.
 The virtual clock below is independent.
 
 ### Virtual clock (v1)

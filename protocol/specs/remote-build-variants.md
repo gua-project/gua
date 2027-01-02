@@ -77,6 +77,14 @@ never starts the second listener. Neither AI-player nor Shipping includes that
 listener, even if the launcher supplies ports and a key. Godot player, off and
 Web exports also disable the adapter entry point.
 
+The [Network Playtest pair](game-time-v1.md#network_playtest_v1) has the same
+development/QA build restriction. It requires explicit Network binding, a
+nonzero device UUID and two different keys. Both views are Player. Optional
+TLS uses the same certificate chain and private key on both listeners. On shared
+networks use WSS with a trusted certificate for the configured host. Plain WS
+exposes keys and commands to interception or modification and requires an
+explicitly trusted isolated network. Neither pair is a normal MCP control endpoint.
+
 Final packaging checks purpose/availability/ceiling, actual native build-info,
 managed compile constants and remote handler IL, and hashes of all packaged files.
 Unknown, mismatched, stale or extra files fail closed. Shipping and AI-player

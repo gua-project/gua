@@ -93,6 +93,11 @@ public:
     bool start_local_playtest(int64_t player_port, int64_t control_port, const String& key,
         int64_t tick_us, int64_t scopes, int64_t controls, int64_t max_ticks,
         int64_t max_lease_ms, double min_scale, double max_scale, bool paused, double scale);
+    bool start_network_playtest(const PackedByteArray& bind_ipv4, int64_t player_port, const String& player_key,
+        int64_t control_port, const String& control_key, const String& device_id,
+        int64_t tick_us, int64_t scopes, int64_t controls, int64_t max_ticks, int64_t max_lease_ms,
+        double min_scale, double max_scale, bool paused, double scale,
+        const Variant& certificate_chain_file, const Variant& private_key_file);
     bool unbind_game_time();
     bool set_host_game_time(bool paused, double scale);
     Dictionary consume_game_tick();

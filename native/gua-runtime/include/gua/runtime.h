@@ -237,6 +237,14 @@ int gua_runtime_start_inspector_bridge_with_options(gua_runtime_t* runtime, cons
  * listeners with gua_runtime_stop_inspector_bridge, unbind separately. */
 int gua_runtime_start_local_playtest_v1(gua_runtime_t* runtime, int player_port, int control_port,
     const char* control_key, const gua_game_time_config_v1_t* policy, int paused, double scale);
+/* Development/QA Network pair. player must select GUA_BRIDGE_NETWORK. Both
+ * listeners use its explicit IPv4 address and TLS settings. Provision different
+ * independent keys. device_id is a nonzero canonical lowercase UUID. Every
+ * start creates a fresh shared instance ID. Only the control lease owner may
+ * dispatch guarded Player actions. No strings are retained from the caller. */
+int gua_runtime_start_network_playtest_v1(gua_runtime_t* runtime, const gua_runtime_bridge_options_t* player,
+    int control_port, const char* control_key, const char* device_id,
+    const gua_game_time_config_v1_t* policy, int paused, double scale);
 void gua_runtime_stop_inspector_bridge(gua_runtime_t* runtime);
 int gua_runtime_inspector_bridge_running(gua_runtime_t* runtime);
 const char* gua_runtime_inspector_bridge_url(gua_runtime_t* runtime);

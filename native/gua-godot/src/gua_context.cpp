@@ -1101,12 +1101,20 @@ bool GuaContext::start_inspector_bridge(int port)
     return gua_runtime_start_inspector_bridge(runtime_, port) != 0;
 }
 
-bool GuaContext::start_network_inspector_bridge(const PackedByteArray& bind_ipv4, const String& network_key,
-    int64_t port, const Variant& certificate_chain_file, const Variant& private_key_file)
+namespace {
+// The C ABI borrows the UTF-8 strings until both listeners have started.
+struct NetworkOptions {
+    gua_runtime_bridge_options_t options{};
+    CharString key, certificate, private_key;
+    bool prepare(const PackedByteArray& bind_ipv4, const String& network_key, int64_t port,
+        const Variant& certificate_chain_file, const Variant& private_key_file);
+};
+
+bool NetworkOptions::prepare(const PackedByteArray& bind_ipv4, const String& network_key, int64_t port,
+    const Variant& certificate_chain_file, const Variant& private_key_file)
 {
     if (bind_ipv4.size() != 4 || port < 1 || port > 65535 || network_key.length() != 64) return false;
     const bool tls = certificate_chain_file.get_type() != Variant::NIL || private_key_file.get_type() != Variant::NIL;
-    CharString certificate, private_key;
     if (tls) {
         if (certificate_chain_file.get_type() != Variant::STRING || private_key_file.get_type() != Variant::STRING) return false;
         const String chain = certificate_chain_file, pem = private_key_file;
@@ -1120,8 +1128,7 @@ bool GuaContext::start_network_inspector_bridge(const PackedByteArray& bind_ipv4
         certificate = chain.utf8();
         private_key = pem.utf8();
     }
-    const CharString key = network_key.utf8();
-    gua_runtime_bridge_options_t options{};
+    key = network_key.utf8();
     options.size = sizeof(options);
     options.access_mode = GUA_BRIDGE_NETWORK;
     options.port = static_cast<int>(port);
@@ -1129,7 +1136,33 @@ bool GuaContext::start_network_inspector_bridge(const PackedByteArray& bind_ipv4
     options.network_key = key.get_data();
     options.certificate_chain_file = tls ? certificate.get_data() : nullptr;
     options.private_key_file = tls ? private_key.get_data() : nullptr;
-    return gua_runtime_start_inspector_bridge_with_options(runtime_, &options) != 0;
+    return true;
+}
+} // namespace
+
+bool GuaContext::start_network_inspector_bridge(const PackedByteArray& bind_ipv4, const String& network_key,
+    int64_t port, const Variant& certificate_chain_file, const Variant& private_key_file)
+{
+    NetworkOptions network;
+    return network.prepare(bind_ipv4, network_key, port, certificate_chain_file, private_key_file) &&
+        gua_runtime_start_inspector_bridge_with_options(runtime_, &network.options) != 0;
+}
+
+bool GuaContext::start_network_playtest(const PackedByteArray& bind_ipv4, int64_t player_port, const String& player_key,
+    int64_t control_port, const String& control_key, const String& device_id, int64_t tick_us, int64_t scopes,
+    int64_t controls, int64_t max_ticks, int64_t max_lease_ms, double min_scale, double max_scale, bool paused,
+    double scale, const Variant& certificate_chain_file, const Variant& private_key_file)
+{
+    NetworkOptions network;
+    if (control_port < 1 || control_port > 65535 || control_key.length() != 64 || device_id.length() != 36 ||
+        !network.prepare(bind_ipv4, player_key, player_port, certificate_chain_file, private_key_file)) return false;
+    for (const auto value : { tick_us, scopes, controls, max_ticks, max_lease_ms })
+        if (value < 0 || value > UINT32_MAX) return false;
+    const gua_game_time_config_v1_t policy { sizeof(policy), static_cast<uint32_t>(scopes),
+        static_cast<uint32_t>(controls), static_cast<uint32_t>(tick_us), static_cast<uint32_t>(max_ticks),
+        static_cast<uint32_t>(max_lease_ms), min_scale, max_scale };
+    return gua_runtime_start_network_playtest_v1(runtime_, &network.options, static_cast<int>(control_port),
+        control_key.utf8().get_data(), device_id.utf8().get_data(), &policy, paused, scale) != 0;
 }
 
 void GuaContext::stop_inspector_bridge()
@@ -1265,6 +1298,10 @@ void GuaContext::_bind_methods()
     ClassDB::bind_method(D_METHOD("start_local_playtest", "player_port", "control_port", "key", "tick_us",
         "scopes", "controls", "max_ticks", "max_lease_ms", "min_scale", "max_scale", "paused", "scale"),
         &GuaContext::start_local_playtest);
+    ClassDB::bind_method(D_METHOD("start_network_playtest", "bind_ipv4", "player_port", "player_key", "control_port",
+        "control_key", "device_id", "tick_us", "scopes", "controls", "max_ticks", "max_lease_ms", "min_scale",
+        "max_scale", "paused", "scale", "certificate_chain_file", "private_key_file"),
+        &GuaContext::start_network_playtest, DEFVAL(Variant()), DEFVAL(Variant()));
     ClassDB::bind_method(D_METHOD("unbind_game_time"), &GuaContext::unbind_game_time);
     ClassDB::bind_method(D_METHOD("set_host_game_time", "paused", "scale"), &GuaContext::set_host_game_time);
     ClassDB::bind_method(D_METHOD("consume_game_tick"), &GuaContext::consume_game_tick);

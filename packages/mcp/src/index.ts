@@ -1162,6 +1162,12 @@ function openBridgeSocket(url: string, ca?: string): WebSocket {
   return new BunWebSocket(url, { tls: { rejectUnauthorized: true, ca } });
 }
 
+// Pairing is verified by the Playtest Runner. Ordinary tools expose only Observe data.
+function observeToolResult(result: unknown) {
+  const { document, catalogs } = parseObserveTransport(result);
+  return { document, catalogs };
+}
+
 export class GuaBridgeClient {
   readonly gameTime = new GameTimeSession({
     connect: (ms, signal) => this.connectForRequest("get_version", ms, signal),
@@ -1212,13 +1218,13 @@ export class GuaBridgeClient {
     const result = await this.request<any>(owner === undefined ? { type: type as "get_observe_snapshot" | "subscribe_observations" } : { type: type as "poll_observations" | "unsubscribe_observations", subscriptionId: owner.remoteId }, this.requestTimeoutMs, signal, socket);
     if (type === "unsubscribe_observations") { this.observeSubscriptions.delete(subscriptionId!); return null; }
     if (type === "subscribe_observations") {
-      const remoteId = observeSubscriptionId(result.subscriptionId), snapshot = parseObserveTransport(result.snapshot);
+      const remoteId = observeSubscriptionId(result.subscriptionId), snapshot = observeToolResult(result.snapshot);
       if (socket !== this.socket || socket.readyState !== WebSocket.OPEN) throw new Error("Observe subscription belongs to an inactive connection.");
       const handle = observeSubscriptionId(this.nextObserveHandle++);
       this.observeSubscriptions.set(handle, { socket, remoteId });
       return { subscriptionId: handle, snapshot };
     }
-    return parseObserveTransport(result);
+    return observeToolResult(result);
   }
   private socket: WebSocket | null = null;
   private connectionAttempt: ConnectionAttempt | null = null;

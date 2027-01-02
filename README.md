@@ -260,9 +260,14 @@ function into [Game time v1](protocol/specs/game-time-v1.md). Godot, Unity and
 Stride can keep publishing UI while that function is paused. A test can apply
 input, advance exactly ten fixed ticks, check the position, release input and
 resume at half speed. The host declares which subsystems and operations it
-supports. This feature requires a Debug session and explicit host registration.
+supports. An ordinary bridge requires a Debug session and explicit host registration.
 See the [MCP fixed-tick example](packages/mcp/README.md#fixed-simulation-ticks)
 to drive the Godot sample from one `gui-mcp` session without Playtest.
+
+For a separate QA computer, [pair two authenticated Network listeners](protocol/specs/game-time-v1.md#network_playtest_v1)
+in a development or QA host. Both expose Player observations. The Runner alone
+uses the second connection to own time and dispatch guarded Player actions.
+Use WSS on shared networks. Regular local startup stays unchanged.
 
 ### Semantic game actions and raw input
 

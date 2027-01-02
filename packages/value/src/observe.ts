@@ -14,7 +14,11 @@ export interface ObserveChange extends ObserveIdentity, ObserveMetadata {
 export type ObserveDocument = (ObserveMetadata & { kind: "snapshot"; entries: ObserveEntry[] }) |
   (ObserveMetadata & { kind: "changes"; status: "ok" | "gap" | "stale_session"; events: ObserveChange[] });
 export type ObserveCatalog = { schemaVersion: 1; enums: { enumType: string; members: readonly string[] }[] };
-export interface ObserveTransport { document: ObserveDocument; catalogs: { value?: ObserveCatalog; before?: ObserveCatalog; after?: ObserveCatalog }[] }
+export interface ObserveTransport {
+  document: ObserveDocument;
+  catalogs: { value?: ObserveCatalog; before?: ObserveCatalog; after?: ObserveCatalog }[];
+  networkPlaytest?: { deviceId: string; instanceId: string; role: "player" | "control" };
+}
 export interface ObserveSubscription { subscriptionId: number; snapshot: ObserveTransport }
 
 // Structural validation mirrors Observe v1; Value validation remains shared.
@@ -84,8 +88,19 @@ function normalize(value: unknown): unknown {
 export function parseObserveTransport(input: string | unknown, expectedKind?: "snapshot" | "changes"): ObserveTransport {
   try {
     const raw = object(typeof input === "string" ? parseJson(input) : input);
-    if (Object.keys(raw).length !== 2 || !Array.isArray(raw.catalogs)) return invalid();
+    keys(raw, ["document", "catalogs"], ["networkPlaytest"]);
+    if (!Array.isArray(raw.catalogs)) return invalid();
     const document = object(raw.document);
+    if ("networkPlaytest" in raw) {
+      const pair = object(raw.networkPlaytest);
+      keys(pair, ["deviceId", "instanceId", "role"]);
+      const { deviceId, instanceId, role } = pair;
+      if (document.profile !== "player" || (role !== "player" && role !== "control") ||
+          typeof deviceId !== "string" || deviceId.length !== 36 || deviceId === "00000000-0000-0000-0000-000000000000" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(deviceId) ||
+          typeof instanceId !== "string" || instanceId.length !== 32 || instanceId === "0".repeat(32) ||
+          !/^[0-9a-f]+$/.test(instanceId)) return invalid();
+    }
     if (expectedKind !== undefined && document.kind !== expectedKind) return invalid();
     const entries = document.kind === "snapshot" ? document.entries : document.events;
     if (!Array.isArray(entries) || entries.length !== raw.catalogs.length) return invalid();

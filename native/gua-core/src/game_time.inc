@@ -43,6 +43,10 @@ void end_game_time(gua_context_t& ctx, uint32_t reason)
 
     // An expired control may leave a live input connection. Cancel queued
     // injections before priority cleanup so they cannot re-create a hold.
+    // Keep the UI request's one-shot failure event correlated at consumption.
+    for (auto& request : ctx.action_requests)
+        if (request.owner_id == owner && request.observation_profile == GUA_OBSERVATION_PROFILE_PLAYER)
+            request.invalidated = GUA_ACTION_ERROR_STALE_GUARD;
     std::erase_if(ctx.game_input_requests, [&](const GameInputRequest& request) {
         if (request.owner_id != owner) return false;
         trace_input(ctx, request, "completion", 0, GUA_GAME_INPUT_ERROR_LEASE);

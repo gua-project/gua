@@ -126,6 +126,29 @@ test("missing capability is diagnostic only, even if a read succeeds", async () 
   } finally { f.stop(); }
 });
 
+test("MCP only returns Player data from a network Playtest observation", async () => {
+  const f = fixture();
+  try {
+    f.state.capabilities = ["observe_v1", "network_playtest_v1"];
+    const metadata = { schemaVersion: 1, sourceId: "fixture", sessionEpoch: 7, profile: "player",
+      sequence: 1, revision: 1, uiFrame: 1, uiRevision: 1, worldFrame: 0, worldRevision: 0 };
+    const networkPlaytest = { role: "player", deviceId: "abcd0123-1234-5678-9012-1234567890ab", instanceId: "c".repeat(32) };
+    const snapshot = { document: { ...metadata, kind: "snapshot", entries: [] }, catalogs: [] };
+    const changes = { document: { ...metadata, kind: "changes", status: "ok", events: [] }, catalogs: [] };
+    f.state.hook = (r, _, reply) => {
+      switch (r.type) {
+        case "get_observe_snapshot": reply({ ...snapshot, networkPlaytest }); return true;
+        case "subscribe_observations": reply({ subscriptionId: 9, snapshot: { ...snapshot, networkPlaytest } }); return true;
+        case "poll_observations": reply({ ...changes, networkPlaytest }); return true;
+      }
+    };
+    expect(await f.call("get_observe_snapshot")).toEqual(snapshot);
+    const opened = await f.call("subscribe_observations");
+    expect(opened.snapshot).toEqual(snapshot);
+    expect(await f.call("poll_observations", { subscriptionId: opened.subscriptionId })).toEqual(changes);
+  } finally { f.stop(); }
+});
+
 test("an advertised capability cannot override Player or a mismatched observation epoch", async () => {
   const f = fixture();
   try {
@@ -272,11 +295,11 @@ test("a bad receipt or a mismatched step cannot be successful or replayed on a f
   }
 }, 30000);
 
-test("paired Playtest ports never confer game time authority on the ordinary MCP client", async () => {
+test.each(["local_playtest_v1", "network_playtest_v1"])("%s ports never confer game time authority on the ordinary MCP client", async (pair) => {
   for (const controlPort of [false, true]) {
     const f = fixture();
     try {
-      f.state.capabilities = ["local_playtest_v1", "observe_v1", "guarded_dispatch_v1"];
+      f.state.capabilities = [pair, "observe_v1", "guarded_dispatch_v1"];
       if (controlPort) f.state.capabilities.push("game_time_v1");
       f.state.hook = (r, _, reply, reject) => {
         if (!controlPort && r.type === "get_game_time") { reject("permission_denied"); return true; }

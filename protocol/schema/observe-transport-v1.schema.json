@@ -3,8 +3,24 @@
   "$id": "https://gua.dev/schema/observe-transport-v1.schema.json",
   "title": "Observe transport v1",
   "type": "object",
+  "if": {"required": ["networkPlaytest"]},
+  "then": {"properties": {"document": {"properties": {"profile": {"const": "player"}}}}},
   "properties": {
     "document": {"$ref": "observe-v1.schema.json"},
+    "networkPlaytest": {
+      "type": "object",
+      "required": ["deviceId", "instanceId", "role"],
+      "properties": {
+        "deviceId": {
+          "type": "string", "minLength": 36, "maxLength": 36,
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+          "not": {"const": "00000000-0000-0000-0000-000000000000"}
+        },
+        "instanceId": {"type": "string", "minLength": 32, "maxLength": 32, "pattern": "^[a-f0-9]+$", "not": {"const": "00000000000000000000000000000000"}},
+        "role": {"enum": ["player", "control"]}
+      },
+      "additionalProperties": false
+    },
     "catalogs": {
       "type": "array",
       "items": {

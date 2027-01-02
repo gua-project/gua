@@ -269,7 +269,8 @@ async function discover(exchange: Exchange, socket: WebSocket): Promise<Observat
   const capabilities = version.capabilities;
   if (!capabilities.every(item => typeof item === "string") || new Set(capabilities).size !== capabilities.length)
     invalid("Invalid bridge capabilities.");
-  if (capabilities.includes("local_playtest_v1") && capabilities.includes("game_time_v1"))
+  if ((capabilities.includes("local_playtest_v1") || capabilities.includes("network_playtest_v1")) &&
+      capabilities.includes("game_time_v1"))
     throw new GameTimeError("unsupported", "The paired Playtest controller requires a verified Player connection. Use the ordinary development or QA Debug listener for MCP.");
   if (!capabilities.includes("game_time_v1")) {
     // Native Player, unbound Debug and pre-v1 bridges omit the same flag.

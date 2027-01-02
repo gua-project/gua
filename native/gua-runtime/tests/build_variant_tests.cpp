@@ -183,6 +183,30 @@ int main(int argc,char** argv) {
         assert(gua_runtime_bind_game_time_v1(r,nullptr,0,1)==GUA_GAME_TIME_OK);
         assert(pair(port+1, options.network_key));
     }
+    gua_runtime_stop_inspector_bridge(r);
+    if (network) assert(gua_runtime_bind_game_time_v1(r,nullptr,0,1)==GUA_GAME_TIME_OK);
+    const auto control_key = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    const auto device = "5d632c88-9126-4580-b2cb-98fe537c64d9";
+    auto lan = [&](const char* id, const char* key) {
+        return gua_runtime_start_network_playtest_v1(r,&options,port+1,key,id,&policy,0,1) != 0;
+    };
+    assert(!lan(nullptr,control_key));
+    assert(!lan("00000000-0000-0000-0000-000000000000",control_key));
+    assert(!lan("5d632c88-9126-4580-b2cb-98fe537c64dz",control_key));
+    assert(!lan(device,options.network_key));
+    assert(!lan(device,"bad"));
+    options.access_mode=GUA_BRIDGE_LOOPBACK;
+    assert(!lan(device,control_key));
+    options.access_mode=GUA_BRIDGE_NETWORK;
+    options.certificate_chain_file="missing-chain.pem";
+    options.private_key_file="missing-key.pem";
+    assert(!lan(device,control_key));
+    assert(!gua_runtime_inspector_bridge_running(r));
+    options.certificate_chain_file=nullptr; options.private_key_file=nullptr;
+    assert(lan(device,control_key)==network);
+    assert((gua_runtime_inspector_bridge_running(r)!=0)==network);
+    assert(gua_runtime_get_observation_profile(r)==GUA_OBSERVATION_PROFILE_PLAYER);
+    if(network) assert(!lan(device,control_key));
     gua_runtime_destroy(r); environment("");
     std::cout<<info<<"\nvariant acceptance passed\n";
 }

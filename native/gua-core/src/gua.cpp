@@ -3455,6 +3455,7 @@ static int consume_ui_request(gua_context_t* ctx, int action, const char* node_i
     if (ctx == nullptr || out_request == nullptr || out_request->struct_size < sizeof(gua_action_request_t)) return 0;
     const std::string target = node_id != nullptr ? node_id : "";
     const std::lock_guard lock(ctx->mutex);
+    expire_game_time(*ctx);
     const auto request = next ? ctx->action_requests.begin() :
         std::find_if(ctx->action_requests.begin(), ctx->action_requests.end(), [&](const ActionRequest& candidate) {
         return candidate.action == action && candidate.node_id == target;

@@ -25,12 +25,12 @@ AI が次の入力を選ぶ間も観測と通信を続け、登録したゲー�
 
 `GuaClock` の仮想時刻、UI 操作、World Object の登録、ゲーム入力の許可は
 それぞれ独立している。既存の時計をインストールしても時間制御は有効にならない。
-ネイティブの開発版または QA 版でテスト対象を明示登録し、Debug 接続で制御する。
+ネイティブの開発版または QA 版でテスト対象を明示登録し、通常の Debug 接続または下記の専用制御接続で制御する。
 実行経路は C ABI、C++、.NET、ネイティブ WebSocket ブリッジと
 [通常の MCP](../../packages/mcp/README.md#固定-tick-でゲームを進める)。
 MCP の `controlId` は同じサーバーセッション内の取得を識別する。
 ブリッジには元の接続でホストの `controlId` を送る。step と解放の `timeoutMs` は MCP 側で扱う。
-通常の MCP は単一の Debug 接続を使い、下記の `local_playtest_v1` の専用制御ポートには対応しない。
+通常の MCP は単一の Debug 接続を使い、下記の 2 種類の Playtest 専用制御ポートには対応しない。
 MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しない。
 
 ## local_playtest_v1
@@ -66,6 +66,44 @@ MCP、WebMCP、Inspector の通常 Replay に時間操作を自動追加しな�
    `gua_runtime_stop_inspector_bridge` は両方の待受を閉じる。ホストの固定 tick 登録は
    継続するため、再登録前に `gua_runtime_bind_game_time_v1(runtime, nullptr, 0, 1)`
    または `unbind_game_time()` で明示的に解除する。
+
+## network_playtest_v1
+
+別の PC で動くゲームに接続するため、リモート機能付き開発・QA 版で明示的に起動する。
+通常の起動、ローカルの組、単一の Network ブリッジにこの機能は追加されない。
+
+1. ホストは観測プロファイルを Player にし、Player のゲーム入力とシミュレーションを明示的に許可する。
+   `gua_runtime_start_network_playtest_v1(runtime, player, control_port, control_key, device_id, policy, paused, scale)`
+   の `player` には `GUA_BRIDGE_NETWORK` の `gua_runtime_bridge_options_t` を渡す。
+   Godot 4.7 では次のように呼ぶ。鍵は端末ごとに独立した 32 バイトの乱数を小文字 16 進 64 桁で
+   別々に渡す。端末 ID は非ゼロの小文字 UUID とする。鍵と秘密鍵は URL、ログ、Planner、成果物に入れない。
+
+   ```gdscript
+   var started := ui.start_network_playtest(bind_ipv4, 8765, player_key, 8766,
+           control_key, device_id, simulate, 20000, Adapter.GameTimeScope.LOGIC,
+           Adapter.GameTimeControl.ALL, 100, 30000, 0.1, 0.9, false, 1.0,
+           certificate_chain_file, private_key_file)
+   ```
+
+2. 両ポートは同じ明示 IPv4 アドレスと TLS 設定を使う。WSS には
+   `GUA_ENABLE_BRIDGE_TLS=ON` と証明書チェーン・秘密鍵の両方が必要。
+   クライアントは証明書の信頼性とホスト名を検証し、平文に切り替えない。
+   両ファイルを省いた WS は鍵と通信内容を盗聴・改ざんできるため、信頼済み隔離 LAN に限る。
+   両接続とも最初のテキストフレームで個別に鍵を送り、認証応答を確認してから要求する。
+3. 両側の `get_version` で `network_playtest_v1`、`observe_v1`、`guarded_dispatch_v1`、
+   一致する `buildId` を確認する。`game_time_v1` は制御側だけが広告する。
+   [Observe の外枠](observe-transport-v1.md#network_playtest_v1)に含む `networkPlaytest` の
+   端末 ID と起動 ID、本文の `sourceId` と `sessionEpoch` を照合する。
+   Playtest 用ゲームは両側の Player UI に `playtest-build.<ゲームのビルド ID>` という
+   ID のノードを一つだけ公開する。これは Gua ライブラリの `buildId` と別に照合する。
+4. 観測側は読み取り専用で、制御側の観測も Player に限定する。時間を取得した同じ接続で
+   ガード付き Player UI、許可済みのボタン、物理キーの単発入力を扱う。ボタンの長押しは
+   同じ所有者で設定・解除する。所有権終了後、未消費のガード付き Player UI 操作は失効する。
+   制御側は Debug 観測、リセット、仮想時計の操作を提供しない。
+5. 毎回の起動で同一ペア専用の公開 ID を生成する。再接続で制御権を移譲しない。
+   応答喪失後のクライアントは操作を再送せず、元の端末・両ビルド・起動 ID・ソース・世代と
+   `controlId` の証拠がそろったときだけ、`cleanup` と `restored` を独立に確認する。
+   停止と再登録の手順はローカルの組と同じ。
 
 ## ホストの実装
 

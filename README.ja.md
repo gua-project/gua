@@ -286,9 +286,13 @@ AI の判断待ちにキャラクターを止めたい場合は、その更新�
 [ゲーム時間制御 v1](protocol/specs/game-time-v1.md) に登録します。
 Godot・Unity・Stride で UI の観測を続けたまま、入力を適用して 10 tick 進め、
 座標を確認してから入力を解除したり、0.5 倍速で再開したりできます。
-ホストが対応範囲と操作を明示した Debug セッションで利用できます。
+通常のブリッジでは、ホストが対応範囲と操作を明示した Debug セッションで利用できます。
 [通常の MCP での操作例](packages/mcp/README.md#固定-tick-でゲームを進める)では、
 Playtest を使わずに、同じ `gui-mcp` セッションから Godot サンプルを操作します。
+
+別 PC から使う場合は、開発・QA 版で[認証付きの待受を 2 つ組にして起動](protocol/specs/game-time-v1.md#network_playtest_v1)できます。
+どちらの観測も Player 範囲です。Runner は制御側の接続で時間と入力を一緒に管理します。
+共有ネットワークでは WSS を使ってください。既定のローカル起動に変更はありません。
 
 ### Semantic Game ActionとRaw Input
 

@@ -29,6 +29,30 @@ import valueSchema from "../../../protocol/schema/value-v1.schema.json";
 import transportSchema from "../../../protocol/schema/observe-transport-v1.schema.json";
 import enumSchema from "../../../protocol/schema/enum-catalog-v1.schema.json";
 import { Ajv2020 } from "ajv/dist/2020.js";
+test("only a complete network Playtest identity on a Player envelope passes both parsers", () => {
+  const ajv = new Ajv2020({ strict: false });
+  ajv.addSchema(valueSchema); ajv.addSchema(observeSchema); ajv.addSchema(enumSchema);
+  const validate = ajv.compile(transportSchema);
+  const player = { ...metadata, profile: "player", kind: "snapshot", entries: [] };
+  const pair = { deviceId: "abcd0123-1234-5678-9012-1234567890ab", instanceId: "a".repeat(32), role: "control" };
+  const valid = { document: player, catalogs: [], networkPlaytest: pair };
+  for (const role of ["player", "control"]) {
+    const env = { ...valid, networkPlaytest: { ...pair, role } };
+    expect(validate(env)).toBeTrue();
+    expect(parseObserveTransport(JSON.stringify(env))).toEqual(env);
+  }
+  for (const invalid of [
+    { ...valid, document: { ...player, profile: "debug" } },
+    ...[null, { role: "player" }, { ...pair, role: "debug" }, { ...pair, key: "extra" },
+      { ...pair, deviceId: pair.deviceId.toUpperCase() }, { ...pair, deviceId: "00000000-0000-0000-0000-000000000000" },
+      { ...pair, instanceId: "0".repeat(32) }, { ...pair, instanceId: "A".repeat(32) },
+      { ...pair, instanceId: "a".repeat(31) }].map(networkPlaytest => ({ ...valid, networkPlaytest })),
+  ]) {
+    expect(validate(invalid)).toBeFalse();
+    expect(() => parseObserveTransport(JSON.stringify(invalid))).toThrow("Invalid Observe");
+  }
+});
+
 test("transport parser and protocol schema agree on Observe fixture documents", () => {
   const ajv = new Ajv2020({strict:false});
   ajv.addSchema(valueSchema); ajv.addSchema(observeSchema); ajv.addSchema(enumSchema);

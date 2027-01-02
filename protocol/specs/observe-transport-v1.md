@@ -24,6 +24,23 @@ Observe v1 JSON、ABI構造体、version番号を変更しない。旧clientは�
 OPEN-03のSnapshot+cursorはnativeの原子的subscribeを使用する。切断後のcursor再開は
 提供せず、再接続は新規subscribeする。gap/stale_sessionは正常空状態に変換しない。
 
+## network_playtest_v1
+
+[Network Playtest](game-time-v1.md#network_playtest_v1) を明示的に起動した場合のみ、
+`get_observe_snapshot`、subscribe 応答内の `snapshot`、poll 応答の各外枠に
+`document` と `catalogs` に加えて `networkPlaytest` を必ず一つ含める。
+本文の `profile` は両側とも `player`。この外枠を Planner に公開しない。
+
+| フィールド | 意味 |
+| --- | --- |
+| `deviceId` | 端末プロファイルで指定する、ハイフン付き小文字 UUID。全桁ゼロは禁止 |
+| `instanceId` | 待受の組の起動ごとにランダム生成する小文字 16 進 32 桁。全桁ゼロは禁止 |
+| `role` | 読み取り専用の `player` または制御用の `control` |
+
+両側は同じ `deviceId` と `instanceId` を返す。これらは公開の照合値であり認証には使えない。
+スキーマは [observe-transport-v1](../schema/observe-transport-v1.schema.json) を参照。
+通常のブリッジ、ローカルの組、コア単体では従来どおりこのフィールドを返さない。
+
 ## 着手時の対応表
 
 | 経路 | profile | 登録と寿命 | 読取・通知 |

@@ -1,8 +1,35 @@
 // Included by runtime.cpp only in remote-enabled development and QA builds.
-// The two listeners share one context. Only the keyed listener can use Debug
-// Observe and game time. Its action map, guard and input pump remain Player.
+// The two listeners share one context. Local controllers have Debug Observe.
+// Network controllers only see Player data. Both use the Player input map.
 namespace {
-std::string control_version_locked(gua_runtime_t* runtime)
+bool valid_playtest_device(std::string_view id)
+{
+    if (id.size() != 36 || id == "00000000-0000-0000-0000-000000000000") return false;
+    for (size_t i = 0; i < id.size(); ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (id[i] != '-') return false;
+        } else if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) return false;
+    }
+    return true;
+}
+
+// A public nonce belongs to this listener pair, even if the runtime is
+// stopped and started again on the same context, ports, device and keys.
+std::string playtest_identity(std::string_view device)
+{
+    std::random_device random;
+    std::string instance;
+    for (int i = 0; i < 4; ++i) {
+        const auto word = random();
+        for (int shift = 28; shift >= 0; shift -= 4)
+            instance += "0123456789abcdef"[(word >> shift) & 15];
+    }
+    if (instance.find_first_not_of('0') == std::string::npos) return {};
+    return ",\"networkPlaytest\":{\"deviceId\":\"" + std::string(device) +
+        "\",\"instanceId\":\"" + instance + "\",\"role\":";
+}
+
+std::string control_version_locked(gua_runtime_t* runtime, bool network)
 {
     auto version = decorate_version_json(runtime, core_version_json());
     constexpr std::string_view marker = "\"capabilities\":[";
@@ -11,7 +38,10 @@ std::string control_version_locked(gua_runtime_t* runtime)
     const auto begin = at + marker.size();
     const auto end = version.find(']', begin);
     if (end == std::string::npos) return "{}";
-    std::string caps = "\"version_v1\",\"local_playtest_v1\",\"observe_v1\",\"guarded_dispatch_v1\"";
+    std::string caps = "\"version_v1\",\"observe_v1\",\"guarded_dispatch_v1\",";
+    caps += network ? "\"network_playtest_v1\"" : "\"local_playtest_v1\"";
+    if (network && (runtime->ui_features & GUA_UI_FEATURE_TREE_ITEMS))
+        caps += ",\"semantic_ui_tree_v3\",\"ui_tree_items_v1\"";
     if (runtime->playtest_simulation) caps += ",\"game_time_v1\"";
     const auto input = effective_game_input_capabilities(runtime, GUA_OBSERVATION_PROFILE_PLAYER);
     if (input & GUA_RUNTIME_GAME_INPUT_SEMANTIC) caps += ",\"semantic_game_input_v1\"";
@@ -23,23 +53,30 @@ std::string control_version_locked(gua_runtime_t* runtime)
 }
 
 std::unique_ptr<gua::ws::BridgeServer> make_playtest_control(gua_runtime_t* runtime,
-    const gua::ws::BridgeHandlers& player, int port, const char* key)
+    const gua::ws::BridgeHandlers& player, int port, const char* key, std::array<uint8_t, 4> address,
+    const std::string& identity, const gua_runtime_bridge_options_t* tls)
 {
     // Build an allowlist, so new Inspector mutations cannot silently appear
     // here. BridgeServer authenticates before allocating owners or pushing data.
     gua::ws::BridgeHandlers control;
-    control.create_observe_client = [runtime] {
-        return create_observe_client(runtime, GUA_OBSERVATION_PROFILE_DEBUG, true);
+    const bool network = !identity.empty();
+    control.create_observe_client = [runtime, network] {
+        return create_observe_client(runtime, network ? GUA_OBSERVATION_PROFILE_PLAYER : GUA_OBSERVATION_PROFILE_DEBUG, true);
     };
     control.release_observe_client = player.release_observe_client;
-    control.observe_command = observe_handler(runtime, true);
+    control.observe_command = observe_handler(runtime, true, network ? identity + "\"control\"}" : "");
+    if (network) {
+        control.enqueue_action = player.enqueue_action;
+        control.get_ui_tree_v3_json = player.get_ui_tree_v3_json;
+        control.accepts_legacy_item_select = true;
+    }
     control.get_snapshot_json = player.get_snapshot_json;
     control.get_ui_tree_json = player.get_ui_tree_json;
     control.get_logs_json = player.get_logs_json;
     control.get_screenshot_json = player.get_screenshot_json;
-    control.get_version_json = [runtime] {
+    control.get_version_json = [runtime, network] {
         const std::lock_guard lock(runtime->context_mutex);
-        return control_version_locked(runtime);
+        return control_version_locked(runtime, network);
     };
     control.create_game_input_owner = player.create_game_input_owner;
     control.release_game_input_owner = player.release_game_input_owner;
@@ -60,9 +97,11 @@ std::unique_ptr<gua::ws::BridgeServer> make_playtest_control(gua_runtime_t* runt
         return gua::ws::CommandResult{true, game_time_json(status), {}};
     };
     control.defer_snapshot_writes = player.defer_snapshot_writes;
-    const gua::ws::BridgeAccessOptions local{gua::ws::BridgeAccessMode::Network,
-        std::array<uint8_t, 4>{127, 0, 0, 1}};
-    return std::make_unique<gua::ws::BridgeServer>(std::move(control),
-        gua::ws::BridgeOptions{static_cast<unsigned short>(port)}, local, key);
+    if (!network) address = {127, 0, 0, 1};
+    const gua::ws::BridgeAccessOptions access{gua::ws::BridgeAccessMode::Network, address};
+    const gua::ws::BridgeOptions listener{static_cast<unsigned short>(port)};
+    if (tls) return std::make_unique<gua::ws::BridgeServer>(std::move(control), listener, access, key,
+        gua::ws::BridgeTlsOptions{tls->certificate_chain_file, tls->private_key_file});
+    return std::make_unique<gua::ws::BridgeServer>(std::move(control), listener, access, key);
 }
 } // namespace

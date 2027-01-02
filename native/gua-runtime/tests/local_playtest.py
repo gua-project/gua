@@ -1,10 +1,11 @@
-"""Use the exported host ABI and the actual loopback WebSocket listeners."""
+"""Exercise Local and Network pairs on real WebSocket listeners via the exported host ABI."""
 import ctypes as c
 import json
 import os
 from pathlib import Path
 import secrets
 import socket
+import re
 import sys
 import time
 from contextlib import ExitStack
@@ -35,6 +36,15 @@ class Input(c.Structure):
         ("value", c.c_char * 512), ("x", c.c_double), ("y", c.c_double),
         ("lease", c.c_uint32), ("device", c.c_int), ("sensitive", c.c_int),
     ]
+
+
+class Options(c.Structure):
+    _fields_ = [("size", c.c_uint32), ("access", c.c_int), ("port", c.c_int),
+                ("address", c.c_uint8 * 4), ("key", c.c_char_p), ("chain", c.c_char_p), ("pem", c.c_char_p)]
+
+
+class Bounds(c.Structure):
+    _fields_ = [(key, c.c_float) for key in "xywh"]
 
 
 class Peer:
@@ -215,6 +225,114 @@ def check(runtime, host):
         assert player.call("get_observe_snapshot")["document"]["sessionEpoch"] == identity["sessionEpoch"]
 
 
+def check_network(runtime, host):
+    policy = Policy(c.sizeof(Policy), 1, 15, 20000, 100, 10000, .1, .9)
+    player_key, control_key = (secrets.token_hex(32).encode() for _ in range(2))
+    device = "5d632c88-9126-4580-b2cb-98fe537c64d9"
+    with socket.socket() as public, socket.socket() as control:
+        public.bind(("127.0.0.1", 0))
+        control.bind(("127.0.0.1", 0))
+        first, second = public.getsockname()[1], control.getsockname()[1]
+    options = Options(c.sizeof(Options), 1, first, (127, 0, 0, 1), player_key, None, None)
+
+    def start():
+        assert runtime.gua_runtime_start_network_playtest_v1(
+            host, c.byref(options), second, control_key, device.encode(), c.byref(policy), 0, c.c_double(.8))
+
+    runtime.gua_runtime_set_game_input_capabilities(host, 1)
+    runtime.gua_runtime_set_player_game_input_capabilities(host, 1)
+    publish_actions(runtime, host)
+    runtime.gua_runtime_begin_frame(host, b"course")
+    for name in (b"start", b"playtest-build.course"):
+        runtime.gua_runtime_register_node(host, name, b"button", name, Bounds(0, 0, 10, 10), 1, 1)
+    assert runtime.gua_runtime_end_frame_checked_v1(host)
+    start()
+    with ExitStack() as stack:
+        for port, wrong in [(first, control_key), (second, player_key)]:
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
+                upgrade(client)
+                send_text(client, wrong)
+                expect_close(client)
+        player = Peer(stack, first, player_key)
+        clock = Peer(stack, second, control_key)
+        other = Peer(stack, second, control_key)
+        proof = player.call("get_observe_snapshot")
+        expected = proof["networkPlaytest"]
+        assert re.fullmatch("[0-9a-f]{32}", expected["instanceId"]) and int(expected["instanceId"], 16)
+        assert expected["deviceId"] == device and expected["role"] == "player"
+        snapshot = proof["document"]
+        epoch = snapshot["sessionEpoch"]
+        for peer, role in [(player, "player"), (clock, "control")]:
+            caps = peer.call("get_version")["capabilities"]
+            assert "network_playtest_v1" in caps and "local_playtest_v1" not in caps
+            assert "context_reset_v1" not in caps and "virtual_clock_v1" not in caps
+            assert ("game_time_v1" in caps) == (peer is clock)
+            sub = peer.call("subscribe_observations")
+            for message in [peer.call("get_observe_snapshot"), sub["snapshot"],
+                            peer.call("poll_observations", subscriptionId=sub["subscriptionId"])]:
+                assert message["networkPlaytest"] == dict(expected, role=role)
+                assert message["document"]["profile"] == "player"
+                assert all(message["document"][k] == snapshot[k] for k in ["sourceId", "sessionEpoch"])
+                assert all(k.decode() not in json.dumps(message) for k in [player_key, control_key])
+            peer.call("unsubscribe_observations", subscriptionId=sub["subscriptionId"])
+            assert peer.call("get_ui_tree")["nodes"][1]["id"] == "playtest-build.course"
+        acquire = dict(expectedSessionEpoch=epoch, leaseMs=9000)
+        player.call("game_time_acquire", False, **acquire)
+        player.call("get_clock", False)
+        clock.call("clock_pause", False)
+        player.call("reset_context", False, expectedSessionEpoch=epoch)
+        ui = dict(expectedSessionEpoch=epoch, expectedProfile=1, expectedRevision=snapshot["uiRevision"])
+        for peer in [player, clock]:
+            peer.call("click_node", False, nodeId="start")
+            peer.call("guarded_click_node", False, nodeId="start", **ui)
+        assert not runtime.gua_runtime_consume_click_request(host, b"start")
+        lease = clock.call("game_time_acquire", **acquire)
+        assert lease["owned"]
+        assert clock.call("game_time_pause", controlId=lease["controlId"])["paused"]
+        clock.call("click_node", False, nodeId="start")
+        clock.call("guarded_click_node", False, nodeId="start", **dict(ui, expectedProfile=0))
+        other.call("guarded_click_node", False, nodeId="start", **ui)
+        player.call("guarded_click_node", False, nodeId="start", **ui)
+        player.call("press_game_input_action", False, actionId="right", confirmed=False)
+        assert not runtime.gua_runtime_consume_click_request(host, b"start")
+        click = clock.call("guarded_click_node", nodeId="start", **ui)["requestId"]
+        assert runtime.gua_runtime_consume_click_request(host, b"start")
+        assert runtime.gua_runtime_emit_click(host, b"start")
+        result = clock.call("guarded_poll_action", requestId=click, **ui)
+        assert result["succeeded"] and result["requestId"] == click
+        button = dict(expectedSessionEpoch=epoch, expectedProfile=1,
+                      expectedRevision=player.call("get_game_input_actions")["revision"], actionId="right", confirmed=False)
+        for peer in [player, other]:
+            peer.call("guarded_press_game_input_action", False, **button)
+        request = Input(c.sizeof(Input))
+        assert not runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
+        press = clock.call("guarded_press_game_input_action", **button)["requestId"]
+        assert runtime.gua_runtime_consume_game_input_request(host, c.byref(request))
+        assert request.target == b"right" and request.request_id == press
+        assert runtime.gua_runtime_complete_game_input_request(host, c.c_uint64(press), 1, 0)
+        check_buttons(runtime, host, player, clock, epoch, request.owner_id)
+        queued = clock.call("guarded_click_node", nodeId="start", **ui)["requestId"]
+        assert clock.call("game_time_release", controlId=lease["controlId"])["restored"]
+        assert not runtime.gua_runtime_consume_click_request(host, b"start")
+        cancelled = clock.call("guarded_poll_action", requestId=queued, **ui)
+        assert cancelled["requestId"] == queued and not cancelled["succeeded"] and cancelled["error"] == -7
+        # With no host pump after acceptance, consuming UI itself must check the lease.
+        assert other.call("game_time_acquire", expectedSessionEpoch=epoch, leaseMs=300)["owned"]
+        pending = other.call("guarded_click_node", nodeId="start", **ui)["requestId"]
+        time.sleep(.35)
+        assert not runtime.gua_runtime_consume_click_request(host, b"start")
+        stale = other.call("guarded_poll_action", requestId=pending, **ui)
+        assert stale["requestId"] == pending and not stale["succeeded"] and stale["error"] == -7
+        assert other.call("get_game_time")["lastEnd"] == "expired"
+    runtime.gua_runtime_stop_inspector_bridge(host)
+    assert runtime.gua_runtime_bind_game_time_v1(host, None, 0, c.c_double(1)) == 1
+    start()
+    with ExitStack() as stack:
+        restarted = Peer(stack, second, control_key).call("get_observe_snapshot")
+        assert all(restarted["document"][k] == snapshot[k] for k in ["sourceId", "sessionEpoch"])
+        assert restarted["networkPlaytest"]["instanceId"] != expected["instanceId"]
+
+
 if __name__ == "__main__":
     os.environ["GUA_OBSERVATION_PROFILE"] = "player"
     lib = c.CDLL(sys.argv[1])
@@ -223,5 +341,8 @@ if __name__ == "__main__":
     assert instance
     try:
         check(lib, instance)
+        lib.gua_runtime_stop_inspector_bridge(instance)
+        assert lib.gua_runtime_bind_game_time_v1(instance, None, 0, c.c_double(1)) == 1
+        check_network(lib, instance)
     finally:
         lib.gua_runtime_destroy(instance)
