@@ -22,8 +22,17 @@ foreach($case in 'old-window-oracle','locked-off','locked-testing','locked-playe
     # the native start API is a failure stub. It must not gain functionality merely
     # because a legitimate ON DLL replaces the checked bytes during startup.
     $fixture=(Get-Content (Join-Path $repo 'native/gua-godot/tests/game_owned_policy_fixture.gd') -Raw).Replace("`r`n","`n")
-    $fixture=$fixture.Replace('var started: bool = adapter.start_inspector_bridge(19469)', 'adapter.update("lease-ready")'+"`n`t"+'var context: Object = adapter.context'+"`n`t"+'var started: bool = context.start_inspector_bridge(19583)')
-    $fixture=$fixture.Replace('_check(started == (GuaGamePolicy.REMOTE_MODE != "off"))'+"`n`t"+'var context: Object = adapter.context','_check(started == bool(JSON.parse_string(context.get_build_info_json()).remoteEnabled))')
+    # Move the declaration before the native call independently of other
+    # post-start checks (such as the Player viewport publication test).
+    $contextLine='var context: Object = adapter.context'
+    $startLine='var started: bool = adapter.start_inspector_bridge(19469)'
+    $policyLine='_check(started == (GuaGamePolicy.REMOTE_MODE != "off"))'
+    foreach($line in $contextLine,$startLine,$policyLine) {
+        if([regex]::Matches($fixture,[regex]::Escape($line)).Count -ne 1){throw 'Unexpected game policy fixture layout.'}
+    }
+    $fixture=$fixture.Replace("`t$contextLine`n",'')
+    $fixture=$fixture.Replace($startLine, 'adapter.update("lease-ready")'+"`n`t$contextLine`n`t"+'var started: bool = context.start_inspector_bridge(19583)')
+    $fixture=$fixture.Replace($policyLine,'_check(started == bool(JSON.parse_string(context.get_build_info_json()).remoteEnabled))')
     $fixture=$fixture.Replace('ws://127.0.0.1:19469','ws://127.0.0.1:19583')
     $fixture=$fixture.Replace('print("GAME_OWNED_GODOT_SUCCESS: ", GuaGamePolicy.REMOTE_MODE)', 'print("LEASE_GAME_REMOTE=", started)')
     $fixture=$fixture.Replace('adapter.attach(self)', 'adapter.attach(self)'+"`n`t"+'var save := FileAccess.open("user://lease-local-save.txt", FileAccess.WRITE)'+"`n`t"+'_check(save != null)'+"`n`t"+'save.store_string("local-save-preserved")'+"`n`t"+'save.close()'+"`n`t"+'_check(FileAccess.get_file_as_string("user://lease-local-save.txt") == "local-save-preserved")')
